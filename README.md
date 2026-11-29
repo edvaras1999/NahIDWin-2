@@ -191,6 +191,15 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.6 - native stagger variables (no Papyrus latency), several fixes
+
+- New in the DLL: the graph variables `msl_staggerLevel` (1-4) and `msl_staggerDirection` (0 back / 1 front) are written through the game's own `IAnimationGraphManagerHolder` table, in the same frame as the `staggerStart` event. No fixed address is used: the functions are found by their code shape (checked against the bytes in the log) and only used after a write-and-read-back self-test on the player (one log line at start-up, `graph variables: verified ...` or `could not be verified`). If it cannot be verified the old script path is used as before.
+- Staggers started by the engine (`staggerStart` not sent by the mod) are converted too: the DLL reads the `staggerMagnitude` / `staggerDirection` the engine set and writes the Maxsu level/direction before the graph sees the event, so every hit reaction picks the right animation (no more always "small, backwards").
+- NPC freed during the script execution: when poise and posture broke on the same hit the stagger kind was overwritten (4 -> 3), so the NPC was not held. Fixed.
+- Stamina: the "combat regeneration" slider now scales the per-class table (150 = the table as is), it was ignored before. The Inpa stamina rows (game settings) are removed from the MCM.
+- MCM: the "behavior events (POISE)" toggle is gone and the DLL ignores `[Stagger] Behavior` (those events belong to a Nemesis pack that is not shipped).
+- The patched `modernstaggerlock_behavior.hkx` experiments are NOT part of the mod: keep the original Maxsu behavior.
+
 ## v0.29.5 - executions by remaining health, one trigger
 
 - The only trigger is a blow of the player (or a follower) that hits the target: the blow that fills the posture (anticipated, now for every execution mode) or any melee blow while the posture stays broken. No distance limit (`[Execution] Range=0`).

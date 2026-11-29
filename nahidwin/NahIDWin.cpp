@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.5 (execution by remaining health, one trigger, Kokusen paired)"
+#define PLUGIN_VERSION_STR	"0.29.6 (native stagger variables, Maxsu levels in the same frame)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -183,7 +183,7 @@ namespace
 		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange;
 		float	npcBlockedMult, npcPostureBlockedMult, npcSwingPct, npcBlockPct;
 		float	levelPoise, atkLevelDmg, playerStaggerFloor, creatureDmgMult, giantDmgMult, exhaustBlockMult;
-		int		exhaustBlockActions, behavior;
+		int		exhaustBlockActions, behavior, model;
 		float	exhAtkDmgMult, exhAtkPoiseMult, selfPoiseLight, selfPoiseHeavy, brokenSeconds, brokenDmgMult;
 		int		legacyStagger;
 		int		suppressVanilla, npcGuardRules, staggerGuardMs, npcBlockDelayMs, lockRepeatMs, lockRetryMs, lockMaxRetries;
@@ -472,6 +472,7 @@ namespace
 		GetPrivateProfileStringA("Stagger", "NativeEvent", "staggerStart", c.nativeEvent, sizeof(c.nativeEvent), g_iniPath);
 		c.resetFraction	= IniF("Stagger", "ResetFraction", 1.0f);
 		c.immuneSeconds	= IniF("Stagger", "ImmuneSeconds", 2.5f);
+		c.model			= IniI("Stagger", "Model", 1);
 		c.behindDir		= IniF("Stagger", "BehindDirection", 0.3f);
 		if(c.behindDir < 0.25f || c.behindDir >= 0.5f) c.behindDir = 0.3f;
 		c.lightEnabled	= IniI("Stagger", "LightEnabled", 1);
@@ -539,7 +540,7 @@ namespace
 		c.atkLevelDmg	= IniF("Damage", "AttackerLevelMult", 0.35f);
 		c.playerStaggerFloor = IniF("Poise", "PlayerStaggerFloor", 0.5f);
 		c.legacyStagger	= IniI("Stagger", "LegacyForcedStagger", 0);
-		c.behavior		= IniI("Stagger", "Behavior", 0);
+		c.behavior		= 0;	// v0.29.6: os eventos poise_* (Nemesis NahIDWin Behavior) nao fazem parte do pacote; o stagger usa o Maxsu
 		c.creatureDmgMult = IniF("Damage", "CreatureDamageMult", 0.55f);
 		c.giantDmgMult	= IniF("Damage", "GiantDamageMult", 0.40f);
 		c.exhaustBlockMult = IniF("Exhaustion", "BlockedDamageMult", 1.8f);
@@ -1647,6 +1648,134 @@ namespace
 		}
 	}
 
+
+	// ---- v0.29.6: variaveis do grafo de animacao pela tabela do IAnimationGraphManagerHolder (sem Papyrus, no mesmo frame) ----
+	// Nenhum endereco fixo: as funcoes lidas da tabela do proprio jogo so sao usadas depois de um autoteste de escrita e leitura de volta.
+	volatile DWORD	g_ownAnimUntil = 0;		// o mod esta a enviar a animacao de bleedout/stagger (o Papyrus ou a DLL): o escudo nao a filtra
+	volatile LONG	g_avState = 0;			// 0 por testar, 1 verificado, 2 indisponivel
+	int				g_avSetInt = -1, g_avGetInt = -1, g_avGetFlt = -1, g_avTries = 0;
+	DWORD			g_avNextTry = 0;
+	void *			g_avShapeOk[8];
+	int				g_avShapeN = 0;
+
+	// Forma das funcoes Get/Set de variavel (2 argumentos: nome e valor/ponteiro): verificada nos bytes lidos do jogo (log v0.29.2 e seguintes).
+	bool AvShape(void * fn)
+	{
+		if(!fn) return false;
+		for(int i = 0; i < g_avShapeN; i++) if(g_avShapeOk[i] == fn) return true;
+		unsigned char b[0x40];
+		if(!ReadBytes(fn, b, 0x40)) return false;
+		static const unsigned char head[] = { 0x8B, 0x49, 0x68, 0x85, 0xC9, 0x74 };		// mov ecx,[ecx+68]; test ecx,ecx; jz
+		static const unsigned char mid[] = { 0x85, 0xC0, 0x74 };						// test eax,eax; jz
+		static const unsigned char args[] = { 0x8B, 0x4C, 0x24, 0x08, 0x8B, 0x54, 0x24, 0x04, 0x51, 0x52, 0x8B, 0xC8, 0xE8 };	// le arg2 e arg1, empilha, chama
+		if(memcmp(b, head, sizeof(head)) != 0 || b[7] != 0xE8 || memcmp(b + 12, mid, sizeof(mid)) != 0 || memcmp(b + 16, args, sizeof(args)) != 0) return false;
+		bool ret8 = false;
+		for(int i = 29; i + 2 < 0x40; i++) if(b[i] == 0xC2 && b[i + 1] == 0x08 && b[i + 2] == 0x00) { ret8 = true; break; }
+		if(!ret8) return false;
+		if(g_avShapeN < 8) g_avShapeOk[g_avShapeN++] = fn;
+		return true;
+	}
+	bool AvCall(void * holder, void * fn, const BSFixedString * name, UInt32 arg, bool * ret)
+	{
+		__try
+		{
+			typedef bool (__thiscall * AvFn)(void *, const BSFixedString *, UInt32);
+			*ret = ((AvFn)fn)(holder, name, arg);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+	bool AvSetI(void * holder, int slot, const BSFixedString * name, int value)
+	{
+		void * fn = ReadVtblSlot(holder, slot);
+		bool r = false;
+		return fn && AvShape(fn) && AvCall(holder, fn, name, (UInt32)value, &r) && r;
+	}
+	bool AvGetRaw(void * holder, int slot, const BSFixedString * name, UInt32 * out)
+	{
+		void * fn = ReadVtblSlot(holder, slot);
+		bool r = false;
+		UInt32 buf = 0x7A7A7A7A;
+		if(!fn || !AvShape(fn) || !AvCall(holder, fn, name, (UInt32)(UINT_PTR)&buf, &r) || !r) return false;
+		*out = buf;
+		return true;
+	}
+	// Autoteste no jogador: acha uma funcao que escreve um inteiro e outra que o le de volta, e confirma com um valor de teste.
+	bool AvSelfTest(void * holder)
+	{
+		int cand[16]; int n = 0;
+		for(int s = 6; s <= 18 && n < 16; s++) { void * fn = ReadVtblSlot(holder, s); if(fn && AvShape(fn)) cand[n++] = s; }
+		if(n < 2) return false;
+		BSFixedString nL("msl_staggerLevel"), nD("staggerDirection");
+		bool intOK[16], fltOK[16];
+		const UInt32 SENT = 0x7A7A7A7A;
+		for(int i = 0; i < n; i++)
+		{
+			intOK[i] = fltOK[i] = false;
+			void * fn = ReadVtblSlot(holder, cand[i]);
+			bool r = false; UInt32 buf = SENT;
+			if(AvCall(holder, fn, &nL, (UInt32)(UINT_PTR)&buf, &r) && buf != SENT) intOK[i] = true;
+			buf = SENT;
+			if(AvCall(holder, fn, &nD, (UInt32)(UINT_PTR)&buf, &r) && buf != SENT) { float f; memcpy(&f, &buf, 4); if(f == f && f > -2.0f && f < 3.0f) fltOK[i] = true; }
+		}
+		int setS = -1, getS = -1;
+		for(int a = 0; a < n && setS < 0; a++)
+			for(int g = 0; g < n && setS < 0; g++)
+			{
+				if(!intOK[g] || a == g) continue;
+				if(!AvSetI(holder, cand[a], &nL, 3)) continue;
+				UInt32 v = 0;
+				if(!AvGetRaw(holder, cand[g], &nL, &v) || v != 3) continue;
+				AvSetI(holder, cand[a], &nL, 1);
+				if(!AvGetRaw(holder, cand[g], &nL, &v) || v != 1) continue;
+				setS = cand[a]; getS = cand[g];
+			}
+		if(setS < 0) return false;
+		int fltS = -1;
+		for(int i = 0; i < n; i++) if(fltOK[i]) { fltS = cand[i]; break; }
+		AvSetI(holder, setS, &nD, 0x3F800000);	// devolve staggerDirection ao valor por omissao (1.0), caso o teste o tenha alterado
+		g_avSetInt = setS; g_avGetInt = getS; g_avGetFlt = fltS;
+		return true;
+	}
+	void AvTryInit()
+	{
+		if(g_avState != 0 || g_cfg.model < 1) return;
+		TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
+		if(!pl) return;
+		const DWORD now = GetTickCount();
+		if(g_avNextTry && (LONG)(now - g_avNextTry) < 0) return;
+		g_avNextTry = now + 3000;
+		if(AvSelfTest((UInt8 *)pl + 0x20))
+		{
+			g_avState = 1;
+			_MESSAGE("graph variables: verified (write slot %d, read int slot %d, read float slot %d) - the Maxsu stagger levels are set natively", g_avSetInt, g_avGetInt, g_avGetFlt);
+		}
+		else if(++g_avTries >= 20)
+		{
+			g_avState = 2;
+			_MESSAGE("graph variables: could not be verified in this game build (%d tries) - the stagger keeps using the script path", g_avTries);
+		}
+	}
+	// Nivel (1-4) e direccao (0 tras, 1 frente) a partir da magnitude e da direccao do motor: a mesma regra do Papyrus (DoModelStagger).
+	void AvLevelDir(float mag, float dir, int * lvl, int * fw)
+	{
+		int l = (int)(mag * 4.0f);
+		if(l < 1) l = 1; else if(l > 4) l = 4;
+		*lvl = l;
+		*fw = (dir >= 0.25f && dir < 0.75f) ? 1 : 0;
+	}
+	bool AvWriteStagger(void * holder, int lvl, int fw)
+	{
+		if(g_avState != 1 || g_avSetInt < 0) return false;
+		BSFixedString nL("msl_staggerLevel"), nF("msl_staggerDirection");
+		const bool a = AvSetI(holder, g_avSetInt, &nL, lvl);
+		const bool b = AvSetI(holder, g_avSetInt, &nF, fw);
+		return a && b;
+	}
+
 	// Estamina (valor de ator 26): escreve e verifica. Sem objetos com destrutor.
 	bool AddStamina(Actor * a, float delta, float * oldv, float * newv)
 	{
@@ -2163,6 +2292,26 @@ namespace
 			if(lvl >= 1 && lvl <= 4) mag = (lvl >= 4) ? 1.0f : (0.25f * (float)lvl + 0.01f);
 			// direccao: 0 = o golpe vem da frente (cai para tras); behindDir (0.3, faixa 0.25-0.5 do Stagger Lock Behaviour) = vem de tras (cai para a frente)
 			if(attackerId && mag >= 0.0f && AttackerBehind(victim, attackerId)) dir = g_cfg.behindDir;
+		}
+
+		// v0.29.6: com as variaveis do grafo verificadas, o stagger do modelo Maxsu e feito aqui, no mesmo frame, sem Papyrus.
+		// Se o grafo recusar (ex.: bNoStagger ligado), segue o caminho do Papyrus como antes.
+		if(g_cfg.model >= 1 && mag >= 0.0f && g_avState == 1 && victim && victim->formType == kFormType_Character && Engine::LifeState((Actor *)victim) == 0)
+		{
+			int lvl = 1, fw = 0;
+			AvLevelDir(mag, dir, &lvl, &fw);
+			void * holder = (UInt8 *)victim + 0x20;
+			if(AvWriteStagger(holder, lvl, fw))
+			{
+				BSFixedString ev(g_cfg.nativeEvent);
+				void * fn = ReadVtblSlot(holder, g_cfg.nativeSlot);
+				bool res = false;
+				if(fn && CallNotify(holder, fn, &ev, &res) && res)
+				{
+					if(victim->formID == 0x14) g_ownAnimUntil = GetTickCount() + 700;
+					return;
+				}
+			}
 		}
 
 		Lock();
@@ -3300,6 +3449,7 @@ namespace
 					if(h.victimRef && ReadAV((Actor *)h.victimRef, 26, &sc, &sm) && sc > 0.0f) RestoreAV((Actor *)h.victimRef, 26, -sc);
 					_MESSAGE("POSTURE BROKEN (player): %.1f s exposed (damage x%.1f, stamina 0, no blocking)", g_cfg.brokenSeconds, g_cfg.brokenDmgMult);
 				}
+				else if(postureBroke) { }	// v0.29.6: o tipo ja foi escolhido acima (antes o poise quebrado sobrepunha o 4 e o NPC ficava livre durante a animacao de execucao)
 				else if(poiseBroke || bossStagger) kind = 3;
 				else if(inLock)
 				{
@@ -3986,7 +4136,6 @@ namespace
 	}
 
 	volatile DWORD g_exhaustBlockUntil = 0;	// exaustao do jogador: ataque, ataque forte, bloqueio, salto e bash ficam bloqueados no grafo de animacao
-	volatile DWORD g_ownAnimUntil = 0;		// o Papyrus esta a enviar a animacao de bleedout/stagger do mod
 	struct BleedAcc { UInt32 id; DWORD tick; int ok; };
 	BleedAcc g_bleedAcc[8];
 	int g_bleedAccN = 0;
@@ -4187,6 +4336,22 @@ namespace
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
 
+
+	// Sem objetos com destrutor nao da: usa BSFixedString, por isso o __try fica nas funcoes de baixo nivel (AvCall, ReadVtblSlot).
+	void AvConvertVanilla(void * holder, const BSFixedString * evn)
+	{
+		if(!evn || !evn->data || _stricmp(evn->data, g_cfg.nativeEvent) != 0 || g_avGetFlt < 0) return;
+		BSFixedString nM("staggerMagnitude"), nD("staggerDirection");
+		UInt32 mb = 0, db = 0;
+		if(!AvGetRaw(holder, g_avGetFlt, &nM, &mb) || !AvGetRaw(holder, g_avGetFlt, &nD, &db)) return;
+		float mag, dir;
+		memcpy(&mag, &mb, 4); memcpy(&dir, &db, 4);
+		if(!(mag == mag) || !(dir == dir) || mag < 0.0f || mag > 8.0f) return;
+		int lvl = 1, fw = 0;
+		AvLevelDir(mag, dir, &lvl, &fw);
+		AvWriteStagger(holder, lvl, fw);
+	}
+
 	void NativePlayerSwing(const char * ev);
 	bool __fastcall HookNotify(void * holder, void *, const BSFixedString * evn)
 	{
@@ -4195,6 +4360,8 @@ namespace
 		void * orig = FindNotifyOrig(vtbl);
 		if(!orig) return false;
 		if(ShouldBlockNotify(holder, evn)) return true;
+		// v0.29.6: staggerStart do motor (nao nosso): converte a magnitude e a direccao que o motor definiu nos niveis do Maxsu antes de o grafo ver o evento
+		if(g_avState == 1 && g_cfg.model >= 1 && !g_ownNotify) AvConvertVanilla(holder, evn);
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		// v0.28.0 (Etapa C): o golpe do jogador e cobrado aqui, quando o grafo aceita o inicio do ataque (sem Papyrus)
@@ -5193,7 +5360,7 @@ namespace
 		if(g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenDelayMs) return 0.0f;
 		// v0.29.0: em combate a regeneracao base vem da tabela por classe da armadura (sem somar a penalidade por classe); 0 = forma antiga
 		float r;
-		if(g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f) r = 100.0f * mods * g_cfg.classRegenCombat[cls] / 100.0f;
+		if(g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f) r = 100.0f * mods * g_cfg.classRegenCombat[cls] / 100.0f * (g_cfg.regenCombatPct / 150.0f);	// v0.29.6: o cursor 'regeneracao em combate' escala a tabela (150 = como a tabela)
 		else r = base * mods * g_cfg.regenCombatPct / 100.0f;
 		if(g_blockHeld) r *= g_cfg.regenBlockFactor;
 		return r;
@@ -5666,6 +5833,7 @@ namespace
 			TickNpcSwings(now);
 			TickParryCap(now);
 			TickBlockReact(now);
+			AvTryInit();
 			TickPerilous(now);
 			InpaCtlTick(now);
 			TickFleeWatch(now);

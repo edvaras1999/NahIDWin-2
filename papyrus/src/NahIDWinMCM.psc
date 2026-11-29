@@ -568,10 +568,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 19 && buildTab == tab
+	if count > 0 && tableRev == 20 && buildTab == tab
 		return
 	endif
-	tableRev = 19
+	tableRev = 20
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -717,7 +717,6 @@ Function BuildTable(int tab)
 	AddSetting(16, 0, "Perilous", "ParryPosture", "Ataque perigoso: postura no parry", "Perilous: parry posture", "Postura extra (fracao do maximo) que o atacante leva se fizeres parry.", "Extra posture (fraction of max) the attacker takes if you parry.", 0.1, 1.0, 0.05, 0.5)
 	AddSetting(19, 1, "Magic", "DeflectEnabled", "Deflexao de magia", "Magic deflect", "Depois de um parry numa magia, enquanto seguras o bloqueio a magia e devolvida ao conjurador.", "After parrying a spell, while you hold block the spell is reflected to the caster.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(19, 0, "Magic", "DotPoiseMult", "Magia continua: poise/postura (x)", "Continuous magic: poise/posture (x)", "Fracao do poise/postura de magia continua (Chamas...). O golpe conta no maximo 1 vez por segundo.", "Fraction of poise/posture from continuous magic (Flames...). Counts at most once per second.", 0.0, 1.0, 0.05, 0.5)
-	AddSetting(20, 1, "Stagger", "Behavior", "Eventos de behavior (POISE)", "Behavior events (POISE)", "Ligado: usa as animacoes do mod Nemesis NahIDWin Behavior (poise_*). So ligar depois de instala-lo e rodar o Nemesis. Desligado: stagger vanilla.", "On: uses the animations of the NahIDWin Behavior Nemesis mod (poise_*). Turn on only after installing it and running Nemesis. Off: vanilla stagger.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(20, 1, "Safety", "ControlsWatchdog", "Vigia de controles (log)", "Controls watchdog (log)", "Regista no log quando algum controle do jogador (menu, movimento, etc.) fica bloqueado. Ajuda a achar o mod que impede de salvar.", "Logs when a player control (menu, movement, etc.) gets blocked. Helps find the mod that stops saving.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(20, 1, "Safety", "AutoFix", "Reativar controles presos (automatico)", "Auto re-enable stuck controls", "Se os controles ficarem bloqueados depois do combate (e fora de menus), o mod tenta reativa-los. Pode interferir em cenas de missoes.", "If controls stay blocked after combat (outside menus) the mod tries to re-enable them. May interfere with quest scenes.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(20, 0, "Performance", "Mode", "Modo de desempenho (0 normal, 1 leve, 2 minimo)", "Performance mode (0 normal, 1 light, 2 minimal)", "Leve: sem log de depuracao, ciclos mais lentos. Minimo: tambem sem as nossas barras no HUD. Reinicie o jogo para aplicar tudo.", "Light: no debug log, slower loops. Minimal: also no own HUD bars. Restart the game to apply everything.", 0.0, 2.0, 1.0, 0.0)
@@ -1218,11 +1217,6 @@ Function DrawPage1()
 	endif
 	DrawBlock(5, "Stamina", "Estamina")
 	DrawBlock(4, "Exhaustion", "Exaustao")
-	Hdr("Stamina Game Setting", "Estamina (Game Setting)")
-	GSli(23, "Sprint Stamina Drain Base", "Gasto Base da Corrida")
-	GSli(24, "Sprint Stamina Drain Mult", "Gasto da Corrida por Peso")
-	GSli(25, "Combat Stamina Regen", "Regeneracao de Estamina em Combate")
-	GSli(26, "Stamina Regen Delay", "Pausa da Regeneracao de Estamina")
 	SetCursorPosition(1)
 	DrawBlock(9, "Armor", "Armadura")
 	DrawBlock(8, "Stamina cost per weapon type", "Custo de estamina por tipo de arma")
