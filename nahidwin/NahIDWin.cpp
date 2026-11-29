@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.6 (native stagger variables, Maxsu levels in the same frame)"
+#define PLUGIN_VERSION_STR	"0.29.7 (Maxsu level set before the stagger event)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -1703,41 +1703,59 @@ namespace
 		*out = buf;
 		return true;
 	}
-	// Autoteste no jogador: acha uma funcao que escreve um inteiro e outra que o le de volta, e confirma com um valor de teste.
-	bool AvSelfTest(void * holder)
+	// Linha de bytes em hexadecimal (diagnostico, uma vez ao carregar).
+	void AvHexLine(const char * tag, void * p, int n)
+	{
+		unsigned char b[0x60];
+		if(n > 0x60) n = 0x60;
+		char line[256]; line[0] = 0;
+		if(p && ReadBytes(p, b, n))
+			for(int i = 0; i < n; i++) { char two[4]; _snprintf_s(two, sizeof(two), _TRUNCATE, "%02X", b[i]); strcat_s(line, sizeof(line), two); }
+		_MESSAGE("%s %08X : %s", tag, (unsigned)reinterpret_cast<UInt32>(p), line[0] ? line : "(unreadable)");
+	}
+	// Autoteste no jogador. As tres funcoes de 2 argumentos (nome, valor) da tabela sao Set Bool/Int/Float de variavel do grafo: o valor vai por valor.
+	// Sem leitura de volta: o tipo de cada uma e deduzido pelo resultado (o grafo recusa o tipo errado) com dois valores que ja eram o padrao
+	// (staggerDirection = 1.0 e msl_staggerLevel = 1), por isso o teste nao altera nada. Se nao der um resultado unico, nao se usa nenhuma.
+	bool AvSelfTest(void * holder, bool verbose)
 	{
 		int cand[16]; int n = 0;
 		for(int s = 6; s <= 18 && n < 16; s++) { void * fn = ReadVtblSlot(holder, s); if(fn && AvShape(fn)) cand[n++] = s; }
-		if(n < 2) return false;
+		if(verbose)
+		{
+			_MESSAGE("graph variables: %d candidate slots by code shape", n);
+			for(int i = 0; i < n; i++)
+			{
+				void * fn = ReadVtblSlot(holder, cand[i]);
+				unsigned char b[0x40];
+				if(fn && ReadBytes(fn, b, 0x40))
+				{
+					INT32 rel; memcpy(&rel, b + 29, 4);
+					AvHexLine("graph variables: inner function", (UInt8 *)fn + 33 + rel, 0x40);
+				}
+			}
+			for(int s = 10; s <= 13; s++) { char t[48]; _snprintf_s(t, sizeof(t), _TRUNCATE, "graph variables: slot %d", s); AvHexLine(t, ReadVtblSlot(holder, s), 0x60); }
+		}
+		if(n < 1) return false;
 		BSFixedString nL("msl_staggerLevel"), nD("staggerDirection");
-		bool intOK[16], fltOK[16];
-		const UInt32 SENT = 0x7A7A7A7A;
+		bool rD[16], rL[16];
 		for(int i = 0; i < n; i++)
 		{
-			intOK[i] = fltOK[i] = false;
 			void * fn = ReadVtblSlot(holder, cand[i]);
-			bool r = false; UInt32 buf = SENT;
-			if(AvCall(holder, fn, &nL, (UInt32)(UINT_PTR)&buf, &r) && buf != SENT) intOK[i] = true;
-			buf = SENT;
-			if(AvCall(holder, fn, &nD, (UInt32)(UINT_PTR)&buf, &r) && buf != SENT) { float f; memcpy(&f, &buf, 4); if(f == f && f > -2.0f && f < 3.0f) fltOK[i] = true; }
+			bool r = false;
+			rD[i] = AvCall(holder, fn, &nD, 0x3F800000, &r) && r;
+			r = false;
+			rL[i] = AvCall(holder, fn, &nL, 1, &r) && r;
+			if(verbose) _MESSAGE("graph variables: slot %d  staggerDirection(float 1.0)=%d  msl_staggerLevel(int 1)=%d", cand[i], rD[i] ? 1 : 0, rL[i] ? 1 : 0);
 		}
-		int setS = -1, getS = -1;
-		for(int a = 0; a < n && setS < 0; a++)
-			for(int g = 0; g < n && setS < 0; g++)
-			{
-				if(!intOK[g] || a == g) continue;
-				if(!AvSetI(holder, cand[a], &nL, 3)) continue;
-				UInt32 v = 0;
-				if(!AvGetRaw(holder, cand[g], &nL, &v) || v != 3) continue;
-				AvSetI(holder, cand[a], &nL, 1);
-				if(!AvGetRaw(holder, cand[g], &nL, &v) || v != 1) continue;
-				setS = cand[a]; getS = cand[g];
-			}
-		if(setS < 0) return false;
-		int fltS = -1;
-		for(int i = 0; i < n; i++) if(fltOK[i]) { fltS = cand[i]; break; }
-		AvSetI(holder, setS, &nD, 0x3F800000);	// devolve staggerDirection ao valor por omissao (1.0), caso o teste o tenha alterado
-		g_avSetInt = setS; g_avGetInt = getS; g_avGetFlt = fltS;
+		int nSet = 0, setS = -1, nAnyL = 0;
+		for(int i = 0; i < n; i++)
+		{
+			if(rL[i]) nAnyL++;
+			if(rL[i] && !rD[i]) { nSet++; setS = cand[i]; }
+		}
+		if(verbose && nAnyL == 0) _MESSAGE("graph variables: msl_staggerLevel is NOT reachable by name from the actor graph (the script path could not set it either)");
+		if(nSet != 1) return false;
+		g_avSetInt = setS;
 		return true;
 	}
 	void AvTryInit()
@@ -1748,12 +1766,13 @@ namespace
 		const DWORD now = GetTickCount();
 		if(g_avNextTry && (LONG)(now - g_avNextTry) < 0) return;
 		g_avNextTry = now + 3000;
-		if(AvSelfTest((UInt8 *)pl + 0x20))
+		const bool verbose = (g_avTries == 0 || g_avTries == 6);
+		if(AvSelfTest((UInt8 *)pl + 0x20, verbose))
 		{
 			g_avState = 1;
-			_MESSAGE("graph variables: verified (write slot %d, read int slot %d, read float slot %d) - the Maxsu stagger levels are set natively", g_avSetInt, g_avGetInt, g_avGetFlt);
+			_MESSAGE("graph variables: verified (integer write slot %d) - the Maxsu stagger levels are set natively", g_avSetInt);
 		}
-		else if(++g_avTries >= 20)
+		else if(++g_avTries >= 12)
 		{
 			g_avState = 2;
 			_MESSAGE("graph variables: could not be verified in this game build (%d tries) - the stagger keeps using the script path", g_avTries);
@@ -2361,14 +2380,14 @@ namespace
 	}
 
 	// Execucao: o Papyrus lanca o feitico de execucao do Inpa (ou mata, em gigantes/dragoes). Nao depende do OnHit do Inpa.
-	void SendExecuteEvent(TESObjectREFR * ref, const char * tag)
+	void SendExecuteEvent(TESObjectREFR * ref, const char * tag, float hp = -1.0f, float hpMax = -1.0f)
 	{
 		if(!ref) return;
 		EventDispatcher<PoiseModEvent> * d = NULL;
 		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
 		if(!d) return;
 		g_execTick = GetTickCount();
-		_MESSAGE("EXECUTION requested: victim=%08X %s", (UInt32)ref->formID, tag);
+		_MESSAGE("EXECUTION requested: victim=%08X %s (health %.0f of %.0f, the lethal animation needs %.0f or less)", (UInt32)ref->formID, tag, hp, hpMax, hpMax * 0.30f);
 		PoiseModEvent evn("NahIDWin_Execute", tag, 0.0f, (TESForm *)ref);
 		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
 	}
@@ -3511,9 +3530,9 @@ namespace
 		{
 			// v0.29.5: vida restante cabe no dano da execucao -> execucao letal pelo caminho do modo; senao (e sempre nos gigantes/chefes/dragoes) o script com dano de 30%
 			g_execAtk = h.attackerId;
-			if(execLethalOK && g_cfg.execMode == 4 && g_cfg.kokusenAnim) SendExecuteEvent(h.victimRef, "kokusen");
+			if(execLethalOK && g_cfg.execMode == 4 && g_cfg.kokusenAnim) SendExecuteEvent(h.victimRef, "kokusen", h.victim.hp, h.victim.hpMax);
 			else if(execLethalOK && g_cfg.execLethal) g_execTick = GetTickCount();
-			else SendExecuteEvent(h.victimRef, "script");
+			else SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);
 		}
 
 		// empurrao: so no stagger pesado e so em condicoes especificas
@@ -3651,6 +3670,12 @@ namespace
 			{
 				const int tier = (kind == 3) ? (postureBroke ? 4 : 3) : kind;
 				NativeStaggerTier(h.victimRef, tier, (TESObjectREFR *)h.attackerActor);
+			}
+			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3))
+			{
+				// v0.29.7: o nivel (1-4) e a direccao tem de estar no grafo ANTES do evento: sem isto o grafo ficava sempre no nivel 1 (um so stagger)
+				SendStaggerEvent(h.victimRef, h.attackerId, kind);
+				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
 			}
 			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && !(h.victim.isPlayer && kind == 3))
 			{
