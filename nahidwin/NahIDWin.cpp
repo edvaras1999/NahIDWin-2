@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.7 (Maxsu level set before the stagger event)"
+#define PLUGIN_VERSION_STR	"0.29.8 (back to the Stagger Lock Behaviour, no falls for giants and draugr)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -183,7 +183,7 @@ namespace
 		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange;
 		float	npcBlockedMult, npcPostureBlockedMult, npcSwingPct, npcBlockPct;
 		float	levelPoise, atkLevelDmg, playerStaggerFloor, creatureDmgMult, giantDmgMult, exhaustBlockMult;
-		int		exhaustBlockActions, behavior, model;
+		int		exhaustBlockActions, behavior, model, noFallMax, noFallEngine;
 		float	exhAtkDmgMult, exhAtkPoiseMult, selfPoiseLight, selfPoiseHeavy, brokenSeconds, brokenDmgMult;
 		int		legacyStagger;
 		int		suppressVanilla, npcGuardRules, staggerGuardMs, npcBlockDelayMs, lockRepeatMs, lockRetryMs, lockMaxRetries;
@@ -473,6 +473,8 @@ namespace
 		c.resetFraction	= IniF("Stagger", "ResetFraction", 1.0f);
 		c.immuneSeconds	= IniF("Stagger", "ImmuneSeconds", 2.5f);
 		c.model			= IniI("Stagger", "Model", 1);
+		c.noFallMax		= IniI("Stagger", "NoFallMaxLevel", 2);		// v0.29.8: nivel maximo (1 leve .. 3 pesado; 0 = desligado) para gigantes, Draugr, Falmer e espectros de gelo
+		c.noFallEngine	= IniI("Stagger", "NoFallBlockEngine", 1);		// v0.29.8: 1 = o stagger forte do proprio motor nesses alvos e filtrado (so os do mod, limitados, passam)
 		c.behindDir		= IniF("Stagger", "BehindDirection", 0.3f);
 		if(c.behindDir < 0.25f || c.behindDir >= 0.5f) c.behindDir = 0.3f;
 		c.lightEnabled	= IniI("Stagger", "LightEnabled", 1);
@@ -1649,151 +1651,7 @@ namespace
 	}
 
 
-	// ---- v0.29.6: variaveis do grafo de animacao pela tabela do IAnimationGraphManagerHolder (sem Papyrus, no mesmo frame) ----
-	// Nenhum endereco fixo: as funcoes lidas da tabela do proprio jogo so sao usadas depois de um autoteste de escrita e leitura de volta.
-	volatile DWORD	g_ownAnimUntil = 0;		// o mod esta a enviar a animacao de bleedout/stagger (o Papyrus ou a DLL): o escudo nao a filtra
-	volatile LONG	g_avState = 0;			// 0 por testar, 1 verificado, 2 indisponivel
-	int				g_avSetInt = -1, g_avGetInt = -1, g_avGetFlt = -1, g_avTries = 0;
-	DWORD			g_avNextTry = 0;
-	void *			g_avShapeOk[8];
-	int				g_avShapeN = 0;
-
-	// Forma das funcoes Get/Set de variavel (2 argumentos: nome e valor/ponteiro): verificada nos bytes lidos do jogo (log v0.29.2 e seguintes).
-	bool AvShape(void * fn)
-	{
-		if(!fn) return false;
-		for(int i = 0; i < g_avShapeN; i++) if(g_avShapeOk[i] == fn) return true;
-		unsigned char b[0x40];
-		if(!ReadBytes(fn, b, 0x40)) return false;
-		static const unsigned char head[] = { 0x8B, 0x49, 0x68, 0x85, 0xC9, 0x74 };		// mov ecx,[ecx+68]; test ecx,ecx; jz
-		static const unsigned char mid[] = { 0x85, 0xC0, 0x74 };						// test eax,eax; jz
-		static const unsigned char args[] = { 0x8B, 0x4C, 0x24, 0x08, 0x8B, 0x54, 0x24, 0x04, 0x51, 0x52, 0x8B, 0xC8, 0xE8 };	// le arg2 e arg1, empilha, chama
-		if(memcmp(b, head, sizeof(head)) != 0 || b[7] != 0xE8 || memcmp(b + 12, mid, sizeof(mid)) != 0 || memcmp(b + 16, args, sizeof(args)) != 0) return false;
-		bool ret8 = false;
-		for(int i = 29; i + 2 < 0x40; i++) if(b[i] == 0xC2 && b[i + 1] == 0x08 && b[i + 2] == 0x00) { ret8 = true; break; }
-		if(!ret8) return false;
-		if(g_avShapeN < 8) g_avShapeOk[g_avShapeN++] = fn;
-		return true;
-	}
-	bool AvCall(void * holder, void * fn, const BSFixedString * name, UInt32 arg, bool * ret)
-	{
-		__try
-		{
-			typedef bool (__thiscall * AvFn)(void *, const BSFixedString *, UInt32);
-			*ret = ((AvFn)fn)(holder, name, arg);
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return false;
-		}
-	}
-	bool AvSetI(void * holder, int slot, const BSFixedString * name, int value)
-	{
-		void * fn = ReadVtblSlot(holder, slot);
-		bool r = false;
-		return fn && AvShape(fn) && AvCall(holder, fn, name, (UInt32)value, &r) && r;
-	}
-	bool AvGetRaw(void * holder, int slot, const BSFixedString * name, UInt32 * out)
-	{
-		void * fn = ReadVtblSlot(holder, slot);
-		bool r = false;
-		UInt32 buf = 0x7A7A7A7A;
-		if(!fn || !AvShape(fn) || !AvCall(holder, fn, name, (UInt32)(UINT_PTR)&buf, &r) || !r) return false;
-		*out = buf;
-		return true;
-	}
-	// Linha de bytes em hexadecimal (diagnostico, uma vez ao carregar).
-	void AvHexLine(const char * tag, void * p, int n)
-	{
-		unsigned char b[0x60];
-		if(n > 0x60) n = 0x60;
-		char line[256]; line[0] = 0;
-		if(p && ReadBytes(p, b, n))
-			for(int i = 0; i < n; i++) { char two[4]; _snprintf_s(two, sizeof(two), _TRUNCATE, "%02X", b[i]); strcat_s(line, sizeof(line), two); }
-		_MESSAGE("%s %08X : %s", tag, (unsigned)reinterpret_cast<UInt32>(p), line[0] ? line : "(unreadable)");
-	}
-	// Autoteste no jogador. As tres funcoes de 2 argumentos (nome, valor) da tabela sao Set Bool/Int/Float de variavel do grafo: o valor vai por valor.
-	// Sem leitura de volta: o tipo de cada uma e deduzido pelo resultado (o grafo recusa o tipo errado) com dois valores que ja eram o padrao
-	// (staggerDirection = 1.0 e msl_staggerLevel = 1), por isso o teste nao altera nada. Se nao der um resultado unico, nao se usa nenhuma.
-	bool AvSelfTest(void * holder, bool verbose)
-	{
-		int cand[16]; int n = 0;
-		for(int s = 6; s <= 18 && n < 16; s++) { void * fn = ReadVtblSlot(holder, s); if(fn && AvShape(fn)) cand[n++] = s; }
-		if(verbose)
-		{
-			_MESSAGE("graph variables: %d candidate slots by code shape", n);
-			for(int i = 0; i < n; i++)
-			{
-				void * fn = ReadVtblSlot(holder, cand[i]);
-				unsigned char b[0x40];
-				if(fn && ReadBytes(fn, b, 0x40))
-				{
-					INT32 rel; memcpy(&rel, b + 29, 4);
-					AvHexLine("graph variables: inner function", (UInt8 *)fn + 33 + rel, 0x40);
-				}
-			}
-			for(int s = 10; s <= 13; s++) { char t[48]; _snprintf_s(t, sizeof(t), _TRUNCATE, "graph variables: slot %d", s); AvHexLine(t, ReadVtblSlot(holder, s), 0x60); }
-		}
-		if(n < 1) return false;
-		BSFixedString nL("msl_staggerLevel"), nD("staggerDirection");
-		bool rD[16], rL[16];
-		for(int i = 0; i < n; i++)
-		{
-			void * fn = ReadVtblSlot(holder, cand[i]);
-			bool r = false;
-			rD[i] = AvCall(holder, fn, &nD, 0x3F800000, &r) && r;
-			r = false;
-			rL[i] = AvCall(holder, fn, &nL, 1, &r) && r;
-			if(verbose) _MESSAGE("graph variables: slot %d  staggerDirection(float 1.0)=%d  msl_staggerLevel(int 1)=%d", cand[i], rD[i] ? 1 : 0, rL[i] ? 1 : 0);
-		}
-		int nSet = 0, setS = -1, nAnyL = 0;
-		for(int i = 0; i < n; i++)
-		{
-			if(rL[i]) nAnyL++;
-			if(rL[i] && !rD[i]) { nSet++; setS = cand[i]; }
-		}
-		if(verbose && nAnyL == 0) _MESSAGE("graph variables: msl_staggerLevel is NOT reachable by name from the actor graph (the script path could not set it either)");
-		if(nSet != 1) return false;
-		g_avSetInt = setS;
-		return true;
-	}
-	void AvTryInit()
-	{
-		if(g_avState != 0 || g_cfg.model < 1) return;
-		TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
-		if(!pl) return;
-		const DWORD now = GetTickCount();
-		if(g_avNextTry && (LONG)(now - g_avNextTry) < 0) return;
-		g_avNextTry = now + 3000;
-		const bool verbose = (g_avTries == 0 || g_avTries == 6);
-		if(AvSelfTest((UInt8 *)pl + 0x20, verbose))
-		{
-			g_avState = 1;
-			_MESSAGE("graph variables: verified (integer write slot %d) - the Maxsu stagger levels are set natively", g_avSetInt);
-		}
-		else if(++g_avTries >= 12)
-		{
-			g_avState = 2;
-			_MESSAGE("graph variables: could not be verified in this game build (%d tries) - the stagger keeps using the script path", g_avTries);
-		}
-	}
-	// Nivel (1-4) e direccao (0 tras, 1 frente) a partir da magnitude e da direccao do motor: a mesma regra do Papyrus (DoModelStagger).
-	void AvLevelDir(float mag, float dir, int * lvl, int * fw)
-	{
-		int l = (int)(mag * 4.0f);
-		if(l < 1) l = 1; else if(l > 4) l = 4;
-		*lvl = l;
-		*fw = (dir >= 0.25f && dir < 0.75f) ? 1 : 0;
-	}
-	bool AvWriteStagger(void * holder, int lvl, int fw)
-	{
-		if(g_avState != 1 || g_avSetInt < 0) return false;
-		BSFixedString nL("msl_staggerLevel"), nF("msl_staggerDirection");
-		const bool a = AvSetI(holder, g_avSetInt, &nL, lvl);
-		const bool b = AvSetI(holder, g_avSetInt, &nF, fw);
-		return a && b;
-	}
+	volatile DWORD	g_ownAnimUntil = 0;		// o mod esta a enviar a animacao de bleedout/stagger: o escudo nao a filtra
 
 	// Estamina (valor de ator 26): escreve e verifica. Sem objetos com destrutor.
 	bool AddStamina(Actor * a, float delta, float * oldv, float * newv)
@@ -2288,6 +2146,45 @@ namespace
 		return false;
 	}
 
+	// v0.29.8: alvos que nao devem cair no chao (cair e levantar aumenta o risco de ficarem presos): gigantes (massa da raca), Draugr, Falmer e espectros de gelo (nome da raca).
+	std::map<UInt32, bool>	g_noFallRace;
+	bool NoFallReadRace(TESObjectREFR * ref, UInt32 * rid, float * mass, char * name, int nameLen)
+	{
+		__try
+		{
+			TESRace * race = ((Actor *)ref)->race;
+			if(!race || race->formType != kFormType_Race) return false;
+			*rid = race->formID;
+			*mass = race->data.mass;
+			const char * nm = race->fullName.name.data;
+			name[0] = 0;
+			if(nm) { strncpy_s(name, nameLen, nm, _TRUNCATE); _strlwr_s(name, nameLen); }
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	bool NoFall(TESObjectREFR * ref)
+	{
+		if(!ref || ref->formType != kFormType_Character || ref->formID == 0x14 || g_cfg.noFallMax < 1 || g_cfg.noFallMax > 3) return false;
+		UInt32 rid = 0; float mass = 0.0f; char low[96]; low[0] = 0;
+		if(!NoFallReadRace(ref, &rid, &mass, low, sizeof(low))) return false;
+		if(mass >= g_cfg.kbGiantMass) return true;
+		bool r = false, known = false;
+		Lock();
+		{
+			std::map<UInt32, bool>::iterator it = g_noFallRace.find(rid);
+			if(it != g_noFallRace.end()) { r = it->second; known = true; }
+		}
+		Unlock();
+		if(known) return r;
+		r = strstr(low, "draugr") || strstr(low, "falmer") || strstr(low, "wraith");
+		Lock();
+		if(g_noFallRace.size() > 200) g_noFallRace.clear();
+		g_noFallRace[rid] = r;
+		Unlock();
+		return r;
+	}
+
 	// tier: 1 = stagger leve, 2 = medio, 3 = pesado (poise quebrou), 4 = BleedOut (postura quebrou)
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier)
 	{
@@ -2308,29 +2205,10 @@ namespace
 			if(tier >= 1 && tier <= 3) lvl = g_cfg.animTier[tier];
 			else if(tier == 5) lvl = g_cfg.knockAnim;
 			else if(tier == 7) lvl = g_cfg.exhaustAnim;
+			if(lvl > g_cfg.noFallMax && NoFall(victim)) lvl = g_cfg.noFallMax;	// v0.29.8: nunca cai
 			if(lvl >= 1 && lvl <= 4) mag = (lvl >= 4) ? 1.0f : (0.25f * (float)lvl + 0.01f);
 			// direccao: 0 = o golpe vem da frente (cai para tras); behindDir (0.3, faixa 0.25-0.5 do Stagger Lock Behaviour) = vem de tras (cai para a frente)
 			if(attackerId && mag >= 0.0f && AttackerBehind(victim, attackerId)) dir = g_cfg.behindDir;
-		}
-
-		// v0.29.6: com as variaveis do grafo verificadas, o stagger do modelo Maxsu e feito aqui, no mesmo frame, sem Papyrus.
-		// Se o grafo recusar (ex.: bNoStagger ligado), segue o caminho do Papyrus como antes.
-		if(g_cfg.model >= 1 && mag >= 0.0f && g_avState == 1 && victim && victim->formType == kFormType_Character && Engine::LifeState((Actor *)victim) == 0)
-		{
-			int lvl = 1, fw = 0;
-			AvLevelDir(mag, dir, &lvl, &fw);
-			void * holder = (UInt8 *)victim + 0x20;
-			if(AvWriteStagger(holder, lvl, fw))
-			{
-				BSFixedString ev(g_cfg.nativeEvent);
-				void * fn = ReadVtblSlot(holder, g_cfg.nativeSlot);
-				bool res = false;
-				if(fn && CallNotify(holder, fn, &ev, &res) && res)
-				{
-					if(victim->formID == 0x14) g_ownAnimUntil = GetTickCount() + 700;
-					return;
-				}
-			}
 		}
 
 		Lock();
@@ -3671,9 +3549,9 @@ namespace
 				const int tier = (kind == 3) ? (postureBroke ? 4 : 3) : kind;
 				NativeStaggerTier(h.victimRef, tier, (TESObjectREFR *)h.attackerActor);
 			}
-			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3))
+			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3) && NoFall(h.victimRef))
 			{
-				// v0.29.7: o nivel (1-4) e a direccao tem de estar no grafo ANTES do evento: sem isto o grafo ficava sempre no nivel 1 (um so stagger)
+				// v0.29.8: gigantes, Draugr, Falmer e espectros de gelo: o stagger vai pelo caminho que limita o nivel (nunca cai)
 				SendStaggerEvent(h.victimRef, h.attackerId, kind);
 				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
 			}
@@ -4362,21 +4240,6 @@ namespace
 	}
 
 
-	// Sem objetos com destrutor nao da: usa BSFixedString, por isso o __try fica nas funcoes de baixo nivel (AvCall, ReadVtblSlot).
-	void AvConvertVanilla(void * holder, const BSFixedString * evn)
-	{
-		if(!evn || !evn->data || _stricmp(evn->data, g_cfg.nativeEvent) != 0 || g_avGetFlt < 0) return;
-		BSFixedString nM("staggerMagnitude"), nD("staggerDirection");
-		UInt32 mb = 0, db = 0;
-		if(!AvGetRaw(holder, g_avGetFlt, &nM, &mb) || !AvGetRaw(holder, g_avGetFlt, &nD, &db)) return;
-		float mag, dir;
-		memcpy(&mag, &mb, 4); memcpy(&dir, &db, 4);
-		if(!(mag == mag) || !(dir == dir) || mag < 0.0f || mag > 8.0f) return;
-		int lvl = 1, fw = 0;
-		AvLevelDir(mag, dir, &lvl, &fw);
-		AvWriteStagger(holder, lvl, fw);
-	}
-
 	void NativePlayerSwing(const char * ev);
 	bool __fastcall HookNotify(void * holder, void *, const BSFixedString * evn)
 	{
@@ -4385,8 +4248,7 @@ namespace
 		void * orig = FindNotifyOrig(vtbl);
 		if(!orig) return false;
 		if(ShouldBlockNotify(holder, evn)) return true;
-		// v0.29.6: staggerStart do motor (nao nosso): converte a magnitude e a direccao que o motor definiu nos niveis do Maxsu antes de o grafo ver o evento
-		if(g_avState == 1 && g_cfg.model >= 1 && !g_ownNotify) AvConvertVanilla(holder, evn);
+		if(g_cfg.noFallEngine && !g_ownNotify && evn && evn->data && _stricmp(evn->data, g_cfg.nativeEvent) == 0 && holder && NoFall((TESObjectREFR *)((UInt8 *)holder - 0x20))) return true;
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		// v0.28.0 (Etapa C): o golpe do jogador e cobrado aqui, quando o grafo aceita o inicio do ataque (sem Papyrus)
@@ -5858,7 +5720,6 @@ namespace
 			TickNpcSwings(now);
 			TickParryCap(now);
 			TickBlockReact(now);
-			AvTryInit();
 			TickPerilous(now);
 			InpaCtlTick(now);
 			TickFleeWatch(now);

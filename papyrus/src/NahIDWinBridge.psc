@@ -1084,20 +1084,6 @@ Function DoModelStagger(Actor victim, float mag, float dir, int packed, int kind
 	if dir >= 0.0
 		victim.SetAnimationVariableFloat("staggerDirection", dir)
 	endif
-	; v0.29.4: o behavior do Maxsu escolhe a animacao por duas variaveis inteiras (nivel 1-4; direccao 0 = cai para tras, 1 = cai para a frente);
-	; definem-se tambem aqui, para nao depender do calculo interno do behavior
-	int lvl = (mag * 4.0) as int
-	if lvl < 1
-		lvl = 1
-	elseif lvl > 4
-		lvl = 4
-	endif
-	victim.SetAnimationVariableInt("msl_staggerLevel", lvl)
-	if dir >= 0.25
-		victim.SetAnimationVariableInt("msl_staggerDirection", 1)
-	else
-		victim.SetAnimationVariableInt("msl_staggerDirection", 0)
-	endif
 	if victim == pl
 		NahIDWinNative.OwnAnim(700)
 	endif

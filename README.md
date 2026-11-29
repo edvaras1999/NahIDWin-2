@@ -191,6 +191,11 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.8 - back to the Stagger Lock Behaviour, no falls for giants/Draugr/Falmer/ice wraiths
+
+- The Maxsu behavior cannot work on LE here: the 0.29.7 log proved `msl_staggerLevel` is not reachable by name from the actor graph (the base behavior does not declare it), so no script or DLL could select its levels. The mod goes back to the Stagger Lock Behaviour (graph floats `staggerMagnitude` / `staggerDirection`). The native graph-variable self-test, the `msl_` writes and the engine-stagger conversion were removed.
+- Giants (race mass), Draugr, Falmer and ice wraiths (race name) never fall: their forced stagger (hit, poise break, knockback, exhaustion) is capped at `[Stagger] NoFallMaxLevel` (default 2 = medium) and, with `NoFallBlockEngine=1`, the engine's own `staggerStart` on them is filtered. Posture break still kneels (bleedout).
+
 ## v0.29.7 - Maxsu level set before the stagger event
 
 - Cause of "only one stagger animation": the Maxsu behavior picks the animation from the integer graph variables `msl_staggerLevel` (1-4) and `msl_staggerDirection`, which nobody wrote for NPC hits and light/medium hits (they went through the plain `staggerStart`), so the graph always played level 1, backwards. Now every hit stagger (light, medium, heavy; NPC and player) goes through `SendStaggerEvent`, which computes level and direction and, with the native write verified, sets them in the same frame before the event.
