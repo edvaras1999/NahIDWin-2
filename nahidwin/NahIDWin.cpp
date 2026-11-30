@@ -180,7 +180,7 @@ namespace
 		int		newCost, npcSwingCharge, zeroVanilla, classRegen;
 		float	swingBase, swingPerWeight, powerMult2, bashMult2, blockStamFactor, blockStamShield, guardBreakPosture;
 		float	lowStamZone, lowStamRegen, lowStamPoise, poiseRegenMid, poiseRegenLow, classRegenPenalty;
-		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange, exhStopSec, exhRecoverStam;
+		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange, exhRecoverStam;
 		float	npcBlockedMult, npcPostureBlockedMult, npcSwingPct, npcBlockPct;
 		float	levelPoise, atkLevelDmg, playerStaggerFloor, creatureDmgMult, giantDmgMult, exhaustBlockMult;
 		int		exhaustBlockActions, behavior, model, noFallMax;
@@ -516,7 +516,6 @@ namespace
 		c.classRegenCombat[0] = 0.0f;
 		c.exhaustMaxSeconds = IniF("Exhaustion", "MaxSeconds", 8.0f);
 		c.exhaustTargetPct = IniF("Exhaustion", "TargetPercent", 40.0f);
-		c.exhStopSec = IniF("Exhaustion", "StopSeconds", 1.5f);
 		c.exhRecoverStam = IniF("Exhaustion", "RecoverStamina", 50.0f);
 		c.exhaustRegenFactor = IniF("Exhaustion", "RegenFactor", 0.6f);
 		c.wornWeightMid	= IniF("Classes", "WornWeightMid", 8.0f);
