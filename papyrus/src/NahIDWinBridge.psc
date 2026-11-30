@@ -917,12 +917,8 @@ Function DoExhaustPlayer()
 		return
 	endif
 	exhaustedNow = true
-	exhStart = Utility.GetCurrentRealTime()
-	exhMin = NahIDWinNative.GetExhaustSeconds()
-	exhMax = NahIDWinNative.GetExhaustMax()
 	lastRegen = 0.0
 	pl.SetActorValue("StaminaRateMult", 0.0)
-	NahIDWinNative.Log("exhaust player start " + exhMin)
 	if NahIDWinNative.GetLanguage() == 1
 		Debug.Notification("NAH-I-D-WIN: EXAUSTO!")
 	else
@@ -931,55 +927,22 @@ Function DoExhaustPlayer()
 	RegisterForSingleUpdate(0.5)
 EndFunction
 
-; Called every update while exhausted: ends it when min time passed and (max time reached or stamina >= target).
+; v0.29.9: uma unica chamada a DLL por ciclo enquanto exausto. A DLL decide o fim (tempo, estamina alvo, parou de bater),
+; da a estamina de recuperacao e limpa o estado; aqui so se repoe a regeneracao.
 Function CheckExhaust()
 	if !exhaustedNow
 		return
 	endif
-	Actor pl = Game.GetPlayer()
-	float el = Utility.GetCurrentRealTime() - exhStart
-	if el < 0.0
-		el = exhMax + 99.0
-	endif
-	float tgtP = NahIDWinNative.GetExhaustTarget()
-	bool done = false
-	float stopSec = NahIDWinNative.IniGetF("Exhaustion", "StopSeconds", 1.5)
-	bool stopped = NahIDWinNative.ExhaustSwingAgo() >= stopSec
-	if el >= exhMin
-		if el >= exhMax
-			done = true
-		elseif stopped && pl.GetActorValue("Stamina") >= pl.GetActorValueMax("Stamina") * tgtP / 100.0
-			done = true
-		endif
-	endif
-	if el >= exhMax + 4.0
-		done = true
-	endif
-	if done
+	if NahIDWinNative.ExhaustTick() == 1
 		EndExhaust()
 	endif
 EndFunction
 
 Function EndExhaust()
-	Actor pl = Game.GetPlayer()
-	NahIDWinNative.ExhaustEnded()
-	float rec = NahIDWinNative.IniGetF("Exhaustion", "RecoverStamina", 50.0)
-	float curSt = pl.GetActorValue("Stamina")
-	; so recebe o bonus quem parou de bater; quem insistiu ate ao limite fica so com a regeneracao normal
-	if NahIDWinNative.ExhaustSwingAgo() < NahIDWinNative.IniGetF("Exhaustion", "StopSeconds", 1.5)
-		rec = 0.0
-	endif
-	if rec > curSt
-		pl.RestoreActorValue("Stamina", rec - curSt)
-	endif
 	exhaustedNow = false
 	lastRegen = -1.0
 	ApplyRegen()
 EndFunction
-
-float exhStart = 0.0
-float exhMin = 2.0
-float exhMax = 8.0
 bool exhaustedNow = false
 ; speedCut/atkCut: no longer applied (0.26.1); kept only so that old saves restore the values they had cut
 float speedCut = 0.0

@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.8 (back to the Stagger Lock Behaviour, no falls for giants and draugr)"
+#define PLUGIN_VERSION_STR	"0.29.9 (executions without the 30 rule, parry stagger option, DLL-applied defences, lighter exhaustion)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -180,10 +180,10 @@ namespace
 		int		newCost, npcSwingCharge, zeroVanilla, classRegen;
 		float	swingBase, swingPerWeight, powerMult2, bashMult2, blockStamFactor, blockStamShield, guardBreakPosture;
 		float	lowStamZone, lowStamRegen, lowStamPoise, poiseRegenMid, poiseRegenLow, classRegenPenalty;
-		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange;
+		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange, exhStopSec, exhRecoverStam;
 		float	npcBlockedMult, npcPostureBlockedMult, npcSwingPct, npcBlockPct;
 		float	levelPoise, atkLevelDmg, playerStaggerFloor, creatureDmgMult, giantDmgMult, exhaustBlockMult;
-		int		exhaustBlockActions, behavior, model, noFallMax, noFallEngine;
+		int		exhaustBlockActions, behavior, model, noFallMax;
 		float	exhAtkDmgMult, exhAtkPoiseMult, selfPoiseLight, selfPoiseHeavy, brokenSeconds, brokenDmgMult;
 		int		legacyStagger;
 		int		suppressVanilla, npcGuardRules, staggerGuardMs, npcBlockDelayMs, lockRepeatMs, lockRetryMs, lockMaxRetries;
@@ -341,6 +341,7 @@ namespace
 
 		// vida (estilo Sekiro): o dano de vida nao depende da dificuldade do jogo
 		int		healthEnabled;
+		float	resMaxRes, resMaxArmor, resShield, resWeapon, resBlockMax;	// v0.29.9: [Resist] aplicados pela DLL aos game settings (-1 = nao mexer)
 		float	healthTaken;			// o jogador leva isto vezes o dano base (em todas as dificuldades)
 		float	healthDealt;			// o jogador causa isto vezes o dano base
 		float	bleedDamageMult;		// dano extra que um alvo em BleedOut leva (1.0 = igual)
@@ -457,6 +458,7 @@ namespace
 	}
 
 	void ApplyHealthGMST();
+	void ApplyResistGMST();
 
 	void OnConfigLoaded();
 	void LoadConfig()
@@ -474,7 +476,6 @@ namespace
 		c.immuneSeconds	= IniF("Stagger", "ImmuneSeconds", 2.5f);
 		c.model			= IniI("Stagger", "Model", 1);
 		c.noFallMax		= IniI("Stagger", "NoFallMaxLevel", 2);		// v0.29.8: nivel maximo (1 leve .. 3 pesado; 0 = desligado) para gigantes, Draugr, Falmer e espectros de gelo
-		c.noFallEngine	= IniI("Stagger", "NoFallBlockEngine", 1);		// v0.29.8: 1 = o stagger forte do proprio motor nesses alvos e filtrado (so os do mod, limitados, passam)
 		c.behindDir		= IniF("Stagger", "BehindDirection", 0.3f);
 		if(c.behindDir < 0.25f || c.behindDir >= 0.5f) c.behindDir = 0.3f;
 		c.lightEnabled	= IniI("Stagger", "LightEnabled", 1);
@@ -515,6 +516,8 @@ namespace
 		c.classRegenCombat[0] = 0.0f;
 		c.exhaustMaxSeconds = IniF("Exhaustion", "MaxSeconds", 8.0f);
 		c.exhaustTargetPct = IniF("Exhaustion", "TargetPercent", 40.0f);
+		c.exhStopSec = IniF("Exhaustion", "StopSeconds", 1.5f);
+		c.exhRecoverStam = IniF("Exhaustion", "RecoverStamina", 50.0f);
 		c.exhaustRegenFactor = IniF("Exhaustion", "RegenFactor", 0.6f);
 		c.wornWeightMid	= IniF("Classes", "WornWeightMid", 8.0f);
 		c.wornWeightHeavy = IniF("Classes", "WornWeightHeavy", 28.0f);
@@ -532,7 +535,7 @@ namespace
 		if(c.knockAnim < 1 || c.knockAnim > 4) c.knockAnim = 3;
 		if(c.exhaustAnim < 1 || c.exhaustAnim > 4) c.exhaustAnim = 3;
 		for(int q = 1; q <= 5; q++) if(c.animTier[q] < 1 || c.animTier[q] > 4) c.animTier[q] = (q > 4) ? 2 : q;
-		c.suppressVanilla = IniI("Stagger", "SuppressVanilla", 1);
+		c.suppressVanilla = IniI("Stagger", "SuppressVanilla", 0);	// v0.29.9: 0 = o stagger do jogo no jogador nunca e engolido (engolir deixava o bloqueio preso)
 		c.npcGuardRules	= 0;	// v0.24.2: NPC guard rules (block suppression) removed; NPC AI stays vanilla
 		c.npcBlockedMult = IniF("Damage", "BlockedMultNpc", 0.65f);
 		c.npcPostureBlockedMult = IniF("Posture", "BlockedMultNpc", 0.70f);
@@ -692,7 +695,7 @@ namespace
 		c.livesInvuln	= IniF("Lives", "InvulnSeconds", 3.0f);
 		c.livesEssential = IniI("Lives", "EssentialBleedout", 1);
 		c.execEnabled	= 0;
-		c.execBigKill	= IniI("Execution", "KillBigCreatures", 1);
+		c.execBigKill	= IniI("Execution", "KillBigCreatures", 0);
 		c.execMeleeOnly	= IniI("Execution", "MeleeOnly", 1);
 		c.execRange		= IniF("Execution", "Range", 0.0f);	// v0.29.5: 0 = sem limite de distancia (o gatilho e o golpe que acerta)
 		c.execChance	= IniF("Execution", "Chance", 100.0f);
@@ -803,6 +806,11 @@ namespace
 		c.language		= IniI("Menu", "Language", 0);
 		c.healthEnabled	= IniI("Health", "Enabled", 1);
 		if(c.inpaMode) c.healthEnabled = 0;		// dificuldade/dano: do Inpa (GMSTs dele)
+		c.resMaxRes		= IniF("Resist", "MaxResistance", -1.0f);	// fPlayerMaxResistance
+		c.resMaxArmor	= IniF("Resist", "MaxArmorRating", -1.0f);	// fMaxArmorRating
+		c.resShield		= IniF("Resist", "ShieldBlockBase", -1.0f);	// fShieldBaseFactor
+		c.resWeapon		= IniF("Resist", "WeaponBlockBase", -1.0f);	// fBlockWeaponBase
+		c.resBlockMax	= IniF("Resist", "BlockMax", -1.0f);		// fBlockMax (teto da fracao de dano que o bloqueio absorve)
 		c.healthTaken	= IniF("Health", "TakenMult", 1.0f);
 		c.healthDealt	= IniF("Health", "DealtMult", 1.0f);
 		c.bleedDamageMult = IniF("Health", "BleedOutDamageMult", 1.0f);
@@ -875,6 +883,7 @@ namespace
 		_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) hud=%d bar=%d diag=%d  [%s]",
 			c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.hudEnabled, c.hudBar, c.diag, g_iniPath);
 		ApplyHealthGMST();
+		ApplyResistGMST();
 		OnConfigLoaded();
 	}
 
@@ -2990,10 +2999,10 @@ namespace
 	const float kExecPercent = 30.0f;
 	void ExecPlan(const HitInfo & h, bool & lethalOK)
 	{
-		const bool big = g_cfg.execBigKill && (h.victim.mass >= g_cfg.kbGiantMass || h.victim.boss);
-		lethalOK = false;
-		if(big) return;	// gigantes, chefes e dragoes: so o script com dano reduzido
-		if(h.victim.hpMax > 0.0f && h.victim.hp > 0.0f && h.victim.hp <= h.victim.hpMax * kExecPercent / 100.0f) lethalOK = true;
+		// v0.29.9: o golpe letal (Vanilla/VioLens) nao tem a regra dos 30%: a execucao e do jogo, com os calculos e animacoes dele.
+		// Gigantes, chefes e dragoes so a levam se "Executar gigantes/dragoes" estiver ligado; senao ficam sem execucao letal (so o script, se o modo o tiver).
+		const bool big = (h.victim.mass >= g_cfg.kbGiantMass || h.victim.boss);
+		lethalOK = h.victim.alive && (!big || g_cfg.execBigKill);
 	}
 	// o agressor e o jogador ou um seguidor dele (sem objetos com destrutor: pode usar __try)
 	bool ExecAttackerOk(const HitInfo & h)
@@ -3406,11 +3415,11 @@ namespace
 
 		if(doExec)
 		{
-			// v0.29.5: vida restante cabe no dano da execucao -> execucao letal pelo caminho do modo; senao (e sempre nos gigantes/chefes/dragoes) o script com dano de 30%
+			// v0.29.9: golpe letal (sem regra dos 30%) pelo caminho do modo; o script (30% de dano) so nos modos 2 e 3
 			g_execAtk = h.attackerId;
 			if(execLethalOK && g_cfg.execMode == 4 && g_cfg.kokusenAnim) SendExecuteEvent(h.victimRef, "kokusen", h.victim.hp, h.victim.hpMax);
 			else if(execLethalOK && g_cfg.execLethal) g_execTick = GetTickCount();
-			else SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);
+			else if(g_cfg.execMode == 2 || g_cfg.execMode == 3) SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);	// v0.29.9: o script so existe nos modos 2 e 3
 		}
 
 		// empurrao: so no stagger pesado e so em condicoes especificas
@@ -4248,7 +4257,6 @@ namespace
 		void * orig = FindNotifyOrig(vtbl);
 		if(!orig) return false;
 		if(ShouldBlockNotify(holder, evn)) return true;
-		if(g_cfg.noFallEngine && !g_ownNotify && evn && evn->data && _stricmp(evn->data, g_cfg.nativeEvent) == 0 && holder && NoFall((TESObjectREFR *)((UInt8 *)holder - 0x20))) return true;
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		// v0.28.0 (Etapa C): o golpe do jogador e cobrado aqui, quando o grafo aceita o inicio do ataque (sem Papyrus)
@@ -4315,6 +4323,24 @@ namespace
 			if(SetGMSTFloat(byPC[i], g_cfg.healthDealt)) ok++;
 		}
 		_MESSAGE("health: set %d/12 difficulty multipliers (damage taken x%.2f, damage dealt x%.2f - the game difficulty no longer changes health damage)", ok, g_cfg.healthTaken, g_cfg.healthDealt);
+	}
+
+	// v0.29.9: resistencias e bloqueio (antes so o Papyrus mexia nestes game settings, e so ao mexer no menu). Agora a DLL aplica-os ao carregar o jogo e
+	// sempre que o .ini muda; o teto do bloqueio (fBlockMax, 0.8 no jogo) tambem e uma opcao: sem subi-lo, a base do escudo/arma a 1.0 nunca passa de 80%.
+	void ApplyResistGMST()
+	{
+		if(!g_dataLoaded) return;
+		struct Row { const char * name; float v; };
+		const Row rows[5] = {
+			{ "fPlayerMaxResistance", g_cfg.resMaxRes }, { "fMaxArmorRating", g_cfg.resMaxArmor },
+			{ "fShieldBaseFactor", g_cfg.resShield }, { "fBlockWeaponBase", g_cfg.resWeapon }, { "fBlockMax", g_cfg.resBlockMax } };
+		static float last[5] = { -2.0f, -2.0f, -2.0f, -2.0f, -2.0f };
+		for(int i = 0; i < 5; i++)
+		{
+			if(rows[i].v < 0.0f) continue;
+			const bool ok = SetGMSTFloat(rows[i].name, rows[i].v);
+			if(last[i] != rows[i].v) { last[i] = rows[i].v; _MESSAGE("resist: %s = %.3f (%s)", rows[i].name, rows[i].v, ok ? "applied" : "NOT FOUND"); }
+		}
 	}
 
 	// ------------------------------------------------------------------ furia do jogador (tecla)
@@ -5200,6 +5226,7 @@ namespace
 	// Regeneracao de estamina do jogador (% para StaminaRateMult, -1 = nao mexer), com combate:
 	// exausto = 0; ha pouco bateu = 0 (tem de parar); a segurar o bloqueio = mais lenta; em combate = mais rapida.
 	volatile LONG g_playerExhausted = 0;
+	volatile DWORD g_exhStartTick = 0;
 	volatile DWORD g_lastExhSwing = 0;	// ultimo golpe dado exausto (v0.25.5)
 	float N_GetCombatRegen(StaticFunctionTag *, bool inCombat)
 	{
@@ -5253,7 +5280,58 @@ namespace
 		return r;
 	}
 	bool N_ModActive(StaticFunctionTag *) { return ModOn(); }
+	// v0.29.9: o plugin (esp/esm) esta na lista de carregados? (o MCM mostra se o VioLens foi detectado)
+	bool N_ModLoaded(StaticFunctionTag *, BSFixedString name)
+	{
+		__try
+		{
+			if(!name.data) return false;
+			DataHandler * dh = *((DataHandler **)0x012E2CB8);
+			if(!dh) return false;
+			const UInt32 n = dh->modList.loadedModCount;
+			for(UInt32 i = 0; i < n && i < 0xFF; i++)
+			{
+				const ModInfo * mi = dh->modList.loadedMods[i];
+				if(mi && _stricmp(mi->name, name.data) == 0) return true;
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		return false;
+	}
 	float N_GetExhaustMax(StaticFunctionTag *) { return g_cfg.exhaustMaxSeconds; }
+	void N_ExhaustEnded(StaticFunctionTag *);
+	float N_ExhaustSwingAgo(StaticFunctionTag *);
+	// v0.29.9: a decisao de sair da exaustao passa para a DLL (uma unica chamada por ciclo em vez de ~8 chamadas ao jogo/ini no Papyrus).
+	// Devolve 0 = continua exausto; 1 = terminou (a DLL ja deu a estamina de recuperacao e limpou o estado).
+	SInt32 N_ExhaustTick(StaticFunctionTag *)
+	{
+		if(!g_playerExhausted) return 1;
+		const DWORD now = GetTickCount();
+		const float el = (float)(now - g_exhStartTick) / 1000.0f;
+		const float swingAgo = N_ExhaustSwingAgo(NULL);
+		const bool stopped = swingAgo >= g_cfg.exhStopSec;
+		PlayerCharacter * pl = Engine::Player();
+		bool done = false;
+		if(el >= g_cfg.exhaustSeconds)
+		{
+			if(el >= g_cfg.exhaustMaxSeconds) done = true;
+			else if(stopped && pl)
+			{
+				float c = 0.0f, m = 0.0f;
+				if(ReadAV((Actor *)pl, 26, &c, &m) && m > 0.0f && c >= m * g_cfg.exhaustTargetPct / 100.0f) done = true;
+			}
+		}
+		if(el >= g_cfg.exhaustMaxSeconds + 4.0f) done = true;
+		if(!done) return 0;
+		// so recebe o bonus quem parou de bater; quem insistiu ate ao limite fica so com a regeneracao normal
+		if(stopped && pl)
+		{
+			float c = 0.0f, m = 0.0f;
+			if(ReadAV((Actor *)pl, 26, &c, &m) && g_cfg.exhRecoverStam > c) RestoreAV((Actor *)pl, 26, g_cfg.exhRecoverStam - c);
+		}
+		N_ExhaustEnded(NULL);
+		return 1;
+	}
 	float N_GetExhaustTarget(StaticFunctionTag *) { return g_cfg.exhaustTargetPct; }
 	void N_ExhaustEnded(StaticFunctionTag *)
 	{
@@ -5297,7 +5375,7 @@ namespace
 			}
 		}
 		Unlock();
-		if(ok) { g_exhaustBlockUntil = GetTickCount() + (DWORD)(g_cfg.exhaustSeconds * 1000.0f); g_playerExhausted = 1; _MESSAGE("EXHAUSTION: player ran out of stamina by swinging"); }
+		if(ok) { g_exhaustBlockUntil = GetTickCount() + (DWORD)(g_cfg.exhaustSeconds * 1000.0f); g_exhStartTick = GetTickCount(); g_playerExhausted = 1; _MESSAGE("EXHAUSTION: player ran out of stamina by swinging"); }
 		return ok;
 	}
 
@@ -5441,6 +5519,8 @@ namespace
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, float>("GetBleedSeconds", "NahIDWinNative", N_GetBleedSeconds, registry));
 		registry->RegisterFunction(new NativeFunction3 <StaticFunctionTag, float, SInt32, SInt32, float>("GetSwingCost", "NahIDWinNative", N_GetSwingCost, registry));
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, bool>("ModActive", "NahIDWinNative", N_ModActive, registry));
+		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, SInt32>("ExhaustTick", "NahIDWinNative", N_ExhaustTick, registry));
+		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, bool, BSFixedString>("ModLoaded", "NahIDWinNative", N_ModLoaded, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, SInt32>("SwingEvent", "NahIDWinNative", N_SwingEvent, registry));
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, float>("GetRegenPercent", "NahIDWinNative", N_GetRegenPercent, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, float, bool>("GetCombatRegen", "NahIDWinNative", N_GetCombatRegen, registry));
@@ -5881,6 +5961,7 @@ namespace
 				InstallHudSink();
 				InstallHealthHook();
 				ApplyHealthGMST();
+				ApplyResistGMST();
 				TryHud();
 				break;
 
@@ -5889,6 +5970,7 @@ namespace
 				ClearStates(message->type == SKSEMessagingInterface::kMessage_NewGame ? "new game" : "load game");
 				if(Engine::Player()) EnsureNotifyHook((TESObjectREFR *)Engine::Player());
 				ApplyHealthGMST();
+				ApplyResistGMST();
 				DumpVtable();
 				SendLoadEvent();
 				break;
@@ -5929,13 +6011,6 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 	g_mainTid = GetCurrentThreadId();
 	ResolveIniPath();
 	LoadConfig();
-	if(IniI("Stagger", "Model", 1) >= 1)
-	{
-		// v0.29.4: avisa no registo se o behavior do Maxsu (Modern Stagger Lock) nao esta instalado
-		if(GetFileAttributesA("Data\\meshes\\actors\\character\\behaviors\\modernstaggerlock_behavior.hkx") == INVALID_FILE_ATTRIBUTES)
-			_MESSAGE("WARNING: Modern Stagger Lock behavior (modernstaggerlock_behavior.hkx) not found; [Stagger] Model=1 will play the vanilla stagger animations only");
-	}
-
 	g_messaging = (SKSEMessagingInterface *)skse->QueryInterface(kInterface_Messaging);
 	if(!g_messaging || !g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage))
 	{

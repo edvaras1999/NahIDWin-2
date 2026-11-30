@@ -191,6 +191,16 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.9 - executions without the 30 rule, parry stagger option, DLL-applied defences, lighter exhaustion
+
+- `NoFallBlockEngine` removed: the engine's own `staggerStart` is no longer filtered on giants/Draugr/Falmer/ice wraiths (the filter was why Draugr had no stagger). Their forced staggers stay capped at `NoFallMaxLevel`.
+- The menu row `Stagger > Model` is now a plain "Use Stagger Lock Behaviour (SLB)" toggle (SLB leaves no detectable file). The start-up warning about the Maxsu behavior is gone.
+- `[Stagger] SuppressVanilla` defaults to 0: the player's own vanilla stagger is never swallowed (swallowing it left the block locked after some hits).
+- New menu option `Parry > AttackerStagger` (Parry stagger): off = a parry causes no stagger, the enemy keeps attacking and each parry adds posture until it breaks.
+- Lethal executions (Vanilla/VioLens/Kokusen) have no 30% health rule: with posture broken the next hit is lethal and the game/VioLens plays its killmove. The script animation (30% damage) exists only in modes 2 and 3. `KillBigCreatures` now means what its label says (1 = giants/bosses/dragons are executed too; default 0). The menu shows whether `VioLens.esp` is loaded (native `ModLoaded`).
+- `[Resist]` (MaxResistance, MaxArmorRating, ShieldBlockBase, WeaponBlockBase, BlockMax): the DLL applies these game settings at load and whenever the .ini changes, and logs one line per change. New menu slider `Block: max damage absorbed` (fBlockMax, game 0.8) - shield base 1.0 only blocks everything with this at 1.00.
+- Exhaustion: the exit decision, the stamina bonus and the state reset moved into the DLL (`ExhaustTick`): the Papyrus cycle makes one call instead of about eight game/ini calls; no Papyrus log on exhaustion start.
+
 ## v0.29.8 - back to the Stagger Lock Behaviour, no falls for giants/Draugr/Falmer/ice wraiths
 
 - The Maxsu behavior cannot work on LE here: the 0.29.7 log proved `msl_staggerLevel` is not reachable by name from the actor graph (the base behavior does not declare it), so no script or DLL could select its levels. The mod goes back to the Stagger Lock Behaviour (graph floats `staggerMagnitude` / `staggerDirection`). The native graph-variable self-test, the `msl_` writes and the engine-stagger conversion were removed.

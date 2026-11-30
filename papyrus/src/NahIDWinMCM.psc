@@ -518,7 +518,12 @@ Function GlobalChanged(int gid, float v)
 		Refresh(zzzSekiro_player_main_spell)
 		Refresh(zzzSekiro_player_parry2_spell)
 	elseif gid >= 22 && gid <= 30
-		Game.SetGameSettingFloat(GGmst(gid), v)
+		if gid >= 27
+			; v0.29.9: resistencias e bloqueio sao aplicados pela DLL (a partir do .ini), ao carregar o jogo e ao mexer aqui
+			SyncResist()
+		else
+			Game.SetGameSettingFloat(GGmst(gid), v)
+		endif
 		; v0.29.3: a regeneracao de estamina em combate e o atraso passam a ser do NahIDWin (o Inpa ja nao mexe nelas): ficam guardados no .ini
 		if gid == 25
 			NahIDWinNative.IniSetF("Stamina", "CombatRegenGMST", v)
@@ -568,10 +573,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 20 && buildTab == tab
+	if count > 0 && tableRev == 21 && buildTab == tab
 		return
 	endif
-	tableRev = 20
+	tableRev = 21
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -658,7 +663,7 @@ Function BuildTable(int tab)
 	AddSetting(7, 0, "Stagger", "LightCooldownMs", "Espaco do stagger leve - NPCs (ms)", "Light stagger spacing - NPCs (ms)", "Tempo minimo entre dois staggers leves.", "Minimum time between two light staggers.", 100.0, 3000.0, 100.0, 700.0)
 	AddSetting(7, 0, "Stagger", "PlayerHeavyMagnitude", "Cambalear do jogador (magnitude)", "Player stumble (magnitude)", "Forca do cambalear para tras quando o poise ou a postura do jogador quebra. Sem queda nem bleedout.", "Strength of the backward stumble when the player's poise or posture breaks. No knockdown or bleedout.", 0.1, 10.0, 0.1, 1.0)
 	AddSetting(7, 0, "Stagger", "PlayerImmuneAfterSeconds", "Imunidade do jogador apos stagger (s)", "Player immunity after stagger (s)", "Depois de levares um stagger do jogo, ficas este tempo sem o levar de novo (para bloquear ou esquivar). 0 = desligado. Staggers pesados do mod passam sempre.", "After the game staggers you, you cannot be staggered again for this long (to block or dodge). 0 = off. The mod heavy staggers always go through.", 0.0, 5.0, 0.1, 1.5)
-	AddSetting(7, 1, "Stagger", "Model", "Stagger no modelo Maxsu", "Maxsu stagger model", "Ligado: o stagger usa as animacoes do Maxsu (pequeno, medio, grande, enorme, de frente ou de tras) pela magnitude e direcao, sem empurrar. Desligado: o modelo antigo (feiticos). Recomendado instalar Maxsu Modern Staggerlock e Stagger Lock Behaviour.", "On: stagger uses Maxsu's animations (small, medium, large, largest, front or back) through magnitude and direction, with no push. Off: the old model (spells). Installing Maxsu Modern Staggerlock and Stagger Lock Behaviour is recommended.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(7, 1, "Stagger", "Model", "Usar Stagger Lock Behaviour (SLB)", "Use Stagger Lock Behaviour (SLB)", "Ligado: o stagger usa os 4 niveis e a direcao do SLB (magnitude e direcao, sem empurrar). Desligado: o stagger simples do jogo. Precisa do SLB instalado. Gigantes, Draugr, Falmer e wraiths ficam limitados a leve/medio (nao caem).", "On: stagger uses the SLB's 4 levels and direction (magnitude and direction, no push). Off: plain vanilla stagger. Needs SLB installed. Giants, draugr, falmer and wraiths are capped to light/medium (no falls).", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(7, 1, "Stagger", "MediumOnPowerAttack", "Stagger medio em golpe forte", "Medium stagger on power attack", "Golpe forte ou de escudo sem bloquear da stagger medio.", "An unblocked power attack or bash causes a medium stagger.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(7, 1, "Knockback", "Enabled", "Empurrao ligado", "Knockback enabled", "Empurrao no stagger pesado, so em condicoes especificas.", "Knockback on heavy stagger, only in specific conditions.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(7, 0, "Knockback", "Force", "Forca do empurrao", "Knockback force", "0 = sem empurrao.", "0 = no knockback.", 0.0, 5.0, 0.1, 1.0)
@@ -720,8 +725,8 @@ Function BuildTable(int tab)
 	AddSetting(20, 1, "Safety", "ControlsWatchdog", "Vigia de controles (log)", "Controls watchdog (log)", "Regista no log quando algum controle do jogador (menu, movimento, etc.) fica bloqueado. Ajuda a achar o mod que impede de salvar.", "Logs when a player control (menu, movement, etc.) gets blocked. Helps find the mod that stops saving.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(20, 1, "Safety", "AutoFix", "Reativar controles presos (automatico)", "Auto re-enable stuck controls", "Se os controles ficarem bloqueados depois do combate (e fora de menus), o mod tenta reativa-los. Pode interferir em cenas de missoes.", "If controls stay blocked after combat (outside menus) the mod tries to re-enable them. May interfere with quest scenes.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(20, 0, "Performance", "Mode", "Modo de desempenho (0 normal, 1 leve, 2 minimo)", "Performance mode (0 normal, 1 light, 2 minimal)", "Leve: sem log de depuracao, ciclos mais lentos. Minimo: tambem sem as nossas barras no HUD. Reinicie o jogo para aplicar tudo.", "Light: no debug log, slower loops. Minimal: also no own HUD bars. Restart the game to apply everything.", 0.0, 2.0, 1.0, 0.0)
-	AddSetting(14, 2, "Execution", "Mode", "Modo de execucao", "Execution mode", "So actua quando TU acertas o alvo (o golpe que enche a postura ou qualquer golpe enquanto dura a quebra). Se a vida que resta cabe em 30% da vida maxima, a execucao e letal: Vanilla/VioLens (o jogo escolhe a animacao) ou Kokusen (animacao pareada). Senao, e nos gigantes/chefes/dragoes, toca a animacao de script (Inpa) com 30% de dano. Opcoes: Desligado, Vanilla/VioLens, So animacao (sempre 30%), ambos, Kokusen.", "Only when YOU hit the target (the blow that fills the posture, or any blow while it stays broken). If the remaining health fits in 30% of max health the execution is lethal: Vanilla/VioLens (the game picks the animation) or Kokusen (paired animation). Otherwise, and always on giants/bosses/dragons, the script animation (Inpa) plays with 30% damage. Options: Off, Vanilla/VioLens, Only animation (always 30%), both, Kokusen.", 0.0, 4.0, 1.0, 0.0)
-	AddSetting(14, 1, "Execution", "KillBigCreatures", "Executar gigantes/dragoes", "Execute giants/dragons", "Gigantes, chefes e dragoes nunca levam a execucao letal: so a animacao de script com 30% de dano da vida maxima.", "Giants, bosses and dragons never get the lethal execution: only the script animation with 30% of max health damage.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(14, 2, "Execution", "Mode", "Modo de execucao", "Execution mode", "So actua quando TU acertas o alvo. Vanilla/VioLens: com a postura quebrada (ou no golpe que a quebra) o proximo golpe e letal e o jogo/VioLens escolhe a animacao, sem regra de vida; golpes normais que o jogo calcula como fatais tambem tocam a execucao deles. Animacao: so o script do Inpa com 30% de dano. Kokusen: animacao pareada.", "Only acts when YOU hit the target. Vanilla/VioLens: with posture broken (or on the hit that breaks it) the next hit is lethal and the game/VioLens picks the animation, no health rule; normal hits the game computes as fatal also play their killmove. Animation: Inpa script only, 30% damage. Kokusen: paired animation.", 0.0, 4.0, 1.0, 0.0)
+	AddSetting(14, 1, "Execution", "KillBigCreatures", "Executar gigantes/dragoes", "Execute giants/dragons", "Ligado: gigantes, chefes e dragoes tambem levam a execucao letal. Desligado: nao levam execucao letal (so o script, nos modos que o tem).", "On: giants, bosses and dragons also get the lethal execution. Off: no lethal execution for them (script only, in the modes that have it).", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(14, 1, "Execution", "MeleeOnly", "Executar so com golpe corpo a corpo", "Execute only on melee hits", "Flechas e bestas nunca executam.", "Arrows and crossbow bolts never execute.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(14, 0, "Execution", "Chance", "Chance de execucao (%)", "Execution chance (%)", "Chance de executar a cada golpe normal num alvo em bleedout.", "Chance to execute on each normal hit on a bleeding-out target.", 0.0, 100.0, 5.0, 100.0)
 	AddSetting(14, 0, "Execution", "PowerAttackChance", "Chance com ataque de poder (%)", "Power attack chance (%)", "Chance de executar com um ataque de poder.", "Chance to execute with a power attack.", 0.0, 100.0, 5.0, 100.0)
@@ -730,6 +735,7 @@ Function BuildTable(int tab)
 	AddSetting(15, 0, "Supreme", "DurationSeconds", "Duracao (s)", "Duration (s)", "", "", 3.0, 30.0, 1.0, 10.0)
 	AddSetting(15, 0, "Supreme", "CooldownSeconds", "Recarga (s)", "Cooldown (s)", "Tempo ate poderes usar outra vez. O jogador tem de saber quando usar.", "Time until it can be used again.", 60.0, 1200.0, 10.0, 500.0)
 	AddSetting(15, 0, "Supreme", "CostPercentPerSecond", "Custo (% da vida por segundo)", "Cost (% of health per second)", "Nunca te mata.", "Never kills you.", 1.0, 3.0, 0.5, 2.0)
+	AddSetting(12, 0, "Resist", "BlockMax", "Bloqueio: teto de dano absorvido", "Block: max damage absorbed", "Fracao maxima do dano que o bloqueio absorve (jogo: 0.80). Com 1.00 e a base do escudo em 1.0, bloqueias o dano todo. Aplicado pela DLL.", "Maximum fraction of damage blocking absorbs (game: 0.80). At 1.00 with shield base 1.0 you block all damage. Applied by the DLL.", 0.5, 1.0, 0.05, 0.8)
 	AddSetting(12, 1, "Block", "DrainEnabled", "Bloqueio gasta estamina do atacante", "Block drains attacker stamina", "Bloqueio normal (sem parry) gasta estamina do atacante. Sem stagger.", "Normal block (no parry) drains the attacker's stamina. No stagger.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(12, 0, "Block", "AttackerStamina", "Estamina do atacante por golpe", "Attacker stamina per hit", "Estamina que o atacante perde por golpe bloqueado.", "Stamina the attacker loses per blocked hit.", 0.0, 60.0, 1.0, 10.0)
 	; ---- v0.24 rows ----
@@ -745,6 +751,7 @@ Function BuildTable(int tab)
 	AddSetting(5, 0, "Stamina", "LowZonePoiseDamageMult", "Zona baixa: dano de poise (x)", "Low zone: poise damage (x)", "Multiplicador do dano de poise na zona baixa.", "Poise damage multiplier in the low zone.", 1.0, 2.0, 0.05, 1.2)
 	AddSetting(5, 0, "Stamina", "PoiseMidRegenMult", "Poise < 50%: regeneracao (x)", "Poise < 50%: regen (x)", "Regeneracao de estamina com o poise entre 50% e 25%.", "Stamina regen while poise is between 50% and 25%.", 0.1, 1.0, 0.05, 0.8)
 	AddSetting(5, 0, "Stamina", "PoiseLowRegenMult", "Poise < 25%: regeneracao (x)", "Poise < 25%: regen (x)", "Regeneracao de estamina com o poise abaixo de 25%.", "Stamina regen while poise is below 25%.", 0.0, 1.0, 0.05, 0.6)
+	AddSetting(5, 1, "Parry", "AttackerStagger", "Stagger no parry (atacante)", "Parry stagger (attacker)", "Ligado: o atacante leva um recuo leve quando levas parry. Desligado: sem stagger no parry; o inimigo continua a atacar e cada parry soma postura ate a quebrar.", "On: the attacker gets a light recoil when parried. Off: no stagger on parry; the enemy keeps attacking and every parry adds posture until it breaks.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(5, 0, "Parry", "DefenderStaminaRecoverFraction", "Parry devolve estamina (fracao)", "Parry returns stamina (fraction)", "Fracao da estamina maxima devolvida num parry.", "Fraction of max stamina returned by a parry.", 0.0, 1.0, 0.05, 0.30)
 	AddSetting(9, 1, "Stamina", "ClassRegen", "Armadura abranda a regeneracao", "Armor slows regeneration", "Cada classe de armadura reduz a regeneracao de estamina.", "Each armor class reduces stamina regeneration.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(9, 0, "Stamina", "ClassRegenPenalty", "Penalidade por classe", "Penalty per class", "Fracao de regeneracao perdida por classe de armadura.", "Regeneration fraction lost per armor class.", 0.0, 0.3, 0.01, 0.08)
@@ -956,7 +963,28 @@ EndFunction
 
 Event OnConfigClose()
 	ApplyAllTabs()
+	SyncResist()
 EndEvent
+
+; v0.29.9: guarda no .ini os valores de resistencia/bloqueio escolhidos; a DLL aplica-os aos game settings
+Function SyncResist()
+	float v = GVal(27)
+	if v > 0.0
+		NahIDWinNative.IniSetF("Resist", "MaxResistance", v)
+	endif
+	v = GVal(28)
+	if v > 0.0
+		NahIDWinNative.IniSetF("Resist", "MaxArmorRating", v)
+	endif
+	v = GVal(29)
+	if v > 0.0
+		NahIDWinNative.IniSetF("Resist", "ShieldBlockBase", v)
+	endif
+	v = GVal(30)
+	if v > 0.0
+		NahIDWinNative.IniSetF("Resist", "WeaponBlockBase", v)
+	endif
+EndFunction
 
 
 
@@ -1109,6 +1137,14 @@ Function DrawBlock(int blk, string en, string pt)
 			float cur = RowVal(i)
 			if sType[i] == 2
 				Track(AddMenuOption(LabelOf(i), IniChoiceName(sKey[i], cur as int), sFlag), 9, i)
+				if sKey[i] == "Mode" && sSec[i] == "Execution"
+					; v0.29.9: estado do VioLens (detectado pelo plugin carregado)
+					if NahIDWinNative.ModLoaded("VioLens.esp")
+						AddTextOption(Tr("VioLens: detected", "VioLens: detectado"), "", OPTION_FLAG_DISABLED)
+					else
+						AddTextOption(Tr("VioLens: not detected (vanilla killmoves only)", "VioLens: nao detectado (so execucoes vanilla)"), "", OPTION_FLAG_DISABLED)
+					endif
+				endif
 				if sKey[i] == "Mode" && cur < 0.5
 					hide = true
 				endif
