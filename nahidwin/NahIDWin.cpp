@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.9 (executions without the 30 rule, parry stagger option, DLL-applied defences, lighter exhaustion)"
+#define PLUGIN_VERSION_STR	"0.29.10 (lethal blows reach the engine marked as fatal so vanilla/VioLens killmoves can play)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -306,6 +306,7 @@ namespace
 		float	execRange, execChance, execPowerChance;
 		float	lockProtectNpc, lockProtectPlayer;	// v0.29.1
 		float	creatureSwingPct, creaturePowerPct;						// v0.29.2
+		int		execLethalAt, fatalFlag;	// v0.29.10
 		int		execMode, npcScanMs, kokusenAnim, execLethal;								// v0.29.1
 		float	gbDmgMult, lockPostureCapPct;			// execucao garantida (evento para o Papyrus); gigantes/dragoes: matar
 		float	bossPoiseMult, bossPostureMult, bigPoiseMult, bigPostureMult;
@@ -703,6 +704,8 @@ namespace
 		if(c.execMode < 0 || c.execMode > 4) c.execMode = 0;
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
 		c.execLethal = (c.execMode == 1 || c.execMode == 3 || (c.execMode == 4 && !c.kokusenAnim)) ? 1 : 0;
+		c.execLethalAt = IniI("Execution", "LethalAt", 0);	// 0 = a quebra de postura abre a janela e o PROXIMO golpe do jogador e a execucao; 1 = o proprio golpe que quebra
+		c.fatalFlag = IniI("Execution", "FatalFlag", 1);	// 1 = o golpe letal chega ao motor marcado como fatal (assim o motor escolhe a animacao vanilla/VioLens)
 		c.execEnabled = (c.execMode != 0) ? 1 : 0;
 		c.creatureSwingPct = IniF("NpcStamina", "CreatureSwingPercent", 6.0f);	// v0.29.2: ataques de criaturas sem arma
 		c.creaturePowerPct = IniF("NpcStamina", "CreaturePowerPercent", 20.0f);
@@ -910,6 +913,7 @@ namespace
 		DWORD	immuneUntil;	// (legado)
 		DWORD	staggerUntil;	// NPC em stagger do mod: sem guarda ate aqui
 		DWORD	lockUntil;		// staggerlock: poise a zero ate aqui; no fim o poise enche
+		DWORD	lethalFrom;		// v0.29.10: a janela letal so vale a partir daqui (0 = logo)
 		DWORD	lethalUntil;		// v0.29.2: modo de execucao 1/3: o proximo golpe do jogador a este alvo e letal (o jogo escolhe a animacao vanilla/VioLens)
 		DWORD	protUntil;		// v0.29.1: depois do lock o poise enche e fica protegido (sem nova quebra) ate aqui
 		float	pCur;			// postura atual (SOBE com os golpes; ao chegar a pMax: BleedOut)
@@ -993,6 +997,116 @@ namespace
 	void Lock()		{ EnterCriticalSection(&g_lockHolder.cs); }
 	void Unlock()	{ LeaveCriticalSection(&g_lockHolder.cs); }
 
+	// ------------------------------------------------------------------ v0.29.10: golpe letal marcado como FATAL para o motor
+	// O motor decide a execucao (killmove vanilla/VioLens) olhando o golpe que ele proprio marcou como fatal (bit 0x20 nas flags do HitData; nos
+	// logs do Core M0 os golpes que matam chegam assim). Um dano alterado depois, na funcao de vida, ja nao muda essa decisao.
+	volatile DWORD	g_lethalAnyUntil = 0;
+	bool ReadBytes(void * p, unsigned char * out, int n);
+	void ArmLethal(PoiseState & st, DWORD now)
+	{
+		if(g_cfg.execLethalAt == 1) { st.lethalFrom = 0; st.lethalUntil = now + 800; }
+		else
+		{
+			st.lethalFrom = now + 150;	// o golpe que quebra a postura ainda vai a meio: so os golpes seguintes contam
+			st.lethalUntil = now + (DWORD)(g_cfg.bleedSeconds * 1000.0f);
+		}
+		if((LONG)(st.lethalUntil - g_lethalAnyUntil) > 0 || (LONG)(now - g_lethalAnyUntil) >= 0) g_lethalAnyUntil = st.lethalUntil;
+	}
+	inline bool LethalReady(const PoiseState & st, DWORD now)
+	{
+		return st.lethalUntil && (LONG)(now - st.lethalUntil) < 0 && (st.lethalFrom == 0 || (LONG)(now - st.lethalFrom) >= 0);
+	}
+
+	const UInt32	kHitFuncAddr = 0x006E4770;
+	typedef void (__fastcall * HitFn)(void * self, void * edx, void * hit);
+	HitFn			g_origHit = NULL;
+	volatile void *	g_curHit = NULL;
+	volatile DWORD	g_curHitTid = 0;
+
+	// Marca o golpe como fatal. Devolve false se nao deu; before/after devolvem as flags e ex os campos (para o log de diagnostico)
+	bool SetFatal(void * hit, UInt32 * before, UInt32 * after, float * f38, float * f3C, float * f40)
+	{
+		__try
+		{
+			UInt32 * fl = (UInt32 *)((UInt8 *)hit + 0x68);
+			*before = *fl;
+			*f38 = *(float *)((UInt8 *)hit + 0x38); *f3C = *(float *)((UInt8 *)hit + 0x3C); *f40 = *(float *)((UInt8 *)hit + 0x40);
+			*fl |= 0x20;
+			*after = *fl;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	void LogFatal(const char * how, UInt32 id, void * hit)
+	{
+		static volatile LONG n = 0;
+		UInt32 b = 0, a = 0; float x = 0, y = 0, z = 0;
+		if(!SetFatal(hit, &b, &a, &x, &y, &z)) return;
+		if(g_cfg.diag && InterlockedIncrement(&n) <= 15)
+			_MESSAGE("fatal flag (%s): victim=%08X flags %08X -> %08X  fields +38=%.1f +3C=%.1f +40=%.1f", how, id, b, a, x, y, z);
+	}
+	// vitima, atacante e flags do HitData (leitura protegida)
+	bool ReadHitHeader(void * self, void * hit, UInt32 * victim, UInt32 * aggressor, UInt32 * flags)
+	{
+		__try
+		{
+			*victim = *(UInt32 *)((UInt8 *)self + 0x0C);
+			*aggressor = *(UInt32 *)((UInt8 *)hit + 0x18);
+			*flags = *(UInt32 *)((UInt8 *)hit + 0x68);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	void __fastcall HitHook(void * self, void * edx, void * hit)
+	{
+		if(g_cfg.fatalFlag && self && hit && (LONG)(GetTickCount() - g_lethalAnyUntil) < 0)
+		{
+			UInt32 victim = 0, aggressor = 0, flags = 0;
+			if(ReadHitHeader(self, hit, &victim, &aggressor, &flags) && aggressor == 0x00100000 && !(flags & 0x1) && victim != 0x14)
+			{
+				bool armed = false;
+				Lock();
+				{
+					StateMap::iterator it = g_states.find(victim);
+					if(it != g_states.end() && LethalReady(it->second, GetTickCount())) armed = true;
+				}
+				Unlock();
+				if(armed) LogFatal("early", victim, hit);
+			}
+		}
+		g_curHit = hit; g_curHitTid = GetCurrentThreadId();
+		g_origHit(self, edx, hit);
+		g_curHit = NULL;
+	}
+	void InstallHitHook()
+	{
+		static bool done = false;
+		if(done || !g_cfg.fatalFlag) return;
+		static const UInt8 expect[11] = { 0x81, 0xEC, 0x5C, 0x02, 0x00, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF1 };
+		UInt8 * target = (UInt8 *)kHitFuncAddr;
+		unsigned char have[11];
+		if(!ReadBytes(target, have, 11) || memcmp(have, expect, 11) != 0)
+		{
+			_MESSAGE("hit hook: NOT installed (unexpected bytes at %08X - another mod hooked it, or a different executable); executions will not be marked fatal", (unsigned)kHitFuncAddr);
+			return;
+		}
+		UInt8 * tramp = (UInt8 *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+		if(!tramp) { _MESSAGE("hit hook: VirtualAlloc failed"); return; }
+		memcpy(tramp, target, 6);
+		tramp[6] = 0xE9;
+		*(UInt32 *)(tramp + 7) = (UInt32)(target + 6) - (UInt32)(tramp + 11);
+		DWORD old = 0;
+		if(!VirtualProtect(target, 6, PAGE_EXECUTE_READWRITE, &old)) { _MESSAGE("hit hook: VirtualProtect failed"); return; }
+		g_origHit = (HitFn)tramp;
+		target[0] = 0xE9;
+		*(UInt32 *)(target + 1) = (UInt32)&HitHook - (UInt32)(target + 5);
+		target[5] = 0x90;
+		VirtualProtect(target, 6, old, &old);
+		FlushInstructionCache(GetCurrentProcess(), target, 6);
+		done = true;
+		_MESSAGE("hit hook: installed at %08X (golpes letais marcados como fatais para o motor)", (unsigned)kHitFuncAddr);
+	}
+
 	// Chamar com o lock tomado.
 	void Regen(PoiseState & st, DWORD now)
 	{
@@ -1049,7 +1163,7 @@ namespace
 			}
 			PoiseState s;
 			s.isPl = (id == 0x14);
-			s.cur = maxPoise; s.max = maxPoise; s.lastHit = 0; s.lastTick = now; s.immuneUntil = 0; s.lockUntil = 0; s.protUntil = 0; s.lethalUntil = 0; s.staggerUntil = 0;
+			s.cur = maxPoise; s.max = maxPoise; s.lastHit = 0; s.lastTick = now; s.immuneUntil = 0; s.lockUntil = 0; s.protUntil = 0; s.lethalUntil = 0; s.lethalFrom = 0; s.staggerUntil = 0;
 			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.rageUntil = 0; s.rageReadyAt = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big;
 			it = g_states.insert(std::make_pair(id, s)).first;
 		}
@@ -3265,7 +3379,7 @@ namespace
 				{
 					st.lastExec = now; doExec = true;
 					ExecPlan(h, execLethalOK);
-					if(g_cfg.execLethal && execLethalOK) st.lethalUntil = now + 800;	// o golpe seguinte (este) passa a ser letal (so se a vida restante cabe no dano da execucao)
+					if(g_cfg.execLethal && execLethalOK) ArmLethal(st, now);	// v0.29.10: ver LethalAt
 				}
 				else { static volatile LONG xl = 0; if(g_cfg.diag && InterlockedIncrement(&xl) <= 40) _MESSAGE("execution not requested on %08X: %s", h.victim.id, why); }
 			}
@@ -3339,7 +3453,7 @@ namespace
 					now >= st.invulnUntil && (st.lastExec == 0 || now - st.lastExec > 4000))
 				{
 					const char * whyK = "";
-					if(ExecEligible(h, whyK)) { st.lastExec = now; doExec = true; kokusenEarly = true; ExecPlan(h, execLethalOK); if(g_cfg.execLethal && execLethalOK) st.lethalUntil = now + 800; }
+					if(ExecEligible(h, whyK)) { st.lastExec = now; doExec = true; kokusenEarly = true; ExecPlan(h, execLethalOK); if(g_cfg.execLethal && execLethalOK) ArmLethal(st, now); }
 					else { static volatile LONG kl = 0; if(g_cfg.diag && InterlockedIncrement(&kl) <= 40) _MESSAGE("Kokusen (early) not requested on %08X: %s", h.victim.id, whyK); }
 				}
 				// que stagger? (a postura quebrada vence tudo; depois o poise quebrado; depois leve/medio)
@@ -3797,7 +3911,7 @@ namespace
 				Lock();
 				{
 					StateMap::iterator il = g_states.find(id);
-					if(il != g_states.end() && il->second.lethalUntil && (LONG)(now - il->second.lethalUntil) < 0) { lethal = true; il->second.lethalUntil = 0; }
+					if(il != g_states.end() && LethalReady(il->second, now)) { lethal = true; il->second.lethalUntil = 0; il->second.lethalFrom = 0; }
 				}
 				Unlock();
 				float lc = 0.0f, lm = 0.0f;
@@ -3805,6 +3919,8 @@ namespace
 				{
 					result = -(lc + 1.0f);
 					why = "execution (lethal blow)";
+					// LethalAt=1 (o golpe que quebra): o motor ja passou da decisao; marca-se tambem aqui na mesma chamada, se o golpe ainda for este
+					if(g_cfg.fatalFlag && g_cfg.execLethalAt == 1 && g_curHit && g_curHitTid == GetCurrentThreadId()) LogFatal("late", id, (void *)g_curHit);
 				}
 			}
 			if(isPlayer && result < 0.0f && g_playerExhausted && g_cfg.exhaustBlockMult > 1.0f && (LONG)(now - g_lastPlayerBlockedTick) < 300 && (LONG)(now - g_lastPlayerBlockedTick) >= -50)
@@ -5959,6 +6075,7 @@ namespace
 				BuildWeaponTable();
 				InstallHudSink();
 				InstallHealthHook();
+				InstallHitHook();
 				ApplyHealthGMST();
 				ApplyResistGMST();
 				TryHud();

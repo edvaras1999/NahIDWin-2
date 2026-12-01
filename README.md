@@ -191,6 +191,14 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.10 - lethal blows marked as fatal for the engine
+
+- Why the Vanilla/VioLens executions never played with melee weapons: the engine decides the killmove from the hit it flagged as fatal (bit `0x20` of the HitData flags, seen on every killing blow in the Core M0 logs). Raising the damage later, in the health function, was too late: the victim died but no killmove was chosen. (Bows and spells use another path, which is why they worked.)
+- New hit hook at `006E4770` (same function and bytes the Core M0 hooked; bytes are verified and nothing is installed otherwise). While a victim's posture is broken and the player hits it, the HitData reaches the engine marked fatal, so the engine picks the vanilla/VioLens killmove by its own conditions. No script, no 30 rule.
+- `[Execution] LethalAt`: 0 (default) = the posture break opens the window and the next player hit is the execution; 1 = the breaking hit itself (the flag is then set late, in the health function).
+- `[Execution] FatalFlag=0` turns the hook off. At most 15 diagnostic lines (`fatal flag (early/late)`) per session.
+- Incompatible with another mod hooking the same function (for example the NahIDWinCore probe): the second one aborts and logs why.
+
 ## v0.29.9 - executions without the 30 rule, parry stagger option, DLL-applied defences, lighter exhaustion
 
 - `NoFallBlockEngine` removed: the engine's own `staggerStart` is no longer filtered on giants/Draugr/Falmer/ice wraiths (the filter was why Draugr had no stagger). Their forced staggers stay capped at `NoFallMaxLevel`.
