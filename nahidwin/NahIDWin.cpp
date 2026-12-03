@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.12 (stamina regeneration and exhaustion decided by the DLL, stamina game settings owned by the DLL, vanilla stagger shield fixed)"
+#define PLUGIN_VERSION_STR	"0.29.13 (player heavy stagger is native, regeneration reduced only by armor, no regen delays)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -514,9 +514,9 @@ namespace
 		c.poiseRegenLow	= IniF("Stamina", "PoiseLowRegenMult", 0.8f);
 		c.classRegen	= IniI("Stamina", "ClassRegen", 1);
 		c.classRegenPenalty = IniF("Stamina", "ClassRegenPenalty", 0.10f);
-		c.classRegenCombat[1] = IniF("Stamina", "CombatRegenClass1", 190.0f);	// v0.29.0: tabela por classe de armadura (em combate)
-		c.classRegenCombat[2] = IniF("Stamina", "CombatRegenClass2", 175.0f);
-		c.classRegenCombat[3] = IniF("Stamina", "CombatRegenClass3", 160.0f);
+		c.classRegenCombat[1] = IniF("Stamina", "CombatRegenClass1", 100.0f);	// v0.29.0: tabela por classe de armadura (em combate)
+		c.classRegenCombat[2] = IniF("Stamina", "CombatRegenClass2", 90.0f);
+		c.classRegenCombat[3] = IniF("Stamina", "CombatRegenClass3", 80.0f);
 		c.classRegenCombat[0] = 0.0f;
 		c.exhaustMaxSeconds = IniF("Exhaustion", "MaxSeconds", 8.0f);
 		c.exhaustTargetPct = IniF("Exhaustion", "TargetPercent", 40.0f);
@@ -635,9 +635,9 @@ namespace
 		c.regenDelayMs		= IniI("Stamina", "CombatRegenDelayMs", 250);
 		c.stOwnRegen		= IniI("Stamina", "OwnRegen", 1);
 		c.stZeroCosts		= IniI("Stamina", "ZeroVanillaCosts", 1);
-		c.stCombatGmst		= IniF("Stamina", "CombatRegenGMST", 0.5f);
-		c.stDelayMax		= IniF("Stamina", "RegenDelayMax", 2.5f);
-		c.stDamagedDelay	= IniF("Stamina", "DamagedRegenDelay", 0.25f);
+		c.stCombatGmst		= IniF("Stamina", "CombatRegenGMST", 1.0f);
+		c.stDelayMax		= IniF("Stamina", "RegenDelayMax", 0.0f);
+		c.stDamagedDelay	= IniF("Stamina", "DamagedRegenDelay", 0.0f);
 		c.regenBlockFactor	= IniF("Stamina", "CombatRegenBlockFactor", 0.4f);
 		c.parryNativeInpa	= IniI("Parry", "NativeInpa", 1);
 		c.swallowGameReaction = IniI("Parry", "SwallowGameReaction", 1);
@@ -2328,15 +2328,6 @@ namespace
 		if(!d) { _MESSAGE("stagger: the SKSE mod event dispatcher is not available"); return; }
 
 		if(tier == 4) EnsureNotifyHook(victim);
-		// v0.29.11: se o script esta atrasado (mais de 6 eventos sem resposta) os staggers leves/medios/pesados nao se acumulam na fila do Papyrus:
-		// chegariam segundos depois do golpe. Deixa passar um evento de teste a cada 2 s para detectar quando o script recupera.
-		// Postura quebrada (4), queda e exaustao nunca sao descartados.
-		if(tier >= 1 && tier <= 3 && g_sinceAck > 6)
-		{
-			const DWORD nowT = GetTickCount();
-			if(nowT - g_probeTick < 2000) return;
-			g_probeTick = nowT;
-		}
 		InterlockedIncrement(&g_sinceAck);
 		const LONG seq = InterlockedIncrement(&g_seq) & 0x1FFFFF;
 		char arg[24];
@@ -3701,10 +3692,10 @@ namespace
 				SendStaggerEvent(h.victimRef, h.attackerId, kind);
 				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
 			}
-			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && !(h.victim.isPlayer && kind == 3))
+			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7)
 			{
 				const bool okS = NativeStagger(h.victimRef);
-				if(kind == 3 && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
+				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 			}
 			else SendStaggerEvent(h.victimRef, h.attackerId, kind);
 			if(kind >= 3 && kind <= 5) HudFlash(h.victimRef);
@@ -5461,38 +5452,9 @@ namespace
 		}
 		else if(g_cfg.armorRegenEnabled) { base = 100.0f / (1.0f + (PlayerArmor() / 100.0f) * g_cfg.armorRegenFactor); if(base < 10.0f) base = 10.0f; }
 		else if(!g_cfg.regenEnabled) return -1.0f;
-		// fatores que se multiplicam: poise baixo, estamina baixa, exaustao
-		float mods = 1.0f;
-		{
-			float pf = 1.0f; bool lock = false;
-			Lock();
-			{
-				StateMap::iterator it = g_states.find(0x14);
-				if(it != g_states.end() && it->second.max > 0.0f)
-				{
-					pf = it->second.cur / it->second.max;
-					lock = (now < it->second.lockUntil);
-				}
-			}
-			Unlock();
-			if(lock) return 0.0f;
-			if(pf < g_cfg.tierLow) mods *= g_cfg.poiseRegenLow;
-			else if(pf < g_cfg.tierMid) mods *= g_cfg.poiseRegenMid;
-		}
-		{
-			float sc = 0.0f, sm = 0.0f;
-			PlayerCharacter * pl = Engine::Player();
-			if(pl && ReadAV((Actor *)pl, 26, &sc, &sm) && sm > 0.0f && sc / sm < g_cfg.lowStamZone) mods *= g_cfg.lowStamRegen;
-		}
-		if(g_playerExhausted) mods *= g_cfg.exhaustRegenFactor;
-		if(!g_cfg.regenEnabled || !inCombat) return base * mods;
-		if(g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenDelayMs) return 0.0f;
-		// v0.29.0: em combate a regeneracao base vem da tabela por classe da armadura (sem somar a penalidade por classe); 0 = forma antiga
-		float r;
-		if(g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f) r = 100.0f * mods * g_cfg.classRegenCombat[cls] / 100.0f * (g_cfg.regenCombatPct / 150.0f);	// v0.29.6: o cursor 'regeneracao em combate' escala a tabela (150 = como a tabela)
-		else r = base * mods * g_cfg.regenCombatPct / 100.0f;
-		if(g_blockHeld) r *= g_cfg.regenBlockFactor;
-		return r;
+		// v0.29.13: a unica reducao da velocidade de recuperacao e a armadura. Sem fatores de poise, estamina baixa, pausa apos golpe nem bloqueio.
+		if(g_cfg.regenEnabled && inCombat && g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f) return g_cfg.classRegenCombat[cls];
+		return base;
 	}
 	bool N_ModActive(StaticFunctionTag *) { return ModOn(); }
 	// v0.29.9: o plugin (esp/esm) esta na lista de carregados? (o MCM mostra se o VioLens foi detectado)
@@ -5619,7 +5581,7 @@ namespace
 		if(broke)
 		{
 			TESForm * f = LookupFormByID(0x14);
-			if(f) { _MESSAGE("SELF POISE BREAK: exhausted player ran out of poise by swinging"); if(g_cfg.behavior) NativeStaggerTier((TESObjectREFR *)f, 3, NULL); else SendStaggerEvent((TESObjectREFR *)f, 0, 3); }
+			if(f) { _MESSAGE("SELF POISE BREAK: exhausted player ran out of poise by swinging"); if(g_cfg.behavior) NativeStaggerTier((TESObjectREFR *)f, 3, NULL); else NativeStagger((TESObjectREFR *)f); }
 		}
 	}
 

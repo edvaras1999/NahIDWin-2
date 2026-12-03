@@ -191,6 +191,12 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.13 - native player stagger, armor-only regeneration
+
+- The player's heavy stagger (poise break, self poise break) is now native like the NPC one; before it depended on a Papyrus event that never completed in the 0.29.12 log (player kind 3 events were never answered).
+- The v0.29.11 stagger-event gate was removed (it could drop staggers silently).
+- Regeneration is reduced only by armor class: table 100/90/80 (CombatRegenClass1-3), game combat multiplier 1.0, no regen delays (0/0). Removed: poise factor, low-stamina factor, pause after a swing, block factor, staggerlock pause. The exhaustion pause itself is unchanged.
+
 ## v0.29.12 - stamina owned by the DLL
 
 - Player stamina regeneration and the end of exhaustion are decided by the DLL every 250 ms. The Papyrus loop no longer reads or calculates anything for stamina: the DLL sends one `NahIDWin_Regen` event only when the value changes, and Papyrus writes `StaminaRateMult` (the only write the DLL cannot do without guessing an actor-value id).
