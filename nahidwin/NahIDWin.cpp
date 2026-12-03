@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.10 (lethal blows reach the engine marked as fatal so vanilla/VioLens killmoves can play)"
+#define PLUGIN_VERSION_STR	"0.29.11 (lighter Papyrus: stagger events are capped while the script is backed up, fewer animation events, idle loop sleeps)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -884,6 +884,7 @@ namespace
 		_MESSAGE("performance mode %d (tick throttle %d ms, diag %d), stat cache %d, weapon table %d, native equipment %d, native swing %d", c.perfMode, c.tickMs, c.diag, c.statCache, c.tableCache, c.nativeEquip, c.nativeSwing);
 		_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) hud=%d bar=%d diag=%d  [%s]",
 			c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.hudEnabled, c.hudBar, c.diag, g_iniPath);
+		_MESSAGE("execution: mode=%d kokusenAnim=%d lethal=%d lethalAt=%d fatalFlag=%d bigKill=%d", c.execMode, c.kokusenAnim, c.execLethal, c.execLethalAt, c.fatalFlag, c.execBigKill);
 		ApplyHealthGMST();
 		ApplyResistGMST();
 		OnConfigLoaded();
@@ -984,6 +985,8 @@ namespace
 	volatile LONG	g_seq = 0;
 	DWORD			g_latSum = 0, g_latMax = 0, g_latCount = 0;	// protegidos pelo lock
 	DWORD			g_latKSum[8] = {0}, g_latKMax[8] = {0}, g_latKN[8] = {0};	// v0.28.0: o mesmo por tipo de evento (1-3 stagger, 4 bleedout, 5 pesado, 6 parry, 7 exaustao)
+	volatile LONG	g_sinceAck = 0;		// v0.29.11: eventos de stagger enviados desde a ultima resposta do script
+	DWORD			g_probeTick = 0;	// v0.29.11: ultimo evento deixado passar enquanto o script esta atrasado
 	DWORD			g_sentTick[64];
 	LONG			g_sentSeq[64];
 	float			g_sentMag[64], g_sentDir[64];	// v0.29.3: magnitude (modelo Maxsu) e direccao do stagger enviado (lidas pelo Papyrus)
@@ -2315,6 +2318,16 @@ namespace
 		if(!d) { _MESSAGE("stagger: the SKSE mod event dispatcher is not available"); return; }
 
 		if(tier == 4) EnsureNotifyHook(victim);
+		// v0.29.11: se o script esta atrasado (mais de 6 eventos sem resposta) os staggers leves/medios/pesados nao se acumulam na fila do Papyrus:
+		// chegariam segundos depois do golpe. Deixa passar um evento de teste a cada 2 s para detectar quando o script recupera.
+		// Postura quebrada (4), queda e exaustao nunca sao descartados.
+		if(tier >= 1 && tier <= 3 && g_sinceAck > 6)
+		{
+			const DWORD nowT = GetTickCount();
+			if(nowT - g_probeTick < 2000) return;
+			g_probeTick = nowT;
+		}
+		InterlockedIncrement(&g_sinceAck);
 		const LONG seq = InterlockedIncrement(&g_seq) & 0x1FFFFF;
 		char arg[24];
 		_snprintf_s(arg, sizeof(arg), _TRUNCATE, "%d", (int)attackerId);
@@ -5161,6 +5174,7 @@ namespace
 		const DWORD now = GetTickCount();
 		const LONG seq = (packed >> 3) & 0x1FFFFF;
 		InterlockedIncrement(&g_acks);
+		InterlockedExchange(&g_sinceAck, 0);
 		Lock();
 		if(g_sentSeq[seq & 63] == seq)
 		{

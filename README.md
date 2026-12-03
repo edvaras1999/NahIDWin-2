@@ -191,6 +191,14 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.11 - lighter Papyrus
+
+- The DLL stops sending light/medium/heavy stagger events while the script has more than 6 unanswered (one probe every 2 s). Posture break, knock and exhaustion events are never dropped.
+- 10 do-nothing animation event registrations removed (also unregistered on old saves).
+- The Papyrus loop sleeps (10 s) after 20 s without combat or exhaustion, and wakes on any combat event.
+- At most 3 NPC rage glows wait at the same time.
+- Start-up log line `execution: mode=...` shows the execution settings.
+
 ## v0.29.10 - lethal blows marked as fatal for the engine
 
 - Why the Vanilla/VioLens executions never played with melee weapons: the engine decides the killmove from the hit it flagged as fatal (bit `0x20` of the HitData flags, seen on every killing blow in the Core M0 logs). Raising the damage later, in the health function, was too late: the victim died but no killmove was chosen. (Bows and spells use another path, which is why they worked.)

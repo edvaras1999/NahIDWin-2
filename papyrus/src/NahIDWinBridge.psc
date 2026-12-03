@@ -48,6 +48,9 @@ EndFunction
 ; A DLL avisa quando um save e carregado: os registos de animacao perdem-se, entao registamos de novo.
 Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	; saves antigos nao tem os registos novos (OnInit so corre em jogos novos): registamos sempre
+	rageBusy = 0
+	deepIdle = false
+	idleSince = Utility.GetCurrentRealTime()
 	RegisterForModEvent("NahIDWin_Stagger", "OnNahStagger")
 	RegisterForModEvent("NahIDWin_Combatant", "OnNahCombatant")
 	RegisterForModEvent("NahIDWin_Rage", "OnNahRage")
@@ -260,17 +263,17 @@ Function RegisterInputs()
 			RegisterForAnimationEvent(pl, "attackPowerStartForwardLeftHand")
 		endif
 		RegisterForAnimationEvent(pl, "staggerStart")
-		; so para o diagnostico das quedas do jogador (so escrevem no log)
-		RegisterForAnimationEvent(pl, "recoilStart")
-		RegisterForAnimationEvent(pl, "recoilLargeStart")
-		RegisterForAnimationEvent(pl, "bleedOutStart")
-		RegisterForAnimationEvent(pl, "KnockDown")
-		RegisterForAnimationEvent(pl, "ragdollStart")
-		RegisterForAnimationEvent(pl, "recoilStop")
-		RegisterForAnimationEvent(pl, "staggerStop")
-		RegisterForAnimationEvent(pl, "ragdollEnd")
-		RegisterForAnimationEvent(pl, "GetUpStart")
-		RegisterForAnimationEvent(pl, "GetUpEnd")
+		; v0.29.11: estes eventos so geravam pilhas no Papyrus sem fazer nada (a DLL ja os ve sozinha): retiram-se, tambem nos saves antigos
+		UnregisterForAnimationEvent(pl, "recoilStart")
+		UnregisterForAnimationEvent(pl, "recoilLargeStart")
+		UnregisterForAnimationEvent(pl, "bleedOutStart")
+		UnregisterForAnimationEvent(pl, "KnockDown")
+		UnregisterForAnimationEvent(pl, "ragdollStart")
+		UnregisterForAnimationEvent(pl, "recoilStop")
+		UnregisterForAnimationEvent(pl, "staggerStop")
+		UnregisterForAnimationEvent(pl, "ragdollEnd")
+		UnregisterForAnimationEvent(pl, "GetUpStart")
+		UnregisterForAnimationEvent(pl, "GetUpEnd")
 		ApplyRegen()
 	endif
 EndFunction
@@ -320,13 +323,35 @@ Event OnUpdate()
 	CheckExhaust()
 	ApplyRegen()
 	ControlsWatchdog()
-	; light loop: 0.5 s in combat or exhausted, 2.5 s otherwise (slower in the Light/Minimal performance modes)
-	if inCombatNow || exhaustedNow
+	; v0.29.11: sem combate nem exaustao ha 20 s o ciclo passa a 10 s (repouso). Qualquer evento de combate acorda-o logo (WakeLoop).
+	float nowT = Utility.GetCurrentRealTime()
+	if inCombatNow || exhaustedNow || sNoStagger
+		idleSince = nowT
+		deepIdle = false
 		RegisterForSingleUpdate(loopCombat)
 	else
-		RegisterForSingleUpdate(loopIdle)
+		if nowT - idleSince > 20.0
+			deepIdle = true
+		endif
+		if deepIdle
+			RegisterForSingleUpdate(10.0)
+		else
+			RegisterForSingleUpdate(loopIdle)
+		endif
 	endif
 EndEvent
+
+float idleSince = 0.0
+bool deepIdle = false
+int rageBusy = 0
+
+Function WakeLoop()
+	if deepIdle
+		deepIdle = false
+		idleSince = Utility.GetCurrentRealTime()
+		RegisterForSingleUpdate(0.5)
+	endif
+EndFunction
 
 ; ---------------- v0.26: seguranca (vigia de controles), reparo e desempenho ----------------
 bool ctrlHeld = false
@@ -587,6 +612,7 @@ EndFunction
 ; Ataque perigoso: aviso visual (simbolo + brilho do Inpa) e som no atacante.
 ; v0.28.0 (Etapa C): a DLL cobrou o golpe, a estamina chegou a zero e a exaustao comecou: aqui so se preparam os efeitos
 Function OnNahExhaust(string eventName, string strArg, float numArg, Form sender)
+	WakeLoop()
 	if NahIDWinNative.ModActive()
 		DoExhaustPlayer()
 	endif
@@ -725,6 +751,10 @@ Function OnNahRage(string eventName, string strArg, float numArg, Form sender)
 	if !a
 		return
 	endif
+	; v0.29.11: no maximo 3 brilhos de furia de NPC ao mesmo tempo (cada um segura uma pilha durante a espera); so efeito visual
+	if a != Game.GetPlayer() && rageBusy >= 3
+		return
+	endif
 	int mode = NahIDWinNative.IniGetF("Rage", "NPCVisual", 1.0) as int
 	if a == Game.GetPlayer()
 		mode = NahIDWinNative.IniGetF("Rage", "PlayerVisual", 1.0) as int
@@ -770,7 +800,9 @@ Function OnNahRage(string eventName, string strArg, float numArg, Form sender)
 				Debug.SendAnimationEvent(a, an)
 			endif
 		endif
+		rageBusy += 1
 		Utility.Wait(numArg)
+		rageBusy -= 1
 	endif
 	if glow
 		a.DispelSpell(glow)
@@ -850,6 +882,7 @@ Event OnAnimationEvent(ObjectReference akSource, string asEventName)
 	if bridgeMin || !modWas
 		return
 	endif
+	WakeLoop()
 	Actor pl = Game.GetPlayer()
 	; v0.29.2: sem registos de diagnostico no Papyrus (a DLL ja regista estes eventos)
 	if asEventName == "recoilStop" || asEventName == "staggerStop" || asEventName == "ragdollEnd" || asEventName == "GetUpStart" || asEventName == "GetUpEnd"
@@ -950,6 +983,7 @@ float atkCut = 0.0
 
 ; sender = a vitima. numArg = sequencia * 8 + tipo (1..6). strArg = form id do agressor (decimal, pode ser negativo).
 Function OnNahStagger(string eventName, string strArg, float numArg, Form sender)
+	WakeLoop()
 	int packed = numArg as int
 	int kind = packed % 8
 	Actor victim = sender as Actor
@@ -1180,6 +1214,7 @@ EndFunction
 
 ; Substitui o "cloak" do Inpa: so quem entra em combate recebe os feiticos dele (aliado ou inimigo), uma vez por carregamento.
 Function OnNahCombatant(string eventName, string strArg, float numArg, Form sender)
+	WakeLoop()
 	Actor a = sender as Actor
 	if !a || a == Game.GetPlayer() || a.IsDead()
 		return
