@@ -26,6 +26,7 @@ Event OnInit()
 	RegisterForModEvent("NahIDWin_Perilous", "OnNahPerilous")
 	RegisterForModEvent("NahIDWin_Exhaust", "OnNahExhaust")
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
+	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
 	RegisterForSleep()
 	RegisterInputs()
 	RegisterForSingleUpdate(0.5)
@@ -49,6 +50,7 @@ EndFunction
 Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	; saves antigos nao tem os registos novos (OnInit so corre em jogos novos): registamos sempre
 	rageBusy = 0
+	exNotified = false
 	deepIdle = false
 	idleSince = Utility.GetCurrentRealTime()
 	RegisterForModEvent("NahIDWin_Stagger", "OnNahStagger")
@@ -62,6 +64,7 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	RegisterForModEvent("NahIDWin_Perilous", "OnNahPerilous")
 	RegisterForModEvent("NahIDWin_Exhaust", "OnNahExhaust")
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
+	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
 	RegisterForSleep()
 	NahIDWinNative.SetLivesUsed(livesUsed)
 	executing = false
@@ -116,17 +119,8 @@ Function ZeroVanillaCosts()
 	if NahIDWinNative.IniGetF("Stamina", "Enabled", 1.0) < 0.5
 		return
 	endif
+	; v0.29.12: os Game Settings de custo e de regeneracao de estamina sao aplicados e repostos pela DLL
 	OwnStamina()
-	if NahIDWinNative.IniGetF("Stamina", "ZeroVanillaCosts", 1.0) < 0.5
-		return
-	endif
-	ZeroGmst("fStaminaAttackWeaponBase")
-	ZeroGmst("fStaminaAttackWeaponMult")
-	ZeroGmst("fPowerAttackStaminaPenalty")
-	ZeroGmst("fStaminaBashBase")
-	ZeroGmst("fStaminaPowerBashBase")
-	ZeroGmst("fStaminaBlockBase")
-	ZeroGmst("fStaminaBlockMult")
 EndFunction
 
 ; v0.29.3: a regeneracao de estamina e do NahIDWin (o Inpa ja nao mexe em StaminaRate nem nestes dois Game Settings).
@@ -136,9 +130,6 @@ Function OwnStamina()
 	if NahIDWinNative.IniGetF("Stamina", "OwnRegen", 1.0) < 0.5
 		return
 	endif
-	SetOwnGmst("fCombatStaminaRegenRateMult", NahIDWinNative.IniGetF("Stamina", "CombatRegenGMST", 0.35))
-	SetOwnGmst("fStaminaRegenDelayMax", NahIDWinNative.IniGetF("Stamina", "RegenDelayMax", 5.0))
-	SetOwnGmst("fDamagedStaminaRegenDelay", NahIDWinNative.IniGetF("Stamina", "DamagedRegenDelay", 0.5))
 	Actor pl = Game.GetPlayer()
 	float want = NahIDWinNative.IniGetF("Stamina", "PlayerStaminaRate", 5.0)
 	float have = pl.GetBaseActorValue("StaminaRate")
@@ -190,15 +181,7 @@ Function RememberGmst(string n, float v)
 EndFunction
 
 Function RestoreVanillaCosts()
-	if !gmstOrig
-		return
-	endif
-	int i = 0
-	while i < 16 && gmstKeys[i] != ""
-		Game.SetGameSettingFloat(gmstKeys[i], gmstOrig[i])
-		NahIDWinNative.Log("GMST " + gmstKeys[i] + " restored to " + gmstOrig[i])
-		i += 1
-	endwhile
+	; v0.29.12: a DLL repoe os Game Settings quando o mod e desligado
 EndFunction
 
 ; Interruptor unico: se o estado efectivo do mod mudar (menu), aplica ou repoe os Game Settings e a regeneracao de estamina.
@@ -320,12 +303,11 @@ Event OnUpdate()
 		RegisterForSingleUpdate(loopIdle)
 		return
 	endif
-	CheckExhaust()
-	ApplyRegen()
+	; v0.29.12: a regeneracao e a exaustao sao decididas pela DLL (evento NahIDWin_Regen); o ciclo so vigia controles, imunidade e interruptor
 	ControlsWatchdog()
 	; v0.29.11: sem combate nem exaustao ha 20 s o ciclo passa a 10 s (repouso). Qualquer evento de combate acorda-o logo (WakeLoop).
 	float nowT = Utility.GetCurrentRealTime()
-	if inCombatNow || exhaustedNow || sNoStagger
+	if sNoStagger || ctrlHeld
 		idleSince = nowT
 		deepIdle = false
 		RegisterForSingleUpdate(loopCombat)
@@ -464,6 +446,15 @@ EndFunction
 int livesUsed = 0
 bool sleptInBed = false
 bool executing = false
+float execSince = 0.0
+
+; v0.29.12: se uma espera foi cortada (carregar save, erro) a guarda nao fica presa para sempre
+bool Function ExecBusy()
+	if executing && Utility.GetCurrentRealTime() - execSince > 12.0
+		executing = false
+	endif
+	return executing
+EndFunction
 
 ; A DLL avisa quando uma vida extra foi gasta (numArg = quantas ja gastas): ouro, aviso e brilho.
 ; Marca/desmarca "essencial" (como o SkyTweak): o jogo so faz o bleedout verdadeiro se a flag ja la estiver.
@@ -518,7 +509,7 @@ EndFunction
 ; Animacao de script do Inpa (feitico "ALL": sem a lista de racas excluidas). O jogo deixa o feitico comecar so com zzzSekiro_killmove = 3,
 ; por isso o valor e posto a 3 durante a execucao e volta a 0.
 Function DoScriptExec(Actor v, Actor ex)
-	if executing
+	if ExecBusy()
 		return
 	endif
 	if v.IsInKillMove() || ex.IsInKillMove()
@@ -530,6 +521,7 @@ Function DoScriptExec(Actor v, Actor ex)
 		return
 	endif
 	executing = true
+	execSince = Utility.GetCurrentRealTime()
 	gk.SetValue(3.0)
 	sp.Cast(v, ex)
 	Utility.Wait(5.0)
@@ -580,7 +572,7 @@ Idle Function PickKokusenIdle(Actor v, Actor ex)
 EndFunction
 
 Function DoKokusen(Actor v, Actor ex)
-	if executing
+	if ExecBusy()
 		return
 	endif
 	if v.IsInKillMove() || ex.IsInKillMove()
@@ -592,6 +584,7 @@ Function DoKokusen(Actor v, Actor ex)
 		return
 	endif
 	executing = true
+	execSince = Utility.GetCurrentRealTime()
 	ex.PlayIdleWithTarget(ik, v)
 	Utility.Wait(4.0)
 	executing = false
@@ -946,9 +939,10 @@ EndEvent
 ; Exhaustion (player): no stamina regen for a few seconds (no speed penalties since 0.26.1). Non-blocking: the end is checked from OnUpdate.
 Function DoExhaustPlayer()
 	Actor pl = Game.GetPlayer()
-	if exhaustedNow
+	if exNotified
 		return
 	endif
+	exNotified = true
 	exhaustedNow = true
 	lastRegen = 0.0
 	pl.SetActorValue("StaminaRateMult", 0.0)
@@ -957,7 +951,20 @@ Function DoExhaustPlayer()
 	else
 		Debug.Notification("NAH-I-D-WIN: EXHAUSTED!")
 	endif
-	RegisterForSingleUpdate(0.5)
+EndFunction
+
+; v0.29.12: a DLL calcula a regeneracao do jogador (armadura, combate, poise, estamina baixa, exaustao) e so avisa quando o valor muda.
+; strArg = "x" enquanto o jogador esta exausto.
+Function OnNahRegen(string eventName, string strArg, float numArg, Form sender)
+	if !modWas
+		return
+	endif
+	exhaustedNow = (strArg == "x")
+	if !exhaustedNow
+		exNotified = false
+	endif
+	lastRegen = numArg
+	Game.GetPlayer().SetActorValue("StaminaRateMult", numArg)
 EndFunction
 
 ; v0.29.9: uma unica chamada a DLL por ciclo enquanto exausto. A DLL decide o fim (tempo, estamina alvo, parou de bater),
@@ -977,6 +984,7 @@ Function EndExhaust()
 	ApplyRegen()
 EndFunction
 bool exhaustedNow = false
+bool exNotified = false
 ; speedCut/atkCut: no longer applied (0.26.1); kept only so that old saves restore the values they had cut
 float speedCut = 0.0
 float atkCut = 0.0

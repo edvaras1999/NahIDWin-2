@@ -191,6 +191,15 @@ GPL-3.0 (see `nahidwin/LICENSE`). Build base and addresses from FreeClimb LE / S
 - Kokusen (Mode 4): humanoids play a vanilla paired killmove through `Actor.PlayIdleWithTarget` (Skyrim.esm idles chosen by weapon: 1H short/bleed-out/decap, backstab when the player is behind the victim, 2H decap slash). Creatures, fists or a failed idle fall back to the Inpa script animation, then to a direct kill. If the victim survives the animation it is killed.
 - New compile-only stubs: `Idle.psc`, `Keyword.psc`, plus `PlayIdleWithTarget`, `HasKeyword`, `SetAnimationVariableInt`, `GetHeadingAngle`, `RandomInt`. The workflow file map lists the two new stubs.
 
+## v0.29.12 - stamina owned by the DLL
+
+- Player stamina regeneration and the end of exhaustion are decided by the DLL every 250 ms. The Papyrus loop no longer reads or calculates anything for stamina: the DLL sends one `NahIDWin_Regen` event only when the value changes, and Papyrus writes `StaminaRateMult` (the only write the DLL cannot do without guessing an actor-value id).
+- The stamina game settings (vanilla attack/bash/block costs set to 0, `fCombatStaminaRegenRateMult`, `fStaminaRegenDelayMax`, `fDamagedStaminaRegenDelay`) are applied and restored by the DLL (log lines `stamina: ...`).
+- Faster default regeneration: combat GMST 0.35 -> 0.5, regen delay max 5.0 -> 2.5 s, damaged delay 0.5 -> 0.25 s, pause after a swing 600 -> 250 ms, softer low-stamina and low-poise factors.
+- `SuppressVanilla` is 1 again (player's vanilla stagger only when his poise allows it) but never while the block button is held.
+- Papyrus: the busy guard of executions heals itself after 12 s.
+- Bounded diagnostics (15 lines each): `KILLMOVE-EVENT` (the engine tried a killmove) and `LETHAL-SEEN` (what the mod did to a lethal blow by the player).
+
 ## v0.29.11 - lighter Papyrus
 
 - The DLL stops sending light/medium/heavy stagger events while the script has more than 6 unanswered (one probe every 2 s). Posture break, knock and exhaustion events are never dropped.

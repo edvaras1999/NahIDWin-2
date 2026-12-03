@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.11 (lighter Papyrus: stagger events are capped while the script is backed up, fewer animation events, idle loop sleeps)"
+#define PLUGIN_VERSION_STR	"0.29.12 (stamina regeneration and exhaustion decided by the DLL, stamina game settings owned by the DLL, vanilla stagger shield fixed)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -241,6 +241,8 @@ namespace
 		float	regenCombatPct;			// % da regeneracao normal em combate
 		int		regenDelayMs;			// sem regenerar durante este tempo depois de um golpe
 		float	regenBlockFactor;		// multiplicador enquanto segura o bloqueio
+		float	stCombatGmst, stDelayMax, stDamagedDelay;	// v0.29.12: Game Settings de regeneracao aplicados pela DLL
+		int		stOwnRegen, stZeroCosts;
 		int		swallowGameReaction;	// modo Inpa: engole o blockHitStart do proprio jogo (thread principal) quando a janela do parry esta aberta (evita a dupla reacao)
 		int		parryNativeInpa;		// 1 = a DLL decide o parry pelo tempo desde que se carrega no bloqueio (nao depende do Papyrus do Inpa)
 
@@ -460,6 +462,7 @@ namespace
 
 	void ApplyHealthGMST();
 	void ApplyResistGMST();
+	void ApplyStaminaGMST();
 
 	void OnConfigLoaded();
 	void LoadConfig()
@@ -505,10 +508,10 @@ namespace
 		c.blockStamShield = IniF("Stamina", "BlockCostShieldMult", 0.6f);
 		c.guardBreakPosture = IniF("Stamina", "GuardBreakPosturePercent", 0.0f);
 		c.lowStamZone	= IniF("Stamina", "LowZoneFraction", 0.25f);
-		c.lowStamRegen	= IniF("Stamina", "LowZoneRegenMult", 0.6f);
+		c.lowStamRegen	= IniF("Stamina", "LowZoneRegenMult", 0.85f);
 		c.lowStamPoise	= IniF("Stamina", "LowZonePoiseDamageMult", 1.25f);
-		c.poiseRegenMid	= IniF("Stamina", "PoiseMidRegenMult", 0.75f);
-		c.poiseRegenLow	= IniF("Stamina", "PoiseLowRegenMult", 0.5f);
+		c.poiseRegenMid	= IniF("Stamina", "PoiseMidRegenMult", 0.9f);
+		c.poiseRegenLow	= IniF("Stamina", "PoiseLowRegenMult", 0.8f);
 		c.classRegen	= IniI("Stamina", "ClassRegen", 1);
 		c.classRegenPenalty = IniF("Stamina", "ClassRegenPenalty", 0.10f);
 		c.classRegenCombat[1] = IniF("Stamina", "CombatRegenClass1", 190.0f);	// v0.29.0: tabela por classe de armadura (em combate)
@@ -535,7 +538,7 @@ namespace
 		if(c.knockAnim < 1 || c.knockAnim > 4) c.knockAnim = 3;
 		if(c.exhaustAnim < 1 || c.exhaustAnim > 4) c.exhaustAnim = 3;
 		for(int q = 1; q <= 5; q++) if(c.animTier[q] < 1 || c.animTier[q] > 4) c.animTier[q] = (q > 4) ? 2 : q;
-		c.suppressVanilla = IniI("Stagger", "SuppressVanilla", 0);	// v0.29.9: 0 = o stagger do jogo no jogador nunca e engolido (engolir deixava o bloqueio preso)
+		c.suppressVanilla = IniI("Stagger", "SuppressVanilla", 1);	// v0.29.12: 1 = o stagger do jogo no jogador so passa se a postura/poise o permitir; nunca e engolido com o bloqueio premido
 		c.npcGuardRules	= 0;	// v0.24.2: NPC guard rules (block suppression) removed; NPC AI stays vanilla
 		c.npcBlockedMult = IniF("Damage", "BlockedMultNpc", 0.65f);
 		c.npcPostureBlockedMult = IniF("Posture", "BlockedMultNpc", 0.70f);
@@ -629,7 +632,12 @@ namespace
 		c.npcExhaustRecoverPct = IniF("Exhaustion", "NpcRecoverPercent", 50.0f);
 		c.regenEnabled		= IniI("Stamina", "CombatRegenEnabled", 1);
 		c.regenCombatPct	= IniF("Stamina", "CombatRegenPercent", 150.0f);
-		c.regenDelayMs		= IniI("Stamina", "CombatRegenDelayMs", 600);
+		c.regenDelayMs		= IniI("Stamina", "CombatRegenDelayMs", 250);
+		c.stOwnRegen		= IniI("Stamina", "OwnRegen", 1);
+		c.stZeroCosts		= IniI("Stamina", "ZeroVanillaCosts", 1);
+		c.stCombatGmst		= IniF("Stamina", "CombatRegenGMST", 0.5f);
+		c.stDelayMax		= IniF("Stamina", "RegenDelayMax", 2.5f);
+		c.stDamagedDelay	= IniF("Stamina", "DamagedRegenDelay", 0.25f);
 		c.regenBlockFactor	= IniF("Stamina", "CombatRegenBlockFactor", 0.4f);
 		c.parryNativeInpa	= IniI("Parry", "NativeInpa", 1);
 		c.swallowGameReaction = IniI("Parry", "SwallowGameReaction", 1);
@@ -887,6 +895,7 @@ namespace
 		_MESSAGE("execution: mode=%d kokusenAnim=%d lethal=%d lethalAt=%d fatalFlag=%d bigKill=%d", c.execMode, c.kokusenAnim, c.execLethal, c.execLethalAt, c.fatalFlag, c.execBigKill);
 		ApplyHealthGMST();
 		ApplyResistGMST();
+		ApplyStaminaGMST();
 		OnConfigLoaded();
 	}
 
@@ -977,6 +986,7 @@ namespace
 	volatile LONG	g_swallowed = 0;
 	volatile DWORD	g_blockDownTick = 0;	// ultima vez que o botao de bloqueio foi premido (parry nativo do modo Inpa)
 	volatile DWORD	g_lastSwingTick = 0;	// ultimo golpe do jogador (regeneracao em combate)
+	volatile LONG	g_regenResend = 1;		// v0.29.12: reenviar a regeneracao ao script (novo save carregado)
 	volatile LONG	g_blockHeld = 0;		// impede rearmar o parry enquanto o botao continua premido
 	volatile LONG	g_blockInputLogCount = 0;
 	volatile LONG	g_hdCalls = 0, g_hdParryZero = 0, g_hdRage = 0, g_hdBleed = 0, g_hdLogged = 0, g_hdPlayerLogged = 0;
@@ -2443,6 +2453,7 @@ namespace
 		g_parryReadyAt = 0;
 		g_parryHitDone = 0;
 		g_blockHeld = 0;
+		g_regenResend = 1;
 		g_peril.clear(); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_playerBarValid = false;
 		g_prevPlayerRageState = -1;
@@ -3936,6 +3947,16 @@ namespace
 					if(g_cfg.fatalFlag && g_cfg.execLethalAt == 1 && g_curHit && g_curHitTid == GetCurrentThreadId()) LogFatal("late", id, (void *)g_curHit);
 				}
 			}
+			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.diag)
+			{
+				static volatile LONG lsLogged = 0;	// no maximo 15 linhas: golpes letais do jogador e o que o mod fez ao dano
+				float lc2 = 0.0f, lm2 = 0.0f;
+				if(lsLogged < 15 && ReadAV(self, 24, &lc2, &lm2) && lc2 + result <= 0.0f)
+				{
+					InterlockedIncrement(&lsLogged);
+					_MESSAGE("LETHAL-SEEN: victim=%08X hp=%.1f/%.1f damage engine=%.1f final=%.1f (%s) execMode=%d", id, lc2, lm2, -amount, -result, why, (int)g_cfg.execMode);
+				}
+			}
 			if(isPlayer && result < 0.0f && g_playerExhausted && g_cfg.exhaustBlockMult > 1.0f && (LONG)(now - g_lastPlayerBlockedTick) < 300 && (LONG)(now - g_lastPlayerBlockedTick) >= -50)
 			{
 				result *= g_cfg.exhaustBlockMult;	// exhausted: the block absorbs less
@@ -4246,6 +4267,12 @@ namespace
 		return false;
 	}
 
+	bool HasNoCaseK(const char * s, const char * sub)
+	{
+		const size_t n = strlen(sub);
+		for(; *s; s++) if(_strnicmp(s, sub, n) == 0) return true;
+		return false;
+	}
 	volatile DWORD g_lastBlockHitAnim = 0;
 	volatile DWORD g_blockUpTick = 0;	// v0.26.1: diagnostic of block lag (button -> animation graph)
 	// Sem objetos com destrutor: pode usar __try.
@@ -4262,6 +4289,11 @@ namespace
 				lastNotify = tn;
 				if(gap >= (DWORD)g_cfg.hitchMs && gap < 2500 && (DWORD)(tn - g_lastActTick) < 8000 && InterlockedIncrement(&hitchLogged) <= 60)
 					_MESSAGE("HITCH: game thread gap %u ms in combat (last NahIDWin action: %s, %u ms ago)", (unsigned)gap, g_lastActLabel, (unsigned)(tn - g_lastActTick));
+			}
+			if(g_cfg.diag && evn && evn->data && holder && (HasNoCaseK(evn->data, "killmove") || HasNoCaseK(evn->data, "pairedStart")))
+			{
+				static volatile LONG kmLogged = 0;	// no maximo 15 linhas: o motor tentou uma execucao?
+				if(InterlockedIncrement(&kmLogged) <= 15) _MESSAGE("KILLMOVE-EVENT: '%s' on %08X (main=%d)", evn->data, *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C), (GetCurrentThreadId() == g_mainTid) ? 1 : 0);
 			}
 			if(g_cfg.diag && evn && evn->data && (_strnicmp(evn->data, "block", 5) == 0 || _strnicmp(evn->data, "recoil", 6) == 0 || _strnicmp(evn->data, "parry", 5) == 0 || _strnicmp(evn->data, "bleed", 5) == 0 || _strnicmp(evn->data, "stagger", 7) == 0 || _strnicmp(evn->data, "ragdoll", 7) == 0 || _strnicmp(evn->data, "knock", 5) == 0 || _strnicmp(evn->data, "getup", 5) == 0 || _strnicmp(evn->data, "killmove", 8) == 0 || _strnicmp(evn->data, "pairedStart", 11) == 0))
 			{
@@ -4343,6 +4375,7 @@ namespace
 			if(g_cfg.suppressVanilla && id == 0x14)
 			{
 				if(id == 0x14 && (LONG)(GetTickCount() - g_playerShieldUntil) >= 0) return false;	// poise at or below the floor: vanilla stagger (and SBS) take over
+				if(g_blockHeld) return false;	// v0.29.12: com o bloqueio premido o jogo gere o recuo do bloqueio; engoli-lo prendia o bloqueio
 				// so o mod decide o stagger: reacoes de golpe do jogo bloqueadas (o recuo do parry do Inpa passa)
 				if(!(id == g_parryAtkId && GetTickCount() - g_parryAtkTick < 1500))
 				{
@@ -4468,6 +4501,47 @@ namespace
 			if(rows[i].v < 0.0f) continue;
 			const bool ok = SetGMSTFloat(rows[i].name, rows[i].v);
 			if(last[i] != rows[i].v) { last[i] = rows[i].v; _MESSAGE("resist: %s = %.3f (%s)", rows[i].name, rows[i].v, ok ? "applied" : "NOT FOUND"); }
+		}
+	}
+
+	bool GetGMSTFloat(const char * name, float * out)
+	{
+		__try
+		{
+			SettingCollectionMap * c = *g_gmstColl;
+			if(!c) return false;
+			Setting * st = c->items.Get(name);
+			if(!st || !st->name || st->name[0] != 'f') return false;
+			*out = st->data.f32;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+
+	// v0.29.12: custos de estamina do jogo (a DLL cobra os dela) e regeneracao: a DLL aplica e repoe, o Papyrus ja nao mexe nestes Game Settings.
+	// Os valores originais ficam guardados na 1a leitura; com o mod desligado (ou a opcao desligada) voltam a eles.
+	void ApplyStaminaGMST()
+	{
+		if(!g_dataLoaded) return;
+		static const char * names[10] = {
+			"fStaminaAttackWeaponBase", "fStaminaAttackWeaponMult", "fPowerAttackStaminaPenalty", "fStaminaBashBase", "fStaminaPowerBashBase", "fStaminaBlockBase", "fStaminaBlockMult",
+			"fCombatStaminaRegenRateMult", "fStaminaRegenDelayMax", "fDamagedStaminaRegenDelay" };
+		static float orig[10];
+		static bool have[10] = { false, false, false, false, false, false, false, false, false, false };
+		const bool on = ModOn() && g_cfg.stamEnabled;
+		const float want[10] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, g_cfg.stCombatGmst, g_cfg.stDelayMax, g_cfg.stDamagedDelay };
+		for(int i = 0; i < 10; i++)
+		{
+			float cur = 0.0f;
+			if(!GetGMSTFloat(names[i], &cur)) continue;
+			if(!have[i]) { orig[i] = cur; have[i] = true; }
+			const bool managed = on && (i < 7 ? g_cfg.stZeroCosts != 0 : g_cfg.stOwnRegen != 0);
+			const float target = managed ? want[i] : orig[i];
+			if(fabsf(cur - target) > 0.0001f && SetGMSTFloat(names[i], target))
+				_MESSAGE("stamina: %s %.3f -> %.3f", names[i], cur, target);
 		}
 	}
 
@@ -5215,6 +5289,18 @@ namespace
 		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
 	}
 
+	// v0.29.12: regeneracao calculada pela DLL; o Papyrus so escreve o valor quando ele muda (numArg = % de StaminaRateMult, tag "x" = exausto)
+	void SendRegenEvent(float rate, bool exhausted)
+	{
+		EventDispatcher<PoiseModEvent> * d = NULL;
+		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+		if(!d) return;
+		PlayerCharacter * p = Engine::Player();
+		if(!p) return;
+		PoiseModEvent evn("NahIDWin_Regen", exhausted ? "x" : "", rate, (TESForm *)p);
+		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
+	}
+
 	// Arma na mao (0 esquerda, 1 direita): peso e codigo de tipo do Papyrus (GetEquippedItemType).
 	void ReadPlayerHand(int hand, float * w, int * ty)
 	{
@@ -5913,6 +5999,32 @@ namespace
 		GFxValue x; x.SetBool(v); o->SetMember(name, &x);
 	}
 
+	// v0.29.12: estamina sem Papyrus a cada ciclo: a DLL decide a regeneracao e o fim da exaustao; so envia um evento quando o valor muda.
+	void TickRegen(DWORD now)
+	{
+		static DWORD lastT = 0;
+		if(lastT && now - lastT < 250) return;
+		lastT = now;
+		static bool wasOn = true, first = true;
+		const bool on = ModOn();
+		if(first || on != wasOn) { first = false; wasOn = on; ApplyStaminaGMST(); g_regenResend = 1; }
+		if(!on || !g_cfg.stamEnabled || !g_dataLoaded) return;
+		PlayerCharacter * pl = Engine::Player();
+		if(!pl) return;
+		if(g_playerExhausted) N_ExhaustTick(NULL);
+		bool inCombat = false;
+		__try { inCombat = ((Actor *)pl)->IsInCombat(); } __except(EXCEPTION_EXECUTE_HANDLER) { inCombat = false; }
+		const float r = N_GetCombatRegen(NULL, inCombat);
+		if(r < 0.0f) return;
+		static float lastSent = -999.0f;
+		static bool lastEx = false;
+		const bool ex = g_playerExhausted != 0;
+		if(g_regenResend) { lastSent = -999.0f; g_regenResend = 0; }
+		if(fabsf(r - lastSent) < 1.0f && ex == lastEx) return;
+		lastSent = r; lastEx = ex;
+		SendRegenEvent(r, ex);
+	}
+
 	void FillHudData(GFxValue * o)
 	{
 		const DWORD now = GetTickCount();
@@ -5924,6 +6036,7 @@ namespace
 		if(g_cfg.tickMs <= 0 || now - lastTicks >= (DWORD)g_cfg.tickMs)
 		{
 			lastTicks = now;
+			TickRegen(now);
 			TickSupreme(now);
 			TickLockJobs(now);
 			TickNpcSwings(now);
@@ -6092,6 +6205,7 @@ namespace
 				InstallHitHook();
 				ApplyHealthGMST();
 				ApplyResistGMST();
+				ApplyStaminaGMST();
 				TryHud();
 				break;
 
