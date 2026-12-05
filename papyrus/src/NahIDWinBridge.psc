@@ -473,13 +473,25 @@ EndFunction
 ; assim o Inpa nunca lanca execucoes por conta propria (o gatilho de ataque forte em furtivo, que nao espera por acertar, fica desligado).
 Function OwnExecution()
 	GlobalVariable gk = Game.GetFormFromFile(0x0011AADE, "NahIDWin.esp") as GlobalVariable
-	if gk && !executing && gk.GetValue() != 0.0
-		gk.SetValue(0.0)
+	if gk && !executing && gk.GetValue() != BaseKillmove()
+		gk.SetValue(BaseKillmove())
 	endif
 	GlobalVariable gs = Game.GetFormFromFile(0x008854C8, "NahIDWin.esp") as GlobalVariable
 	if gs && gs.GetValue() != 0.0
 		gs.SetValue(0.0)
 	endif
+EndFunction
+
+; v0.29.14: valor de repouso do interruptor zzzSekiro_killmove. As animacoes de execucao do VioLens (VL_KillmovesRoot*) so passam as condicoes
+; do motor com esse global entre 1 e 2 E com o efeito poisebreak no alvo; a 0 o jogo nunca as escolhia (era isso que bloqueava a execucao vanilla).
+; Com 1 o Inpa trata o golpe como "VioLens + dano de morte": o poisebreak imobiliza o alvo e o perk dele da o golpe letal no proximo golpe do jogador.
+; Modos 1 (vanilla/VioLens) e 3 (ambos): 1. Os outros: 0.
+float Function BaseKillmove()
+	int m = NahIDWinNative.IniGetF("Execution", "Mode", 0.0) as int
+	if m == 1 || m == 3
+		return 1.0
+	endif
+	return 0.0
 EndFunction
 
 Actor Function GetExecutor()
@@ -525,7 +537,7 @@ Function DoScriptExec(Actor v, Actor ex)
 	gk.SetValue(3.0)
 	sp.Cast(v, ex)
 	Utility.Wait(5.0)
-	gk.SetValue(0.0)
+	gk.SetValue(BaseKillmove())
 	executing = false
 EndFunction
 

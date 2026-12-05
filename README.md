@@ -89,6 +89,9 @@ With `[Diagnostics] HitchMs=120` the log shows `HITCH:` lines when the game thre
 
 ## Execution (v0.25.1)
 
+v0.29.14: Vanilla/VioLens modes (1 and 3) use the Inpa poisebreak path: the killmove global rests at 1 (the VioLens killmove idles need it at 1-2 plus the poisebreak effect on the target); the mod no longer raises damage on posture break.
+
+
 Executions only trigger on a melee weapon hit (never arrows) from at most `[Execution] Range` game units away, on a target in bleedout, with `Chance` % (power attacks: `PowerAttackChance` %). Rejected attempts are logged ("execution not requested ... too far / chance / ranged weapon").
 
 ## Guard break (v0.25.1)

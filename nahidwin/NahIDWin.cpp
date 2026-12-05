@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.13 (player heavy stagger is native, regeneration reduced only by armor, no regen delays)"
+#define PLUGIN_VERSION_STR	"0.29.14 (vanilla/VioLens execution through the Inpa poisebreak path, no damage increase)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -309,7 +309,7 @@ namespace
 		float	lockProtectNpc, lockProtectPlayer;	// v0.29.1
 		float	creatureSwingPct, creaturePowerPct;						// v0.29.2
 		int		execLethalAt, fatalFlag;	// v0.29.10
-		int		execMode, npcScanMs, kokusenAnim, execLethal;								// v0.29.1
+		int		execMode, npcScanMs, kokusenAnim, execLethal, inpaVanilla;								// v0.29.1
 		float	gbDmgMult, lockPostureCapPct;			// execucao garantida (evento para o Papyrus); gigantes/dragoes: matar
 		float	bossPoiseMult, bossPostureMult, bigPoiseMult, bigPostureMult;
 		char	supAnim[48];						// evento de animacao ao ativar o Supremo (vazio = nenhum)
@@ -711,7 +711,9 @@ namespace
 		c.execMode = IniI("Execution", "Mode", 0);	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
 		if(c.execMode < 0 || c.execMode > 4) c.execMode = 0;
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
-		c.execLethal = (c.execMode == 1 || c.execMode == 3 || (c.execMode == 4 && !c.kokusenAnim)) ? 1 : 0;
+		// v0.29.14: modos 1/3 = caminho do Inpa (poisebreak + global zzzSekiro_killmove = 1): o dano nao e tocado, o motor decide a execucao no golpe do jogador
+		c.inpaVanilla = (c.execMode == 1 || c.execMode == 3) ? 1 : 0;
+		c.execLethal = (c.execMode == 4 && !c.kokusenAnim) ? 1 : 0;
 		c.execLethalAt = IniI("Execution", "LethalAt", 0);	// 0 = a quebra de postura abre a janela e o PROXIMO golpe do jogador e a execucao; 1 = o proprio golpe que quebra
 		c.fatalFlag = IniI("Execution", "FatalFlag", 1);	// 1 = o golpe letal chega ao motor marcado como fatal (assim o motor escolhe a animacao vanilla/VioLens)
 		c.execEnabled = (c.execMode != 0) ? 1 : 0;
@@ -3546,7 +3548,7 @@ namespace
 			// v0.29.9: golpe letal (sem regra dos 30%) pelo caminho do modo; o script (30% de dano) so nos modos 2 e 3
 			g_execAtk = h.attackerId;
 			if(execLethalOK && g_cfg.execMode == 4 && g_cfg.kokusenAnim) SendExecuteEvent(h.victimRef, "kokusen", h.victim.hp, h.victim.hpMax);
-			else if(execLethalOK && g_cfg.execLethal) g_execTick = GetTickCount();
+			else if(execLethalOK && (g_cfg.execLethal || g_cfg.inpaVanilla)) g_execTick = GetTickCount();
 			else if(g_cfg.execMode == 2 || g_cfg.execMode == 3) SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);	// v0.29.9: o script so existe nos modos 2 e 3
 		}
 
@@ -3953,7 +3955,7 @@ namespace
 				result *= g_cfg.exhaustBlockMult;	// exhausted: the block absorbs less
 				why = "exhausted block";
 			}
-			if(result < 0.0f && g_cfg.gbDmgMult > 1.0f)
+			if(result < 0.0f && g_cfg.gbDmgMult > 1.0f && !g_cfg.inpaVanilla)
 			{
 				bool gb = false;
 				Lock();
