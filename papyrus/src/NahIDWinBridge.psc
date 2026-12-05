@@ -188,6 +188,9 @@ EndFunction
 bool modWas = true
 Function CheckModSwitch()
 	bool on = NahIDWinNative.ModActive()
+	if on
+		OwnExecution()	; v0.29.14: acompanha mudancas do modo de execucao feitas com o jogo aberto (o interruptor so era posto ao carregar)
+	endif
 	if on == modWas
 		return
 	endif
@@ -1212,6 +1215,7 @@ EndFunction
 
 ; Igual ao que o Inpa faz quando o poise do inimigo quebra, mas disparado pela NOSSA postura e sem mexer na estamina do alvo.
 Function DoInpaPostureBreak(Actor victim, Actor aggressor, Spell pb)
+	OwnExecution()	; o poisebreak le o interruptor no instante em que comeca: tem de estar no valor do modo
 	victim.SetAnimationVariableBool("bNoStagger", false)
 	victim.SetAnimationVariableFloat("StaggerMagnitude", 10.0)
 	if !victim.IsDead() && !victim.IsInKillMove()

@@ -15,3 +15,6 @@ Modo 4 (Kokusen): sem alteracoes.
 
 NOTA: a opcao "Modo de morte/animacao" do MCM do Inpa nao manda nestes modos; o mod repoe o valor de repouso ao carregar.
 Para confirmar no log: linhas LETHAL-SEEN e KILLMOVE-EVENT (maximo 15 cada).
+
+CORRECAO (log 0.29.14): o modo foi mudado com o jogo aberto e o interruptor so era posto ao carregar, por isso ficou a 0 ("Dano aumentado X5" do Inpa: o dano
+do motor passou de ~2,5 para ~12,7 sem o mod mexer nele). Agora o interruptor e reposto no modo certo a cada verificacao do Papyrus e imediatamente antes de cada poisebreak.
