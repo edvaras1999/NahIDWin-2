@@ -573,10 +573,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 23 && buildTab == tab
+	if count > 0 && tableRev == 24 && buildTab == tab
 		return
 	endif
-	tableRev = 23
+	tableRev = 24
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -781,8 +781,8 @@ Function BuildTable(int tab)
 	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
 	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
-	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: stagger do tamanho da arma (leve = medio, forte = grande) e o alvo fica imovel ate acabar o tempo. Depois o poise enche.", "Broken poise: stagger matching the weapon (light = medium, power = large) and the target stays still until the time ends. Then poise refills.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(17, 1, "PoiseHold", "Style", "Estilo: ajoelhar (BleedOut)", "Style: kneel (BleedOut)", "Desligado = Stun (stagger e imobilizado). Ligado = o poise quebrado ajoelha o alvo como a postura quebrada.", "Off = Stun (stagger and frozen). On = broken poise kneels the target like a posture break.", 0.0, 1.0, 1.0, 0.0)
+	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: stagger do tamanho do ataque (leve = medio, forte = grande, gigante = maximo). Durante o tempo o NPC nao ataca nem levanta a guarda. Depois o poise enche.", "Broken poise: stagger sized by the attack (light = medium, power = large, giant = largest). During the time the NPC cannot attack or raise its guard. Then poise refills.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(17, 1, "PoiseHold", "Style", "Estilo: ajoelhar (BleedOut)", "Style: kneel (BleedOut)", "Desligado = Stun (stagger e sem atacar). Ligado = o poise quebrado ajoelha o alvo como a postura quebrada.", "Off = Stun (stagger, cannot attack). On = broken poise kneels the target like a posture break.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(17, 0, "PoiseHold", "HeavySeconds", "Tempo preso (s)", "Hold time (s)", "Tempo que o alvo fica preso. 3.0 = o mesmo do Valhalla Combat.", "How long the target stays held. 3.0 = same as Valhalla Combat.", 1.0, 10.0, 0.5, 3.0)
 	AddSetting(17, 1, "PoiseHold", "MarkExecution", "Poise quebrado marca para execucao", "Broken poise marks for execution", "Ligado = o poise quebrado tambem abre a janela de execucao (marca do Inpa), como a postura quebrada.", "On = broken poise also opens the execution window (Inpa mark), like a posture break.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(17, 1, "PoiseHold", "Player", "Tambem prende o jogador", "Also holds the player", "Desligado = so os NPCs ficam presos; o jogador nunca fica preso.", "Off = only NPCs are held; the player is never held.", 0.0, 1.0, 1.0, 0.0)

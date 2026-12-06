@@ -26,7 +26,7 @@ Event OnInit()
 	RegisterForModEvent("NahIDWin_Exhaust", "OnNahExhaust")
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
 	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
-	RegisterForModEvent("NahIDWin_Freeze", "OnNahFreeze")
+	RegisterForModEvent("NahIDWin_Mark", "OnNahMark")
 	RegisterForSleep()
 	RegisterInputs()
 	RegisterForSingleUpdate(0.5)
@@ -64,7 +64,7 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	RegisterForModEvent("NahIDWin_Exhaust", "OnNahExhaust")
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
 	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
-	RegisterForModEvent("NahIDWin_Freeze", "OnNahFreeze")
+	RegisterForModEvent("NahIDWin_Mark", "OnNahMark")
 	RegisterForSleep()
 	NahIDWinNative.SetLivesUsed(livesUsed)
 	executing = false
@@ -999,25 +999,16 @@ float speedCut = 0.0
 float atkCut = 0.0
 
 ; sender = a vitima. numArg = sequencia * 8 + tipo (1..6). strArg = form id do agressor (decimal, pode ser negativo).
-; v0.29.17: poise quebrado = alvo imobilizado ate o tempo acabar (3 s, o mesmo do Valhalla). Como o Inpa: velocidade a 0.01, reposta no fim.
-Function OnNahFreeze(string eventName, string strArg, float numArg, Form sender)
+; v0.29.18: poise quebrado marca o alvo para execucao (feitico poisebreak do Inpa). Nao mexe em velocidade nem em animacao.
+Function OnNahMark(string eventName, string strArg, float numArg, Form sender)
 	Actor a = sender as Actor
-	if !a || a.IsDead() || a == Game.GetPlayer()
+	if !a || a.IsDead() || a == Game.GetPlayer() || a.IsInKillMove()
 		return
 	endif
-	if a.GetActorValue("SpeedMult") < 1.0
-		return
+	Spell pb = Game.GetFormFromFile(0x0075FAAD, "NahIDWin.esp") as Spell
+	if pb
+		pb.Cast(Game.GetPlayer(), a)
 	endif
-	float orig = a.GetActorValue("SpeedMult")
-	a.SetActorValue("SpeedMult", 0.01)
-	if strArg == "1"
-		Spell pb = Game.GetFormFromFile(0x0075FAAD, "NahIDWin.esp") as Spell
-		if pb && !a.IsInKillMove()
-			pb.Cast(Game.GetPlayer(), a)
-		endif
-	endif
-	Utility.Wait(numArg)
-	a.SetActorValue("SpeedMult", orig)
 EndFunction
 
 Function OnNahStagger(string eventName, string strArg, float numArg, Form sender)

@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.17 (poise break 3 s freeze, bleedout graph variable, NPC swing cost, 2H cost)"
+#define PLUGIN_VERSION_STR	"0.29.18 (poise break size by attack, NPC cannot attack or block while broken, no freeze)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -537,7 +537,7 @@ namespace
 		c.hitchMs		= IniI("Diagnostics", "HitchMs", 120);
 		c.animTier[1]	= IniI("Behavior", "LightAnim", 1);
 		c.animTier[2]	= IniI("Behavior", "MediumAnim", 2);
-		c.animTier[3]	= IniI("Behavior", "PoiseBreakAnim", 3);	// v0.29.16: golpe forte que quebra o poise = stagger grande (o leve usa o medio)
+		c.animTier[3]	= IniI("Behavior", "PoiseBreakAnim", 2);	// v0.29.16: golpe forte que quebra o poise = stagger grande (o leve usa o medio)
 		c.animTier[4]	= IniI("Behavior", "PostureBreakAnim", 4);
 		c.animTier[5]	= IniI("Behavior", "ParryAnim", 2);
 		c.knockAnim		= IniI("Behavior", "KnockbackAnim", 3);	// v0.29.3: nivel Maxsu (1 pequeno .. 4 enorme) do stagger pesado de golpe forte/gigante
@@ -2284,10 +2284,16 @@ namespace
 		return fabsf(ang) > 1.5707963f;
 	}
 	bool NoFall(TESObjectREFR * ref);
+	bool NativeStaggerSize(TESObjectREFR * ref, int tier, TESObjectREFR * attacker);
 	bool NativeStaggerTier(TESObjectREFR * ref, int tier, TESObjectREFR * attacker)
 	{
 		if(!g_cfg.behavior || tier < 1 || tier > 5) return NativeStagger(ref);
-		tier = g_cfg.animTier[tier];
+		return NativeStaggerSize(ref, g_cfg.animTier[tier], attacker);
+	}
+	// v0.29.18: tamanho directo da animacao (1 pequena, 2 media, 3 grande, 4 maxima)
+	bool NativeStaggerSize(TESObjectREFR * ref, int tier, TESObjectREFR * attacker)
+	{
+		if(!g_cfg.behavior || tier < 1 || tier > 4) return NativeStagger(ref);
 		if(tier > g_cfg.noFallMax && ref && ref->formID != 0x14 && NoFall(ref)) tier = g_cfg.noFallMax;	// v0.29.16: gigantes/Draugr/Falmer/espectros nunca passam do limite
 		static const char * const base[5] = { "", "poise_small_start", "poise_med_start", "poise_large_start", "poise_largest_start" };
 		char ev[48];
@@ -2315,14 +2321,14 @@ namespace
 		Unlock();
 	}
 
-	// v0.29.17: imobiliza o alvo durante o poise quebrado (o Papyrus baixa a velocidade como o Inpa e repoe no fim). mark: tambem marca para execucao.
-	void SendFreezeEvent(TESObjectREFR * victim, float secs, bool mark)
+	// v0.29.18: marca o alvo para execucao quando o poise quebra (o Papyrus lanca o feitico poisebreak do Inpa). Nao muda movimento nem animacao.
+	void SendMarkEvent(TESObjectREFR * victim)
 	{
-		if(!victim || !(secs > 0.0f)) return;
+		if(!victim) return;
 		EventDispatcher<PoiseModEvent> * d = NULL;
 		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
 		if(!d) return;
-		PoiseModEvent evn("NahIDWin_Freeze", mark ? "1" : "0", secs, (TESForm *)victim);
+		PoiseModEvent evn("NahIDWin_Mark", "", 0.0f, (TESForm *)victim);
 		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
 	}
 
@@ -3422,6 +3428,7 @@ namespace
 		float before = 0.0f, after = 0.0f, pBefore = 0.0f, pAfter = 0.0f;
 		int kind = 0;
 		bool holdBleed = false;
+		int pbSize = 0;		// v0.29.18: tamanho da animacao do poise quebrado pelo ataque (2 medio, 3 grande, 4 maximo)
 		int holdTierNow = 0;	// v0.29.16: escalao (2 medio, 3 grande) do stagger preso; 0 = nao preso
 		const bool holdOn = g_cfg.holdEnabled && g_cfg.behavior && g_cfg.staggerMode == 1 && (!h.victim.isPlayer || g_cfg.holdPlayer);
 		Lock();
@@ -3507,11 +3514,15 @@ namespace
 						poiseBroke = true;
 						st.cur = 0.0f;
 						st.lockUntil = now + (DWORD)((h.victim.isPlayer ? g_cfg.lockSecondsPlayer : g_cfg.lockSecondsNpc) * 1000.0f);
+						{
+							const int baseSz = g_cfg.animTier[3];
+							pbSize = (h.attackerIsActor && h.attacker.mass >= g_cfg.kbGiantMass) ? 4 : (heavyHit ? 3 : 2);
+							if(pbSize < baseSz) pbSize = baseSz;
+						}
 						// v0.29.16 (como o Inpa): o alvo fica preso no stagger durante o lock. Golpe leve = medio, golpe forte/bash/gigante = grande (por mais tempo).
 						if(holdOn)
 						{
-							const bool hv = heavyHit || atkCls == 4;
-							holdTierNow = hv ? 3 : 2;
+							holdTierNow = pbSize;
 							st.lockTier = holdTierNow; st.lockAtk = h.attackerId;
 							if(!h.victim.isPlayer) st.lockUntil = now + (DWORD)(g_cfg.holdHeavySeconds * 1000.0f);
 							if(g_cfg.holdStyle == 1 && !h.victim.isPlayer && now >= st.bleedUntil)
@@ -3779,10 +3790,12 @@ namespace
 			if(g_cfg.behavior && g_cfg.staggerMode == 1 && (kind == 1 || kind == 2 || kind == 3))
 			{
 				// v0.29.16: eventos poise_* do Nemesis. O jogador usa o poise_small como reacao curta; a postura quebrada usa o maior.
-				int tier;
-				if(kind == 3) tier = postureBroke ? 4 : (holdTierNow ? holdTierNow : (h.victim.isPlayer ? 2 : 3));
-				else tier = h.victim.isPlayer ? 1 : kind;
-				handled = NativeStaggerTier(h.victimRef, tier, (TESObjectREFR *)h.attackerActor);
+				if(kind == 3)
+				{
+					if(postureBroke) handled = NativeStaggerTier(h.victimRef, 4, (TESObjectREFR *)h.attackerActor);
+					else handled = NativeStaggerSize(h.victimRef, holdTierNow ? holdTierNow : (pbSize ? pbSize : (h.victim.isPlayer ? 2 : 3)), (TESObjectREFR *)h.attackerActor);
+				}
+				else handled = NativeStaggerTier(h.victimRef, h.victim.isPlayer ? 1 : kind, (TESObjectREFR *)h.attackerActor);
 			}
 			if(handled) { }
 			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3) && NoFall(h.victimRef))
@@ -3798,7 +3811,7 @@ namespace
 			}
 			else SendStaggerEvent(h.victimRef, h.attackerId, kind);
 			if(kind >= 3 && kind <= 5) HudFlash(h.victimRef);
-			if(kind == 3 && poiseBroke && holdTierNow && !holdBleed && !h.victim.isPlayer) SendFreezeEvent(h.victimRef, g_cfg.holdHeavySeconds, g_cfg.holdMarkExec != 0);
+			if(kind == 3 && poiseBroke && !holdBleed && !h.victim.isPlayer && g_cfg.holdMarkExec) SendMarkEvent(h.victimRef);
 		}
 	}
 
@@ -4470,6 +4483,25 @@ namespace
 				{
 					if(InterlockedIncrement(&g_swallowed) <= 20) _MESSAGE("parry: swallowed the game's own blockHitStart (Inpa's one will play)");
 					return true;
+				}
+			}
+			// v0.29.18: um NPC com poise/postura quebrados nao ataca nem levanta a guarda ate o tempo acabar (sem parar o movimento nem Papyrus)
+			if(!g_ownNotify && evn && evn->data && holder && (_strnicmp(evn->data, "attackStart", 11) == 0 || _strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0 || _strnicmp(evn->data, "blockStart", 10) == 0))
+			{
+				const UInt32 hid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+				if(hid != 0 && hid != 0x14)
+				{
+					bool held = false;
+					const DWORD hn = GetTickCount();
+					Lock();
+					{ StateMap::iterator hs = g_states.find(hid); if(hs != g_states.end()) held = ((LONG)(hn - hs->second.lockUntil) < 0) || ((LONG)(hn - hs->second.bleedUntil) < 0); }
+					Unlock();
+					if(held)
+					{
+						static volatile LONG heldLogged = 0;
+						if(g_cfg.diag && InterlockedIncrement(&heldLogged) <= 12) _MESSAGE("NPC held: swallowed '%s' on %08X", evn->data, hid);
+						return true;
+					}
 				}
 			}
 			const bool brokenNow = g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0;
@@ -6184,6 +6216,8 @@ namespace
 		if(g_cfg.tickMs <= 0 || now - lastTicks >= (DWORD)g_cfg.tickMs)
 		{
 			lastTicks = now;
+			LARGE_INTEGER pq0 = {}, pq1 = {}, pqf = {};
+			if(g_cfg.diag) QueryPerformanceCounter(&pq0);
 			TickRegen(now);
 			TickSupreme(now);
 			TickLockJobs(now);
@@ -6194,6 +6228,24 @@ namespace
 			TickPerilous(now);
 			InpaCtlTick(now);
 			TickFleeWatch(now);
+			if(g_cfg.diag)
+			{
+				// v0.29.18: custo do ciclo do mod, uma linha por minuto (no maximo 12)
+				QueryPerformanceCounter(&pq1); QueryPerformanceFrequency(&pqf);
+				static double pSum = 0.0, pMax = 0.0; static unsigned pN = 0; static DWORD pT0 = 0; static int pLogged = 0;
+				const double pms = pqf.QuadPart ? (double)(pq1.QuadPart - pq0.QuadPart) * 1000.0 / (double)pqf.QuadPart : 0.0;
+				pSum += pms; if(pms > pMax) pMax = pms; pN++;
+				if(!pT0) pT0 = now;
+				if(now - pT0 >= 60000 && pN)
+				{
+					if(pLogged++ < 12)
+					{
+						Lock(); const unsigned ns = (unsigned)g_states.size(), nj = (unsigned)g_lockJobs.size(); Unlock();
+						_MESSAGE("PERF: mod cycle avg %.2f ms, max %.2f ms over %u cycles; states=%u lockJobs=%u", pSum / (double)pN, pMax, pN, ns, nj);
+					}
+					pSum = 0.0; pMax = 0.0; pN = 0; pT0 = now;
+				}
+			}
 		}
 		if(g_execTick && now - g_execTick < 15000)
 		{

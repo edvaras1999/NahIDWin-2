@@ -1,6 +1,6 @@
 # NAH-I-D-WIN (NahIDWin)
 
-> **v0.29.17** - poise quebrado = stagger da arma + alvo imobilizado 3 s (como o Valhalla), BleedOut com a variavel IsBleedingOut, custo de golpe dos NPC 14%, armas 2H mais baratas, opcoes de estilo no MCM. Ver LEIA-ME_0.29.17.txt.
+> **v0.29.18** - poise quebrado: stagger do tamanho do ataque (V2 = medio, golpe forte = grande, gigante = maximo) e o NPC nao ataca nem bloqueia durante 3 s (sem congelar); BleedOut com a variavel IsBleedingOut; custo de golpe dos NPC 14%; armas 2H mais baratas. Ver LEIA-ME_0.29.18.txt.
 
 > v0.29.16 - stagger por eventos poise_* (Behavior=1), poise por classe/raca, reducao de dano pelo poise, poise quebrado preso, M2 re-armado apos stagger, power attack 1.15/1.40/1.70, limpeza de Papyrus (essencial direto na DLL). Ver LEIA-ME_0.29.16.txt.
 
