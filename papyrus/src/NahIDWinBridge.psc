@@ -1210,7 +1210,6 @@ Function DoInpaPostureBreak(Actor victim, Actor aggressor, Spell pb)
 	OwnExecution()	; o poisebreak le o interruptor no instante em que comeca: tem de estar no valor do modo
 	; v0.29.14: mesmo caminho do deathblow_kill do Inpa (zzzSekiro_npc_main): para o ataque/bloqueio/recuo do alvo e poe-no em BLEEDOUT (ajoelhado, indefeso);
 	; e nesse estado que o motor deixa tocar a execucao vanilla/VioLens no golpe seguinte. So se o grafo recusar o bleedout e que se usa o stagger grande.
-	victim.SetGhost(false)
 	NahIDWinNative.OwnAnim(1500)
 	Debug.SendAnimationEvent(victim, "AttackStop")
 	Debug.SendAnimationEvent(victim, "blockStop")
