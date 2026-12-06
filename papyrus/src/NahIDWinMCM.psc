@@ -573,10 +573,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 22 && buildTab == tab
+	if count > 0 && tableRev == 23 && buildTab == tab
 		return
 	endif
-	tableRev = 22
+	tableRev = 23
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -607,7 +607,7 @@ Function BuildTable(int tab)
 	AddSetting(2, 0, "Posture", "PlayerBrokenSeconds", "Postura quebrada (jogador): segundos expostos", "Broken posture (player): seconds exposed", "Tempo em que o jogador fica exposto: leva mais dano, estamina a 0 e nao bloqueia.", "How long the player stays exposed: takes more damage, stamina 0, cannot block.", 0.0, 10.0, 0.5, 4.0)
 	AddSetting(2, 0, "Posture", "PlayerBrokenDamageMult", "Postura quebrada (jogador): dano recebido (x)", "Broken posture (player): damage taken (x)", "Multiplicador do dano recebido enquanto exposto.", "Damage taken multiplier while exposed.", 1.0, 5.0, 0.1, 2.0)
 	AddSetting(2, 0, "Posture", "BlockedMultNpc", "Postura do NPC ao bloquear (x)", "NPC posture when blocking (x)", "Fracao do dano de postura de um golpe bloqueado num NPC.", "Fraction of posture damage of a blocked hit on an NPC.", 0.0, 1.0, 0.01, 0.40)
-	AddSetting(5, 0, "NpcStamina", "SwingPercent", "NPC: custo do golpe (% da estamina)", "NPC: swing cost (% of stamina)", "Percentagem da estamina maxima do NPC por golpe de referencia.", "Percent of the NPC's max stamina per reference swing.", 0.0, 20.0, 0.25, 4.5)
+	AddSetting(5, 0, "NpcStamina", "SwingPercent", "NPC: custo do golpe (% da estamina)", "NPC: swing cost (% of stamina)", "Percentagem da estamina maxima do NPC por golpe de referencia.", "Percent of the NPC's max stamina per reference swing.", 0.0, 40.0, 0.25, 14.0)
 	AddSetting(5, 0, "NpcStamina", "BlockPercent", "NPC: custo do bloqueio (% da estamina)", "NPC: block cost (% of stamina)", "Percentagem da estamina maxima do NPC por golpe bloqueado.", "Percent of the NPC's max stamina per blocked hit.", 0.0, 50.0, 1.0, 14.0)
 	AddSetting(1, 0, "Damage", "BlockedMult", "Poise gasto ao bloquear (x)", "Poise spent when blocking (x)", "Fracao do dano de poise que um golpe bloqueado causa.", "Fraction of poise damage a blocked hit causes.", 0.0, 1.0, 0.01, 0.15)
 	AddSetting(2, 1, "Posture", "Enabled", "Postura ligada", "Posture enabled", "Liga a barra de postura (separada da estamina). Quando enche: BleedOut.", "Enables the posture bar (separate from stamina). When it fills: BleedOut.", 0.0, 1.0, 1.0, 1.0)
@@ -619,6 +619,7 @@ Function BuildTable(int tab)
 	AddSetting(2, 0, "Posture", "RegenSeconds", "Regeneracao da postura (s)", "Posture regeneration (s)", "Segundos para a postura baixar de cheia a zero.", "Seconds for posture to drop from full to zero.", 10.0, 300.0, 5.0, 60.0)
 	AddSetting(2, 0, "Posture", "LowHealthBonus", "Bonus com vida baixa", "Low health bonus", "Com a vida baixa a postura enche mais depressa. 0 = desligado.", "With low health posture fills faster. 0 = off.", 0.0, 3.0, 0.1, 1.0)
 	AddSetting(2, 0, "Posture", "BleedOutSeconds", "Duracao do BleedOut (s)", "BleedOut duration (s)", "Tempo ajoelhado quando a postura quebra.", "Time kneeling when posture breaks.", 1.0, 15.0, 0.5, 4.0)
+	AddSetting(2, 1, "Posture", "PlayerBleedReaction", "Postura quebrada do jogador: ajoelha", "Player posture break: kneel", "Ligado = quando a postura do jogador quebra, ele ajoelha (BleedOut) sem controlo durante o tempo do BleedOut. Desligado = so o stagger grande.", "On = when the player posture breaks, the player kneels (BleedOut) without control for the BleedOut time. Off = large stagger only.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(2, 0, "Posture", "BleedOutImmuneSeconds", "Imunidade apos BleedOut (s)", "Immunity after BleedOut (s)", "Tempo sem poder voltar a quebrar depois de levantar.", "Time you cannot break again after getting up.", 0.0, 15.0, 0.5, 5.0)
 	AddSetting(3, 1, "Rage", "Enabled", "Furia ligada", "Rage enabled", "Imunidade temporaria em troca de vida ou estamina.", "Temporary stagger immunity and damage reduction at a cost.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(3, 0, "Rage", "Key", "Tecla da furia (codigo)", "Rage key (code)", "Codigo DirectInput. 34 = G, 19 = R, 47 = V, 46 = C.", "DirectInput code. 34 = G, 19 = R, 47 = V, 46 = C.", 1.0, 255.0, 1.0, 34.0)
@@ -780,10 +781,12 @@ Function BuildTable(int tab)
 	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
 	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
-	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: golpe leve = stagger medio preso; golpe forte = stagger grande preso. Cada golpe volta a prender ate acabar o tempo; depois o poise enche.", "Broken poise: light hit = held medium stagger; power hit = held large stagger. Each hit re-triggers until the time ends; then poise refills.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(17, 0, "PoiseHold", "HeavySeconds", "Preso por golpe forte (s)", "Held by power hit (s)", "Tempo preso apos um golpe forte que quebra o poise (o golpe leve usa o tempo do Staggerlock - NPC).", "Hold time after a power hit breaks poise (light hits use the Staggerlock - NPC time).", 1.0, 10.0, 0.5, 4.5)
+	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: stagger do tamanho da arma (leve = medio, forte = grande) e o alvo fica imovel ate acabar o tempo. Depois o poise enche.", "Broken poise: stagger matching the weapon (light = medium, power = large) and the target stays still until the time ends. Then poise refills.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(17, 1, "PoiseHold", "Style", "Estilo: ajoelhar (BleedOut)", "Style: kneel (BleedOut)", "Desligado = Stun (stagger e imobilizado). Ligado = o poise quebrado ajoelha o alvo como a postura quebrada.", "Off = Stun (stagger and frozen). On = broken poise kneels the target like a posture break.", 0.0, 1.0, 1.0, 0.0)
+	AddSetting(17, 0, "PoiseHold", "HeavySeconds", "Tempo preso (s)", "Hold time (s)", "Tempo que o alvo fica preso. 3.0 = o mesmo do Valhalla Combat.", "How long the target stays held. 3.0 = same as Valhalla Combat.", 1.0, 10.0, 0.5, 3.0)
+	AddSetting(17, 1, "PoiseHold", "MarkExecution", "Poise quebrado marca para execucao", "Broken poise marks for execution", "Ligado = o poise quebrado tambem abre a janela de execucao (marca do Inpa), como a postura quebrada.", "On = broken poise also opens the execution window (Inpa mark), like a posture break.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(17, 1, "PoiseHold", "Player", "Tambem prende o jogador", "Also holds the player", "Desligado = so os NPCs ficam presos; o jogador nunca fica preso.", "Off = only NPCs are held; the player is never held.", 0.0, 1.0, 1.0, 0.0)
-	AddSetting(17, 0, "PoiseHold", "RepeatMs", "Repeticao do stagger preso (ms)", "Held stagger repeat (ms)", "Intervalo para repetir a animacao enquanto preso.", "Interval to repeat the animation while held.", 400.0, 2000.0, 50.0, 900.0)
+	AddSetting(17, 0, "PoiseHold", "RepeatMs", "Intervalo minimo entre staggers (ms)", "Minimum gap between staggers (ms)", "Enquanto preso, um golpe novo so repete a animacao depois deste tempo.", "While held, a new hit only replays the animation after this time.", 400.0, 3000.0, 100.0, 1500.0)
 EndFunction
 
 ; ---------------- tabs / presets ----------------
@@ -853,7 +856,8 @@ EndFunction
 Function ApplyPreset(int tab, int lvl)
 	pLvl = lvl
 	if tab == 1
-		PV("NpcStamina", "SwingPercent", 8.0, 6.0, 4.5)
+		PV("NpcStamina", "SwingPercent", 20.0, 14.0, 10.0)
+		PV("PoiseHold", "HeavySeconds", 3.5, 3.0, 2.5)
 		PV("NpcStamina", "BlockPercent", 32.0, 22.0, 14.0)
 		PV("Stamina", "SwingBase", 4.0, 5.0, 6.0)
 		PV("Stamina", "SwingPerWeight", 0.6, 0.75, 0.9)
