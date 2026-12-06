@@ -19,7 +19,6 @@ Event OnInit()
 	RegisterForModEvent("NahIDWin_Combatant", "OnNahCombatant")
 	RegisterForModEvent("NahIDWin_Rage", "OnNahRage")
 	RegisterForModEvent("NahIDWin_Life", "OnNahLife")
-	RegisterForModEvent("NahIDWin_Essential", "OnNahEssential")
 	RegisterForModEvent("NahIDWin_BossLife", "OnNahBossLife")
 	RegisterForModEvent("NahIDWin_Execute", "OnNahExecute")
 	RegisterForModEvent("NahIDWin_Reflect", "OnNahReflect")
@@ -57,7 +56,6 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	RegisterForModEvent("NahIDWin_Combatant", "OnNahCombatant")
 	RegisterForModEvent("NahIDWin_Rage", "OnNahRage")
 	RegisterForModEvent("NahIDWin_Life", "OnNahLife")
-	RegisterForModEvent("NahIDWin_Essential", "OnNahEssential")
 	RegisterForModEvent("NahIDWin_BossLife", "OnNahBossLife")
 	RegisterForModEvent("NahIDWin_Execute", "OnNahExecute")
 	RegisterForModEvent("NahIDWin_Reflect", "OnNahReflect")
@@ -461,15 +459,7 @@ EndFunction
 
 ; A DLL avisa quando uma vida extra foi gasta (numArg = quantas ja gastas): ouro, aviso e brilho.
 ; Marca/desmarca "essencial" (como o SkyTweak): o jogo so faz o bleedout verdadeiro se a flag ja la estiver.
-Function OnNahEssential(string eventName, string strArg, float numArg, Form sender)
-	Actor a = sender as Actor
-	if a
-		ActorBase ab = a.GetActorBase()
-		if ab
-			ab.SetEssential(numArg > 0.5)
-		endif
-	endif
-EndFunction
+; v0.29.16: a flag essencial e escrita diretamente pela DLL (sem evento nem Papyrus)
 
 ; Boss gastou a vida extra: o jogo fez o bleedout; espera, repoe a vida, tira a flag e volta a lutar.
 ; v0.29.5: as execucoes so as decide a DLL (golpe que acerta, vida restante). Os dois interruptores do Inpa ficam sempre a 0 fora da nossa execucao:
@@ -978,8 +968,10 @@ Function OnNahRegen(string eventName, string strArg, float numArg, Form sender)
 	if !exhaustedNow
 		exNotified = false
 	endif
-	lastRegen = numArg
-	Game.GetPlayer().SetActorValue("StaminaRateMult", numArg)
+	if Math.Abs(numArg - lastRegen) > 0.5
+		lastRegen = numArg
+		Game.GetPlayer().SetActorValue("StaminaRateMult", numArg)
+	endif
 EndFunction
 
 ; v0.29.9: uma unica chamada a DLL por ciclo enquanto exausto. A DLL decide o fim (tempo, estamina alvo, parou de bater),
@@ -1184,7 +1176,7 @@ Function DoBleedOut(Actor victim, int packed, Actor aggressor)
 		endif
 	endif
 	Utility.Wait(secs)
-	if !victim.IsDead() && !pb
+	if !victim.IsDead() && (!pb || !victim.IsInKillMove())
 		NahIDWinNative.OwnAnim(1500)
 		Debug.SendAnimationEvent(victim, "BleedoutStop")
 	endif
@@ -1216,9 +1208,22 @@ EndFunction
 ; Igual ao que o Inpa faz quando o poise do inimigo quebra, mas disparado pela NOSSA postura e sem mexer na estamina do alvo.
 Function DoInpaPostureBreak(Actor victim, Actor aggressor, Spell pb)
 	OwnExecution()	; o poisebreak le o interruptor no instante em que comeca: tem de estar no valor do modo
-	victim.SetAnimationVariableBool("bNoStagger", false)
-	victim.SetAnimationVariableFloat("StaggerMagnitude", 10.0)
+	; v0.29.14: mesmo caminho do deathblow_kill do Inpa (zzzSekiro_npc_main): para o ataque/bloqueio/recuo do alvo e poe-no em BLEEDOUT (ajoelhado, indefeso);
+	; e nesse estado que o motor deixa tocar a execucao vanilla/VioLens no golpe seguinte. So se o grafo recusar o bleedout e que se usa o stagger grande.
+	victim.SetGhost(false)
+	NahIDWinNative.OwnAnim(1500)
+	Debug.SendAnimationEvent(victim, "AttackStop")
+	Debug.SendAnimationEvent(victim, "blockStop")
+	Debug.SendAnimationEvent(victim, "recoilStop")
+	Debug.SendAnimationEvent(victim, "staggerStop")
 	if !victim.IsDead() && !victim.IsInKillMove()
+		Debug.SendAnimationEvent(victim, "BleedoutStart")
+	endif
+	Utility.Wait(0.1)
+	bool ok = NahIDWinNative.BleedAccepted(victim.GetFormID())
+	if !ok && !victim.IsDead() && !victim.IsInKillMove()
+		victim.SetAnimationVariableBool("bNoStagger", false)
+		victim.SetAnimationVariableFloat("StaggerMagnitude", 10.0)
 		Debug.SendAnimationEvent(victim, "StaggerStart")
 	endif
 	Actor caster = aggressor
@@ -1233,7 +1238,7 @@ Function DoInpaPostureBreak(Actor victim, Actor aggressor, Spell pb)
 	endif
 	pb.Cast(caster, victim)
 	victim.SetAnimationVariableBool("isBlocking", false)
-	NahIDWinNative.Log("posture break -> Inpa poisebreak cast on " + victim)
+	NahIDWinNative.Log("posture break -> Inpa poisebreak cast on " + victim + " (bleedout accepted=" + ok + ")")
 EndFunction
 
 ; Substitui o "cloak" do Inpa: so quem entra em combate recebe os feiticos dele (aliado ou inimigo), uma vez por carregamento.

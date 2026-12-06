@@ -1,5 +1,7 @@
 # NAH-I-D-WIN (NahIDWin)
 
+> **v0.29.16** - stagger por eventos poise_* (Behavior=1), poise por classe/raca, reducao de dano pelo poise, poise quebrado preso, M2 re-armado apos stagger, power attack 1.15/1.40/1.70, limpeza de Papyrus (essencial direto na DLL). Ver LEIA-ME_0.29.16.txt.
+
 Sekiro-style **Poise + Posture + Stamina** combat for Skyrim **Legendary Edition** (1.9.32.0, SKSE 1.7.3).
 An SKSE plugin does the calculations; a small Papyrus bridge and a SkyUI menu handle what needs scripts.
 Designed to run on top of Inpa Sekiro Combat LE (parry, block, execution, difficulty); the Inpa files are not part of this repository.

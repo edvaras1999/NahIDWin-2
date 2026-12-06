@@ -573,10 +573,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 21 && buildTab == tab
+	if count > 0 && tableRev == 22 && buildTab == tab
 		return
 	endif
-	tableRev = 21
+	tableRev = 22
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -665,7 +665,7 @@ Function BuildTable(int tab)
 	AddSetting(7, 0, "Stagger", "PlayerImmuneAfterSeconds", "Imunidade do jogador apos stagger (s)", "Player immunity after stagger (s)", "Depois de levares um stagger do jogo, ficas este tempo sem o levar de novo (para bloquear ou esquivar). 0 = desligado. Staggers pesados do mod passam sempre.", "After the game staggers you, you cannot be staggered again for this long (to block or dodge). 0 = off. The mod heavy staggers always go through.", 0.0, 5.0, 0.1, 1.5)
 	AddSetting(7, 1, "Stagger", "Model", "Usar Stagger Lock Behaviour (SLB)", "Use Stagger Lock Behaviour (SLB)", "Ligado: o stagger usa os 4 niveis e a direcao do SLB (magnitude e direcao, sem empurrar). Desligado: o stagger simples do jogo. Precisa do SLB instalado. Gigantes, Draugr, Falmer e wraiths ficam limitados a leve/medio (nao caem).", "On: stagger uses the SLB's 4 levels and direction (magnitude and direction, no push). Off: plain vanilla stagger. Needs SLB installed. Giants, draugr, falmer and wraiths are capped to light/medium (no falls).", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(7, 1, "Stagger", "MediumOnPowerAttack", "Stagger medio em golpe forte", "Medium stagger on power attack", "Golpe forte ou de escudo sem bloquear da stagger medio.", "An unblocked power attack or bash causes a medium stagger.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(7, 1, "Knockback", "Enabled", "Empurrao ligado", "Knockback enabled", "Empurrao no stagger pesado, so em condicoes especificas.", "Knockback on heavy stagger, only in specific conditions.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(7, 1, "Knockback", "Enabled", "Empurrao ligado", "Knockback enabled", "Empurrao no stagger pesado, so em condicoes especificas. Desligado por omissao.", "Knockback on heavy stagger, only in specific conditions. Off by default.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(7, 0, "Knockback", "Force", "Forca do empurrao", "Knockback force", "0 = sem empurrao.", "0 = no knockback.", 0.0, 5.0, 0.1, 1.0)
 	AddSetting(7, 1, "Knockback", "OnPowerAttack", "Quando golpe forte", "On power attack", "Inclui o carregado e o de corrida.", "Includes charged and sprinting attacks.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(7, 0, "Knockback", "GiantMassMin", "Massa minima de gigante", "Giant minimum mass", "Massa da raca a partir da qual conta como gigante.", "Race mass from which it counts as giant.", 1.0, 10.0, 0.5, 3.0)
@@ -741,7 +741,7 @@ Function BuildTable(int tab)
 	; ---- v0.24 rows ----
 	AddSetting(5, 0, "Stamina", "SwingBase", "Custo base por golpe", "Base cost per swing", "Custo fixo de cada golpe, antes do peso.", "Fixed cost of each swing before weight.", 0.0, 20.0, 0.25, 5.0)
 	AddSetting(5, 0, "Stamina", "SwingPerWeight", "Custo por peso da arma", "Cost per weapon weight", "Custo extra por unidade de peso da arma.", "Extra cost per unit of weapon weight.", 0.0, 3.0, 0.05, 0.75)
-	AddSetting(5, 0, "Stamina", "PowerMult", "Golpe forte (x)", "Power attack (x)", "Multiplicador do custo do golpe forte.", "Cost multiplier of power attacks.", 1.0, 4.0, 0.1, 2.0)
+	AddSetting(5, 0, "Stamina", "PowerMult", "Golpe forte: custo (x)", "Power attack: cost (x)", "Multiplicador do custo de estamina do golpe forte, depois vem o peso da arma. Facil 1.15 / Normal 1.40 / Dificil 1.70.", "Power attack stamina cost multiplier, then the weapon weight applies. Easy 1.15 / Normal 1.40 / Hard 1.70.", 1.0, 4.0, 0.05, 1.4)
 	AddSetting(5, 0, "Stamina", "BashWeightMult", "Bash de escudo (x peso)", "Shield bash (x shield weight)", "Multiplicador do custo do bash, sobre o peso do escudo.", "Bash cost multiplier on shield weight.", 0.0, 4.0, 0.05, 1.35)
 	AddSetting(5, 0, "Stamina", "BlockCostFactor", "Custo do bloqueio (x dano)", "Block cost (x damage)", "Fracao do dano bloqueado que vira custo de estamina.", "Fraction of blocked damage paid in stamina.", 0.0, 1.0, 0.01, 0.28)
 	AddSetting(5, 0, "Stamina", "BlockCostShieldMult", "Custo do bloqueio com escudo (x)", "Block cost with shield (x)", "Multiplicador do custo ao bloquear com escudo.", "Block cost multiplier when using a shield.", 0.1, 1.0, 0.05, 0.6)
@@ -751,7 +751,7 @@ Function BuildTable(int tab)
 	AddSetting(5, 0, "Stamina", "LowZonePoiseDamageMult", "Zona baixa: dano de poise (x)", "Low zone: poise damage (x)", "Multiplicador do dano de poise na zona baixa.", "Poise damage multiplier in the low zone.", 1.0, 2.0, 0.05, 1.2)
 	AddSetting(5, 0, "Stamina", "PoiseMidRegenMult", "Poise < 50%: regeneracao (x)", "Poise < 50%: regen (x)", "Regeneracao de estamina com o poise entre 50% e 25%.", "Stamina regen while poise is between 50% and 25%.", 0.1, 1.0, 0.05, 0.8)
 	AddSetting(5, 0, "Stamina", "PoiseLowRegenMult", "Poise < 25%: regeneracao (x)", "Poise < 25%: regen (x)", "Regeneracao de estamina com o poise abaixo de 25%.", "Stamina regen while poise is below 25%.", 0.0, 1.0, 0.05, 0.6)
-	AddSetting(5, 1, "Parry", "AttackerStagger", "Stagger no parry (atacante)", "Parry stagger (attacker)", "Ligado: o atacante leva um recuo leve quando levas parry. Desligado: sem stagger no parry; o inimigo continua a atacar e cada parry soma postura ate a quebrar.", "On: the attacker gets a light recoil when parried. Off: no stagger on parry; the enemy keeps attacking and every parry adds posture until it breaks.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 1, "Parry", "AttackerStagger", "Stagger no parry (atacante)", "Parry stagger (attacker)", "Ligado: o atacante leva um recuo leve quando levas parry. Desligado: sem stagger no parry; o inimigo continua a atacar e cada parry soma postura ate a quebrar.", "On: the attacker gets a light recoil when parried. Off: no stagger on parry; the enemy keeps attacking and every parry adds posture until it breaks.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(5, 0, "Parry", "DefenderStaminaRecoverFraction", "Parry devolve estamina (fracao)", "Parry returns stamina (fraction)", "Fracao da estamina maxima devolvida num parry.", "Fraction of max stamina returned by a parry.", 0.0, 1.0, 0.05, 0.30)
 	AddSetting(9, 1, "Stamina", "ClassRegen", "Armadura abranda a regeneracao", "Armor slows regeneration", "Cada classe de armadura reduz a regeneracao de estamina.", "Each armor class reduces stamina regeneration.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(9, 0, "Stamina", "ClassRegenPenalty", "Penalidade por classe", "Penalty per class", "Fracao de regeneracao perdida por classe de armadura.", "Regeneration fraction lost per armor class.", 0.0, 0.3, 0.01, 0.08)
@@ -767,11 +767,28 @@ Function BuildTable(int tab)
 	AddSetting(19, 0, "Magic", "DeflectCostWeapon", "Deflexao: custo de magia - arma", "Deflect: magicka cost - weapon", "Magicka por ponto de dano defletido com arma.", "Magicka per point of damage deflected with a weapon.", 0.0, 2.0, 0.05, 0.6)
 	AddSetting(19, 0, "Magic", "DeflectCostShield", "Deflexao: custo de magia - escudo", "Deflect: magicka cost - shield", "Magicka por ponto de dano defletido com escudo.", "Magicka per point of damage deflected with a shield.", 0.0, 2.0, 0.05, 0.4)
 	AddSetting(19, 0, "Magic", "DeflectReturnWeapon", "Deflexao: devolvido - arma", "Deflect: returned - weapon", "Fracao do dano defletido devolvida ao atacante (arma).", "Fraction of deflected damage returned to the attacker (weapon).", 0.0, 2.0, 0.05, 0.7)
+	; ---- v0.29.16 ----
+	AddSetting(21, 1, "Stagger", "Behavior", "Stagger Behavior (POISE)", "Stagger Behavior (POISE)", "Ligado: o stagger usa as animacoes poise_* do Nemesis (pequeno, medio, grande, enorme; o jogador usa o pequeno). Criaturas sem essas animacoes usam o stagger do jogo. Precisa do behavior NahIDWin (Nemesis).", "On: stagger uses the Nemesis poise_* animations (small, medium, large, largest; the player uses small). Creatures without them use the game stagger. Needs the NahIDWin behavior (Nemesis).", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 1, "Block", "ResendAfterStagger", "Bloqueio volta apos stagger", "Block re-arms after stagger", "Se o stagger acaba com o botao do bloqueio ainda premido, o mod reenvia o bloqueio (evita o M2 preso).", "If a stagger ends while the block button is still held, the mod re-sends the block (fixes stuck M2).", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(1, 0, "Poise", "ClassMult1", "Poise: roupa / sem armadura (x)", "Poise: cloth / no armor (x)", "Multiplica o poise maximo de quem usa roupa ou nao tem armadura (magos, Draugr).", "Multiplies max poise of cloth wearers or unarmored actors (mages, draugr).", 0.5, 5.0, 0.05, 2.2)
+	AddSetting(1, 0, "Poise", "ClassMult2", "Poise: armadura leve/media (x)", "Poise: light/medium armor (x)", "Multiplica o poise maximo da armadura leve e media.", "Multiplies max poise of light and medium armor.", 0.5, 5.0, 0.05, 1.5)
+	AddSetting(1, 0, "Poise", "ClassMult3", "Poise: armadura pesada (x)", "Poise: heavy armor (x)", "Multiplica o poise maximo da armadura pesada.", "Multiplies max poise of heavy armor.", 0.5, 5.0, 0.05, 1.35)
+	AddSetting(1, 0, "PoiseRace", "Orc", "Poise: orcs (x)", "Poise: orcs (x)", "Multiplicador extra do poise de orcs (raca com nome Orc/Orsimer). 1.0 = sem bonus.", "Extra poise multiplier for orcs (race named Orc/Orsimer). 1.0 = no bonus.", 1.0, 3.0, 0.05, 1.3)
+	AddSetting(1, 1, "PoiseReduction", "Enabled", "Poise reduz o dano de vida", "Poise reduces health damage", "Quanto mais poise resta, menos dano de vida passa (depende da classe da armadura). Poise ou postura quebrados = sem reducao.", "The more poise is left the less health damage gets through (depends on armor class). Broken poise or posture = no reduction.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(1, 0, "PoiseReduction", "Class1", "Reducao: roupa (max)", "Reduction: cloth (max)", "Reducao maxima de dano com o poise cheio (0.35 = 35%).", "Maximum damage reduction at full poise (0.35 = 35%).", 0.0, 0.85, 0.05, 0.35)
+	AddSetting(1, 0, "PoiseReduction", "Class2", "Reducao: leve/media (max)", "Reduction: light/medium (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.50)
+	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
+	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
+	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
+	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: golpe leve = stagger medio preso; golpe forte = stagger grande preso. Cada golpe volta a prender ate acabar o tempo; depois o poise enche.", "Broken poise: light hit = held medium stagger; power hit = held large stagger. Each hit re-triggers until the time ends; then poise refills.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(17, 0, "PoiseHold", "HeavySeconds", "Preso por golpe forte (s)", "Held by power hit (s)", "Tempo preso apos um golpe forte que quebra o poise (o golpe leve usa o tempo do Staggerlock - NPC).", "Hold time after a power hit breaks poise (light hits use the Staggerlock - NPC time).", 1.0, 10.0, 0.5, 4.5)
+	AddSetting(17, 1, "PoiseHold", "Player", "Tambem prende o jogador", "Also holds the player", "Desligado = so os NPCs ficam presos; o jogador nunca fica preso.", "Off = only NPCs are held; the player is never held.", 0.0, 1.0, 1.0, 0.0)
+	AddSetting(17, 0, "PoiseHold", "RepeatMs", "Repeticao do stagger preso (ms)", "Held stagger repeat (ms)", "Intervalo para repetir a animacao enquanto preso.", "Interval to repeat the animation while held.", 400.0, 2000.0, 50.0, 900.0)
 EndFunction
 
 ; ---------------- tabs / presets ----------------
 int Function TabOfBlk(int b)
-	if b == 11 || b == 14 || b == 20
+	if b == 11 || b == 14 || b == 20 || b == 21
 		return 0
 	elseif b == 4 || b == 5 || b == 8 || b == 9
 		return 1
@@ -840,7 +857,7 @@ Function ApplyPreset(int tab, int lvl)
 		PV("NpcStamina", "BlockPercent", 32.0, 22.0, 14.0)
 		PV("Stamina", "SwingBase", 4.0, 5.0, 6.0)
 		PV("Stamina", "SwingPerWeight", 0.6, 0.75, 0.9)
-		PV("Stamina", "PowerMult", 1.8, 2.0, 2.2)
+		PV("Stamina", "PowerMult", 1.15, 1.40, 1.70)
 		PV("Stamina", "BashWeightMult", 1.2, 1.35, 1.5)
 		PV("Stamina", "BlockCostFactor", 0.20, 0.28, 0.35)
 		PV("Stamina", "GuardBreakPosturePercent", 0.0, 0.0, 0.0)
@@ -880,6 +897,12 @@ Function ApplyPreset(int tab, int lvl)
 		PV("Poise", "PlayerTakenMult", 1.2, 1.35, 1.5)
 		PV("Poise", "RegenSeconds", 8.0, 9.0, 10.0)
 		PV("Poise", "RegenDelaySeconds", 2.0, 3.0, 3.5)
+		PV("Poise", "ClassMult1", 2.4, 2.2, 2.0)
+		PV("Poise", "ClassMult2", 1.65, 1.5, 1.35)
+		PV("Poise", "ClassMult3", 1.5, 1.35, 1.2)
+		PV("PoiseReduction", "Class1", 0.40, 0.35, 0.30)
+		PV("PoiseReduction", "Class2", 0.55, 0.50, 0.45)
+		PV("PoiseReduction", "Class3", 0.70, 0.65, 0.60)
 		PV("Damage", "BlockedMult", 0.10, 0.12, 0.15)
 		PV("Posture", "ScalePlayer", 6.0, 5.5, 5.0)
 		PV("Posture", "ScaleNPC", 4.5, 4.75, 5.0)
@@ -1118,7 +1141,7 @@ EndFunction
 Function DrawBlock(int blk, string en, string pt)
 	; cabecalho retratil: clicar abre ou fecha o bloco (estado guardado no .ini, seccao MenuOpen)
 	float openDef = 0.0
-	if blk == 3
+	if blk == 3 || blk == 21
 		openDef = 1.0
 	endif
 	bool isOpen = NahIDWinNative.IniGetF("MenuOpen", "B" + blk, openDef) > 0.5
@@ -1224,6 +1247,7 @@ Function DrawPage0()
 	Track(li, 7, 0)
 	Hdr("Master preset", "Predefinido geral")
 	Track(AddMenuOption(Tr("Apply to all tabs", "Aplicar a todas as abas"), LevelName(NahIDWinNative.IniGetF("Menu", "Master", 1.0) as int), sFlag), 13, 0)
+	DrawBlock(21, "Stagger and Parry", "Stagger e Parry")
 	DrawBlock(20, "Behavior, safety & performance", "Behavior, seguranca e desempenho")
 	Track(AddTextOption(Tr("Repair game / prepare to uninstall", "Reparar jogo / Preparar para desinstalar"), Tr("[ Run ]", "[ Executar ]"), 0), 30, 0)
 	Hdr("Parry Setting", "Parry")

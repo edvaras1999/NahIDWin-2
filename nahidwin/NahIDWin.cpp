@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.14 (vanilla/VioLens execution through the Inpa poisebreak path, no damage increase)"
+#define PLUGIN_VERSION_STR	"0.29.16 (poise events stagger, held poise break, class poise, poise damage reduction, M2 block resend)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -310,7 +310,13 @@ namespace
 		float	creatureSwingPct, creaturePowerPct;						// v0.29.2
 		int		execLethalAt, fatalFlag;	// v0.29.10
 		int		execMode, npcScanMs, kokusenAnim, execLethal, inpaVanilla;								// v0.29.1
-		float	gbDmgMult, lockPostureCapPct;			// execucao garantida (evento para o Papyrus); gigantes/dragoes: matar
+		float	gbDmgMult, lockPostureCapPct;
+		// v0.29.16: poise por classe/raca, reducao de dano pelo poise, poise quebrado preso (hold)
+		float	classPoiseMult[4], orcPoiseMult;
+		int		redEnabled;
+		float	redClass[4], redNpc, redPlayer;
+		int		holdEnabled, holdPlayer, holdRepeatMs, blockResend;
+		float	holdHeavySeconds;			// execucao garantida (evento para o Papyrus); gigantes/dragoes: matar
 		float	bossPoiseMult, bossPostureMult, bigPoiseMult, bigPostureMult;
 		char	supAnim[48];						// evento de animacao ao ativar o Supremo (vazio = nenhum)
 		int		livesEssential;	// 1 = metodo do SkyTweak: jogador essencial enquanto ha vidas (bleedout verdadeiro do jogo)
@@ -499,7 +505,7 @@ namespace
 		c.newCost		= IniI("Stamina", "WeightCost", 1);
 		c.swingBase		= IniF("Stamina", "SwingBase", 6.0f);
 		c.swingPerWeight = IniF("Stamina", "SwingPerWeight", 0.9f);
-		c.powerMult2	= IniF("Stamina", "PowerMult", 2.2f);
+		c.powerMult2	= IniF("Stamina", "PowerMult", 1.40f);
 		c.bashMult2		= IniF("Stamina", "BashWeightMult", 1.5f);
 		c.npcSwingCharge = IniI("Stamina", "NpcSwingCharge", 1);
 		c.npcSwingRange	= IniF("Stamina", "NpcSwingRange", 3000.0f);
@@ -530,7 +536,7 @@ namespace
 		c.hitchMs		= IniI("Diagnostics", "HitchMs", 120);
 		c.animTier[1]	= IniI("Behavior", "LightAnim", 1);
 		c.animTier[2]	= IniI("Behavior", "MediumAnim", 2);
-		c.animTier[3]	= IniI("Behavior", "PoiseBreakAnim", 2);
+		c.animTier[3]	= IniI("Behavior", "PoiseBreakAnim", 3);	// v0.29.16: golpe forte que quebra o poise = stagger grande (o leve usa o medio)
 		c.animTier[4]	= IniI("Behavior", "PostureBreakAnim", 4);
 		c.animTier[5]	= IniI("Behavior", "ParryAnim", 2);
 		c.knockAnim		= IniI("Behavior", "KnockbackAnim", 3);	// v0.29.3: nivel Maxsu (1 pequeno .. 4 enorme) do stagger pesado de golpe forte/gigante
@@ -548,7 +554,24 @@ namespace
 		c.atkLevelDmg	= IniF("Damage", "AttackerLevelMult", 0.35f);
 		c.playerStaggerFloor = IniF("Poise", "PlayerStaggerFloor", 0.5f);
 		c.legacyStagger	= IniI("Stagger", "LegacyForcedStagger", 0);
-		c.behavior		= 0;	// v0.29.6: os eventos poise_* (Nemesis NahIDWin Behavior) nao fazem parte do pacote; o stagger usa o Maxsu
+		c.behavior		= IniI("Stagger", "Behavior", 1);	// v0.29.16: eventos poise_* (Nemesis NahIDWin Behavior); sem o evento no grafo (criaturas) cai no stagger do jogo
+		c.classPoiseMult[0] = 1.0f;
+		c.classPoiseMult[1] = IniF("Poise", "ClassMult1", 2.2f);	// roupa / sem armadura (magos, Draugr)
+		c.classPoiseMult[2] = IniF("Poise", "ClassMult2", 1.5f);	// leve / media
+		c.classPoiseMult[3] = IniF("Poise", "ClassMult3", 1.35f);	// pesada
+		c.orcPoiseMult	= IniF("PoiseRace", "Orc", 1.30f);
+		c.redEnabled	= IniI("PoiseReduction", "Enabled", 1);
+		c.redClass[0]	= 0.0f;
+		c.redClass[1]	= IniF("PoiseReduction", "Class1", 0.35f);
+		c.redClass[2]	= IniF("PoiseReduction", "Class2", 0.50f);
+		c.redClass[3]	= IniF("PoiseReduction", "Class3", 0.65f);
+		c.redNpc		= IniF("PoiseReduction", "NpcScale", 1.0f);
+		c.redPlayer		= IniF("PoiseReduction", "PlayerScale", 1.0f);
+		c.holdEnabled	= IniI("PoiseHold", "Enabled", 1);
+		c.holdPlayer	= IniI("PoiseHold", "Player", 0);
+		c.holdHeavySeconds = IniF("PoiseHold", "HeavySeconds", 4.5f);
+		c.holdRepeatMs	= IniI("PoiseHold", "RepeatMs", 900);
+		c.blockResend	= IniI("Block", "ResendAfterStagger", 1);
 		c.creatureDmgMult = IniF("Damage", "CreatureDamageMult", 0.55f);
 		c.giantDmgMult	= IniF("Damage", "GiantDamageMult", 0.40f);
 		c.exhaustBlockMult = IniF("Exhaustion", "BlockedDamageMult", 1.8f);
@@ -642,7 +665,7 @@ namespace
 		c.parryNativeInpa	= IniI("Parry", "NativeInpa", 1);
 		c.swallowGameReaction = IniI("Parry", "SwallowGameReaction", 1);
 
-		c.kbEnabled			= IniI("Knockback", "Enabled", 1);
+		c.kbEnabled			= IniI("Knockback", "Enabled", 0);
 		c.kbForce			= IniF("Knockback", "Force", 1.0f);
 		c.kbPlayer			= IniI("Knockback", "Player", 1);
 		c.kbOnPower			= IniI("Knockback", "OnPowerAttack", 1);
@@ -944,6 +967,8 @@ namespace
 		DWORD	lastExec;		// ultima execucao pedida
 		DWORD	gbUntil;		// guarda quebrada ate aqui (dano extra)
 		bool	big;			// v0.29.0: criatura grande (regeneracao do poise/postura mais lenta)
+		int		lockTier;		// v0.29.16: stagger (1-4) em que o poise quebrado fica preso durante o lock (0 = nao preso)
+		UInt32	lockAtk;		// v0.29.16: quem quebrou o poise (direcao do stagger)
 	};
 	typedef std::map<UInt32, PoiseState> StateMap;
 
@@ -1179,7 +1204,7 @@ namespace
 			PoiseState s;
 			s.isPl = (id == 0x14);
 			s.cur = maxPoise; s.max = maxPoise; s.lastHit = 0; s.lastTick = now; s.immuneUntil = 0; s.lockUntil = 0; s.protUntil = 0; s.lethalUntil = 0; s.lethalFrom = 0; s.staggerUntil = 0;
-			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.rageUntil = 0; s.rageReadyAt = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big;
+			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.rageUntil = 0; s.rageReadyAt = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big; s.lockTier = 0; s.lockAtk = 0;
 			it = g_states.insert(std::make_pair(id, s)).first;
 		}
 		else
@@ -1206,6 +1231,7 @@ namespace
 		bool	isPlayer;
 		bool	boss;
 		int		level;
+		float	raceMult;	// v0.29.16: multiplicador de poise da raca (orc...)
 	};
 
 	// ---- v0.25.4: lista de bosses ([BossList] no INI, mesmo formato do TrueHUD: NPC=Plugin.esm:0xID, Race=..., NPCBlacklist=...)
@@ -1296,7 +1322,7 @@ namespace
 	}
 	// ---- v0.27.0: cache dos stats por ator. O que quase nao muda (massa, desarmado, vida maxima, armadura, nivel, boss) e lido
 	// do jogo uma vez e reutilizado durante 1 s; a vida atual e o estado de vida continuam a ser lidos sempre.
-	struct StatCache { DWORD at; LONG gen; float mass, unarmed, armor, hpMax; int level; bool boss; };
+	struct StatCache { DWORD at; LONG gen; float mass, unarmed, armor, hpMax; int level; bool boss; float raceMult; };
 	std::map<UInt32, StatCache> g_statCache;
 	volatile LONG g_statGen = 1;
 	volatile LONG g_statHits = 0, g_statMiss = 0, g_wtHits = 0, g_wtMiss = 0, g_srcHits = 0;
@@ -1339,11 +1365,18 @@ namespace
 			else
 			{
 				float mass = 1.0f, unarmed = 0.0f;
+				c.raceMult = 1.0f;
 				TESRace * race = a->race;
 				if(race && race->formType == kFormType_Race)
 				{
 					mass = race->data.mass;
 					unarmed = race->data.unarmedDamage;
+					const char * rn = race->fullName.name.data;
+					if(rn && g_cfg.orcPoiseMult > 0.0f)
+					{
+						char low[64]; strncpy_s(low, sizeof(low), rn, _TRUNCATE); _strlwr_s(low, sizeof(low));
+						if(strstr(low, "orc") || strstr(low, "orsimer")) c.raceMult = g_cfg.orcPoiseMult;
+					}
 				}
 				c.mass = (mass > 0.0f && mass < 10000.0f) ? mass : 1.0f;
 				c.unarmed = (unarmed > 0.0f && unarmed < 10000.0f) ? unarmed : 0.0f;
@@ -1358,7 +1391,7 @@ namespace
 				if(g_cfg.statCache) { StatCachePut(out->id, c); if(g_cfg.diag) InterlockedIncrement(&g_statMiss); }
 			}
 			out->mass = c.mass; out->unarmed = c.unarmed; out->armor = c.armor; out->hpMax = c.hpMax;
-			out->boss = c.boss; out->level = c.level;
+			out->boss = c.boss; out->level = c.level; out->raceMult = c.raceMult;
 			out->hp = a->actorValueOwner.GetCurrent(24);		// 24 = Health (sempre ao vivo)
 			if(!(out->hp >= 0.0f && out->hp <= out->hpMax * 4.0f)) out->hp = out->hpMax;
 			out->alive = (Engine::LifeState(a) == 0);
@@ -1471,7 +1504,12 @@ namespace
 	float ComputeMax(const ActorStats & s)
 	{
 		float m = s.mass * g_cfg.massMult + s.armor * g_cfg.armorFrac + (float)s.level * g_cfg.levelPoise;
-		m *= 1.0f + (float)(ArmorClass(s.armor, s.isPlayer) - 1) * g_cfg.classPoiseStep;
+		{
+			const int ac = ArmorClass(s.armor, s.isPlayer);
+			m *= 1.0f + (float)(ac - 1) * g_cfg.classPoiseStep;
+			if(ac >= 1 && ac <= 3 && g_cfg.classPoiseMult[ac] > 0.0f) m *= g_cfg.classPoiseMult[ac];	// v0.29.16: buff por classe (roupa e pele quebravam num golpe)
+			if(s.raceMult > 0.0f) m *= s.raceMult;
+		}
 		if(m < g_cfg.minPoise) m = g_cfg.minPoise;
 		m *= s.isPlayer ? g_cfg.poiseMaxScalePlayer : g_cfg.poiseMaxScaleNpc;
 		if(!s.isPlayer && s.boss) m *= g_cfg.bossPoiseMult;
@@ -2241,10 +2279,12 @@ namespace
 		while(ang < -3.14159265f) ang += 6.2831853f;
 		return fabsf(ang) > 1.5707963f;
 	}
+	bool NoFall(TESObjectREFR * ref);
 	bool NativeStaggerTier(TESObjectREFR * ref, int tier, TESObjectREFR * attacker)
 	{
 		if(!g_cfg.behavior || tier < 1 || tier > 5) return NativeStagger(ref);
 		tier = g_cfg.animTier[tier];
+		if(tier > g_cfg.noFallMax && ref && ref->formID != 0x14 && NoFall(ref)) tier = g_cfg.noFallMax;	// v0.29.16: gigantes/Draugr/Falmer/espectros nunca passam do limite
 		static const char * const base[5] = { "", "poise_small_start", "poise_med_start", "poise_large_start", "poise_largest_start" };
 		char ev[48];
 		_snprintf_s(ev, sizeof(ev), _TRUNCATE, "%s%s", base[tier], HitFromBehind(ref, attacker) ? "_fwd" : "");
@@ -2260,14 +2300,24 @@ namespace
 		return ok && result;
 	}
 	// Staggerlock: o stagger pesado repete-se enquanto dura o lock, e repete-se logo se o grafo o recusar.
-	struct LockJob { DWORD nextAt; int fails; };
+	struct LockJob { DWORD nextAt; int fails; int tier; UInt32 atk; };
 	std::map<UInt32, LockJob> g_lockJobs;
 	void AddLockJob(UInt32 id, DWORD now, DWORD delay)
 	{
 		Lock();
 		std::map<UInt32, LockJob>::iterator it = g_lockJobs.find(id);
-		if(it == g_lockJobs.end()) { LockJob j; j.nextAt = now + delay; j.fails = 0; if(g_lockJobs.size() > 64) g_lockJobs.clear(); g_lockJobs[id] = j; }
+		if(it == g_lockJobs.end()) { LockJob j; j.nextAt = now + delay; j.fails = 0; j.tier = 0; j.atk = 0; if(g_lockJobs.size() > 64) g_lockJobs.clear(); g_lockJobs[id] = j; }
 		else it->second.nextAt = now + delay;
+		Unlock();
+	}
+
+	// v0.29.16: poise quebrado preso (estilo Inpa): o stagger do escalao repete-se enquanto dura o lock, mesmo sem novos golpes.
+	void AddHoldJob(UInt32 id, DWORD now, DWORD delay, int tier, UInt32 atk)
+	{
+		Lock();
+		LockJob j; j.nextAt = now + delay; j.fails = 0; j.tier = tier; j.atk = atk;
+		if(g_lockJobs.size() > 64) g_lockJobs.clear();
+		g_lockJobs[id] = j;
 		Unlock();
 	}
 
@@ -2872,6 +2922,7 @@ namespace
 				st.cur = 0.0f;
 				lockEnd = now + (DWORD)((h.victim.isPlayer ? g_cfg.lockSecondsPlayer : g_cfg.lockSecondsNpc) * 1000.0f);
 				st.lockUntil = lockEnd;
+				st.lockTier = 0;
 				st.gbUntil = lockEnd;
 				st.lastHit = now; st.pLastHit = now;
 				if(g_cfg.postureEnabled)
@@ -3355,6 +3406,8 @@ namespace
 		bool applied = false, poiseBroke = false, postureBroke = false, poiseWasImmune = false, bleeding = false, raging = false, rageStarted = false;
 		float before = 0.0f, after = 0.0f, pBefore = 0.0f, pAfter = 0.0f;
 		int kind = 0;
+		int holdTierNow = 0;	// v0.29.16: escalao (2 medio, 3 grande) do stagger preso; 0 = nao preso
+		const bool holdOn = g_cfg.holdEnabled && g_cfg.behavior && g_cfg.staggerMode == 1 && (!h.victim.isPlayer || g_cfg.holdPlayer);
 		Lock();
 		{
 			PoiseState & st = FindOrCreate(h.victim.id, mx, mp, now, !h.victim.isPlayer && h.victim.mass >= g_cfg.kbGiantMass);
@@ -3438,6 +3491,15 @@ namespace
 						poiseBroke = true;
 						st.cur = 0.0f;
 						st.lockUntil = now + (DWORD)((h.victim.isPlayer ? g_cfg.lockSecondsPlayer : g_cfg.lockSecondsNpc) * 1000.0f);
+						// v0.29.16 (como o Inpa): o alvo fica preso no stagger durante o lock. Golpe leve = medio, golpe forte/bash/gigante = grande (por mais tempo).
+						if(holdOn)
+						{
+							const bool hv = heavyHit || atkCls == 4;
+							holdTierNow = hv ? 3 : 2;
+							st.lockTier = holdTierNow; st.lockAtk = h.attackerId;
+							if(hv && !h.victim.isPlayer) st.lockUntil = now + (DWORD)(g_cfg.holdHeavySeconds * 1000.0f);
+						}
+						else st.lockTier = 0;
 					}
 				}
 				postureDmg = postureBase * (inLock ? g_cfg.lockPostureMult : (fracBefore > g_cfg.tierMid ? g_cfg.postureTierHigh : (fracBefore > g_cfg.tierLow ? g_cfg.postureTierMid : g_cfg.postureTierLow)));
@@ -3457,6 +3519,7 @@ namespace
 						st.pCur = st.pMax * g_cfg.postureResetFraction;
 						st.cur = mx;
 						st.lockUntil = 0;
+						st.lockTier = 0;
 						if(!h.victim.isPlayer)
 						{
 							st.bleedUntil = now + (DWORD)(g_cfg.bleedSeconds * 1000.0f);
@@ -3490,9 +3553,13 @@ namespace
 				else if(inLock)
 				{
 					// staggerlock: cada golpe sem bloqueio volta a dar stagger pesado (no maximo de 600 em 600 ms)
-					if(g_cfg.legacyStagger && !blocked && now >= st.lightUntil) { kind = 3; st.lightUntil = now + 600; }
+					if(holdOn && st.lockTier > 0 && !blocked && !parry && now >= st.lightUntil)
+					{
+						kind = 3; holdTierNow = st.lockTier; st.lightUntil = now + (DWORD)(g_cfg.holdRepeatMs / 2);	// cada golpe normal volta a prender
+					}
+					else if(g_cfg.legacyStagger && !blocked && now >= st.lightUntil) { kind = 3; st.lightUntil = now + 600; }
 				}
-				else if(!blocked && g_cfg.lightEnabled && (h.victim.isPlayer ? (g_cfg.legacyStagger && g_cfg.lightPlayer) : g_cfg.lightNpc))
+				else if(!blocked && g_cfg.lightEnabled && (h.victim.isPlayer ? ((g_cfg.legacyStagger || g_cfg.behavior) && g_cfg.lightPlayer) : g_cfg.lightNpc))
 				{
 					// escalao do poise (depois do golpe) e diferenca de classe decidem o stagger
 					const float f2 = (mx > 0.0f) ? before / mx : 1.0f;	// escalao pelo poise ANTES do golpe
@@ -3682,12 +3749,18 @@ namespace
 		if(kind)
 		{
 			if(kind == 7) _MESSAGE("EXHAUSTION: victim=%08X%s ran out of stamina", h.victim.id, h.victim.isPlayer ? "(player)" : "");
-			if(kind >= 3 && kind <= 5) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (kind == 5 ? "POISE BREAK -> heavy stagger + KNOCKBACK" : "POISE BREAK -> heavy stagger"), h.victim.id, h.attackerId, g_cfg.staggerMode);
+			if(kind >= 3 && kind <= 5 && (poiseBroke || postureBroke || bossStagger || holdTierNow == 0)) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (kind == 5 ? "POISE BREAK -> heavy stagger + KNOCKBACK" : (holdTierNow ? "POISE BREAK -> held stagger" : "POISE BREAK -> heavy stagger")), h.victim.id, h.attackerId, g_cfg.staggerMode);
+			bool handled = false;
 			if(g_cfg.behavior && g_cfg.staggerMode == 1 && (kind == 1 || kind == 2 || kind == 3))
 			{
-				const int tier = (kind == 3) ? (postureBroke ? 4 : 3) : kind;
-				NativeStaggerTier(h.victimRef, tier, (TESObjectREFR *)h.attackerActor);
+				// v0.29.16: eventos poise_* do Nemesis. O jogador usa o poise_small como reacao curta; a postura quebrada usa o maior.
+				int tier;
+				if(kind == 3) tier = postureBroke ? 4 : (holdTierNow ? holdTierNow : (h.victim.isPlayer ? 2 : 3));
+				else tier = h.victim.isPlayer ? 1 : kind;
+				handled = NativeStaggerTier(h.victimRef, tier, (TESObjectREFR *)h.attackerActor);
+				if(handled && holdTierNow && poiseBroke) AddHoldJob(h.victim.id, now, (DWORD)g_cfg.holdRepeatMs, holdTierNow, h.attackerId);
 			}
+			if(handled) { }
 			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3) && NoFall(h.victimRef))
 			{
 				// v0.29.8: gigantes, Draugr, Falmer e espectros de gelo: o stagger vai pelo caminho que limita o nivel (nunca cai)
@@ -3697,7 +3770,7 @@ namespace
 			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7)
 			{
 				const bool okS = NativeStagger(h.victimRef);
-				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
+				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && (g_cfg.legacyStagger || holdTierNow)) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 			}
 			else SendStaggerEvent(h.victimRef, h.attackerId, kind);
 			if(kind >= 3 && kind <= 5) HudFlash(h.victimRef);
@@ -3753,15 +3826,17 @@ namespace
 		const int u = LivesUnlocked(a) - (int)g_livesUsed;
 		return u > 0 ? u : 0;
 	}
-	// Essencial: quem marca a flag e o Papyrus (GetActorBase().SetEssential), exatamente como o SkyTweak. Aqui so avisamos.
+	// v0.29.16: a flag essencial escreve-se direto na base do NPC (bit 0x02 de actorData.flags, o mesmo que o SetEssential do Papyrus faz): sem evento, sem Papyrus.
 	void SendEssentialEvent(TESObjectREFR * ref, bool on)
 	{
-		if(!ref) return;
-		EventDispatcher<PoiseModEvent> * d = NULL;
-		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
-		if(!d) return;
-		PoiseModEvent evn("NahIDWin_Essential", "", on ? 1.0f : 0.0f, (TESForm *)ref);
-		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
+		__try
+		{
+			Actor * a = (Actor *)ref;
+			if(!a || !a->baseForm || a->baseForm->formType != kFormType_NPC) return;
+			UInt32 & fl = ((TESNPC *)a->baseForm)->actorData.flags;
+			if(on) fl |= 0x02; else fl &= ~0x02u;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
 	// Escreve a flag essencial tambem diretamente (o Papyrus tem latencia; assim a flag esta sempre certa no momento do golpe).
 	void SetPlayerEssentialDirect(bool on)
@@ -3794,11 +3869,10 @@ namespace
 		const DWORD now = GetTickCount();
 		const LONG want = (LivesAvailable(pl) > 0 || (LONG)(now - g_invulnUntil) < 0) ? 1 : 0;
 		SetPlayerEssentialDirect(want != 0);
-		if(want != g_essSent || now - g_essLast > 10000)
+		if(want != g_essSent)
 		{
-			if(want != g_essSent) _MESSAGE("essential mark (player): %d", (int)want);
+			_MESSAGE("essential mark (player): %d", (int)want);
 			g_essSent = want; g_essLast = now;
-			SendEssentialEvent((TESObjectREFR *)pl, want != 0);
 		}
 	}
 	// Atacantes recentes do jogador: ao reviver, voltam a lutar (o SkyTweak consegue isto com StopCombatAlarm).
@@ -3965,6 +4039,44 @@ namespace
 				}
 				Unlock();
 				if(gb) { result *= g_cfg.gbDmgMult; why = "guard break"; }
+			}
+			if(result < 0.0f && g_cfg.redEnabled && self)
+			{
+				// v0.29.16: o poise que ainda resta reduz o dano de vida (mais forte com armadura melhor). Poise quebrado, postura quebrada ou bleedout = sem reducao.
+				ActorStats rs;
+				float red = 0.0f;
+				if(ReadActorStats(self, &rs))
+				{
+					int cl = isPlayer ? ArmorClass(rs.armor, true) : ArmorClass(rs.armor, false);
+					if(!isPlayer && rs.mass >= g_cfg.kbGiantMass) cl = 3;
+					if(cl >= 1 && cl <= 3)
+					{
+						Lock();
+						{
+							StateMap::iterator ir = g_states.find(id);
+							if(ir != g_states.end() && ir->second.max > 0.0f)
+							{
+								PoiseState & ps = ir->second;
+								Regen(ps, now);
+								const bool brk = (now < ps.lockUntil) || (now < ps.bleedUntil) || (now < ps.gbUntil) || (isPlayer && g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0);
+								if(!brk)
+								{
+									float fr = ps.cur / ps.max;
+									if(fr < 0.0f) fr = 0.0f;
+									if(fr > 1.0f) fr = 1.0f;
+									red = g_cfg.redClass[cl] * fr * (isPlayer ? g_cfg.redPlayer : g_cfg.redNpc);
+								}
+							}
+						}
+						Unlock();
+					}
+				}
+				if(red > 0.0f)
+				{
+					if(red > 0.85f) red = 0.85f;
+					result *= (1.0f - red);
+					if(why[0] == 0) why = "poise reduction";
+				}
 			}
 			if(isPlayer && result < 0.0f && g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0 && g_cfg.brokenDmgMult > 1.0f)
 			{
@@ -4367,7 +4479,7 @@ namespace
 			const UInt32 id = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);	// formID do ator (holder = ator + 0x20)
 			if(g_cfg.suppressVanilla && id == 0x14)
 			{
-				if(id == 0x14 && (LONG)(GetTickCount() - g_playerShieldUntil) >= 0) return false;	// poise at or below the floor: vanilla stagger (and SBS) take over
+				if(!g_cfg.behavior && id == 0x14 && (LONG)(GetTickCount() - g_playerShieldUntil) >= 0) return false;	// poise at or below the floor: vanilla stagger (and SBS) take over (v0.29.16: com o Behavior so os nossos eventos reagem)
 				if(g_blockHeld) return false;	// v0.29.12: com o bloqueio premido o jogo gere o recuo do bloqueio; engoli-lo prendia o bloqueio
 				// so o mod decide o stagger: reacoes de golpe do jogo bloqueadas (o recuo do parry do Inpa passa)
 				if(!(id == g_parryAtkId && GetTickCount() - g_parryAtkTick < 1500))
@@ -4403,6 +4515,21 @@ namespace
 	}
 
 
+	// v0.29.16 (M2): se o stagger do jogador acaba com o bloqueio ainda premido e o jogo perdeu o blockStart, a DLL reenvia-o (sem Papyrus).
+	volatile DWORD g_blockResendAt = 0;
+	void NoteBlockResend(void * holder, const BSFixedString * evn)
+	{
+		__try
+		{
+			if(!evn || !evn->data || !holder || *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) != 0x14) return;
+			const char * n = evn->data;
+			if(_stricmp(n, "staggerStart") == 0 || (_strnicmp(n, "poise_", 6) == 0 && strstr(n, "start")) || _strnicmp(n, "recoilLarge", 11) == 0 || _strnicmp(n, "bleedout", 8) == 0) { g_blockResendAt = 0; return; }	// outra reacao a comecar: cancela
+			if(g_ownNotify || !g_cfg.blockResend || !g_blockHeld) return;
+			if(_stricmp(n, "staggerStop") == 0 || _stricmp(n, "recoilStop") == 0 || _stricmp(n, "poise_stop") == 0) g_blockResendAt = GetTickCount() + 120;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+
 	void NativePlayerSwing(const char * ev);
 	bool __fastcall HookNotify(void * holder, void *, const BSFixedString * evn)
 	{
@@ -4413,6 +4540,7 @@ namespace
 		if(ShouldBlockNotify(holder, evn)) return true;
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
+		NoteBlockResend(holder, evn);
 		// v0.28.0 (Etapa C): o golpe do jogador e cobrado aqui, quando o grafo aceita o inicio do ataque (sem Papyrus)
 		if(r && g_cfg.nativeSwing == 1 && evn && evn->data && !g_ownNotify)
 		{
@@ -4990,7 +5118,17 @@ namespace
 		{
 			Actor * a = ActorFromFormId(ids[i]);
 			bool ok = false, drop = false;
+			int jt = 0; UInt32 jatk = 0;
+			Lock();
+			{ std::map<UInt32, LockJob>::iterator jf = g_lockJobs.find(ids[i]); if(jf != g_lockJobs.end()) { jt = jf->second.tier; jatk = jf->second.atk; } }
+			Unlock();
 			if(!a || Engine::LifeState(a) != 0) drop = true;
+			else if(jt > 0 && g_cfg.behavior)
+			{
+				TESObjectREFR * atkRef = NULL;
+				if(jatk) { TESForm * af = LookupFormByID(jatk); if(af && af->formType == kFormType_Character) atkRef = (TESObjectREFR *)af; }
+				ok = NativeStaggerTier((TESObjectREFR *)a, jt, atkRef) || NativeStagger((TESObjectREFR *)a);
+			}
 			else ok = NativeStagger((TESObjectREFR *)a);
 			Lock();
 			std::map<UInt32, LockJob>::iterator it = g_lockJobs.find(ids[i]);
@@ -5003,6 +5141,27 @@ namespace
 			}
 			Unlock();
 		}
+	}
+
+	// v0.29.16 (M2): reenvia o blockStart quando um stagger do jogador acabou e o botao do bloqueio continua premido.
+	bool AnyMenuOpen();
+	void TickBlockResend(DWORD now)
+	{
+		const DWORD at = g_blockResendAt;
+		if(!at || (LONG)(now - at) < 0) return;
+		g_blockResendAt = 0;
+		if(!g_cfg.blockResend || !g_blockHeld || !ModOn() || AnyMenuOpen()) return;
+		if(g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0) return;	// postura quebrada: sem bloqueio
+		PlayerCharacter * p = Engine::Player();
+		if(!p || Engine::LifeState((Actor *)p) != 0 || !((Actor *)p)->actorState.IsWeaponDrawn()) return;
+		BSFixedString name("blockStart");
+		void * holder = (UInt8 *)p + 0x20;
+		void * fn = ReadVtblSlot(holder, g_cfg.nativeSlot);
+		if(!fn) return;
+		bool result = false;
+		const bool ok = CallNotify(holder, fn, &name, &result);
+		static volatile LONG rl = 0;
+		if(g_cfg.diag && InterlockedIncrement(&rl) <= 15) _MESSAGE("M2: stagger ended with block held -> blockStart re-sent (%s, accepted=%d)", ok ? "ok" : "CRASHED (caught)", result ? 1 : 0);
 	}
 
 	void TickSupreme(DWORD now)
@@ -6003,6 +6162,7 @@ namespace
 			TickRegen(now);
 			TickSupreme(now);
 			TickLockJobs(now);
+			TickBlockResend(now);
 			TickNpcSwings(now);
 			TickParryCap(now);
 			TickBlockReact(now);
