@@ -1192,7 +1192,7 @@ Function DoBleedOut(Actor victim, int packed, Actor aggressor)
 			victim.SetAnimationVariableBool("IsBleedingOut", true)
 			Debug.SendAnimationEvent(victim, "BleedoutStart")
 			Utility.Wait(0.25)
-			ok = NahIDWinNative.BleedAccepted(vid) || victim.GetAnimationVariableBool("IsBleedingOut")
+			ok = NahIDWinNative.BleedAccepted(vid)
 			tries += 1
 		endwhile
 		NahIDWinNative.Log("bleedout animation accepted=" + ok + " after " + tries + " tries")
@@ -1247,7 +1247,7 @@ Function DoInpaPostureBreak(Actor victim, Actor aggressor, Spell pb)
 		Debug.SendAnimationEvent(victim, "BleedoutStart")
 	endif
 	Utility.Wait(0.1)
-	bool ok = NahIDWinNative.BleedAccepted(victim.GetFormID()) || victim.GetAnimationVariableBool("IsBleedingOut")
+	bool ok = NahIDWinNative.BleedAccepted(victim.GetFormID())
 	if !ok && !victim.IsDead() && !victim.IsInKillMove()
 		victim.SetAnimationVariableBool("bNoStagger", false)
 		victim.SetAnimationVariableFloat("StaggerMagnitude", 10.0)

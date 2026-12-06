@@ -6,7 +6,7 @@ COMO INSTALAR
 - Grava e carrega um save para o MCM novo ser lido.
 
 O QUE MUDOU
-1) Postura quebrada (BleedOut): como o Valhalla Combat, a variavel do grafo IsBleedingOut e ligada ANTES do evento BleedoutStart e desligada antes do BleedoutStop. O log da 0.29.16 mostrava "bleedout accepted=False": o evento era enviado mas o NPC continuava a bloquear/atacar. A aceitacao passa a ser lida tambem pela variavel. Mantem-se o poisebreak do Inpa e a marca de execucao.
+1) Postura quebrada (BleedOut): como o Valhalla Combat, a variavel do grafo IsBleedingOut e ligada ANTES do evento BleedoutStart e desligada antes do BleedoutStop. O log da 0.29.16 mostrava "bleedout accepted=False": o evento era enviado mas o NPC continuava a bloquear/atacar.  Mantem-se o poisebreak do Inpa e a marca de execucao.
 2) Poise quebrado (Stun): UM stagger do tamanho da arma (leve = medio, forte = grande) e o alvo fica imovel durante 3.0 s (o tempo do Valhalla; antes 4.5 s). Imobilizacao como no Inpa: o Papyrus baixa SpeedMult a 0.01 e repoe no fim (evento NahIDWin_Freeze). Acabou a repeticao da animacao a cada 900 ms: o evento de repeticao e o stagger vanilla de criaturas deixaram de repetir; um golpe novo so repete a animacao passado RepeatMs (1500 ms).
    Aviso: se gravares o jogo durante os 3 s de imobilizacao, o NPC grava SpeedMult 0.01. Evita gravar em plena luta.
 3) MCM (aba Stagger, bloco Poise quebrado): "Estilo: ajoelhar (BleedOut)" (desligado = Stun), "Poise quebrado marca para execucao" (abre a janela de execucao do Inpa), tempo preso, intervalo minimo. Aba Poise/Postura: "Postura quebrada do jogador: ajoelha" (BleedOut do jogador, sem controlo durante o tempo do BleedOut; desligado = so o stagger grande).
