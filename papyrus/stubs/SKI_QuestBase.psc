@@ -1,2 +1,8 @@
-Scriptname SKI_QuestBase extends Quest Native Hidden
-; Arquivo de apoio SO PARA COMPILAR (o SkyUI real e que corre no jogo).
+Scriptname SKI_QuestBase extends Quest hidden
+
+int Function GetVersion()
+	return 1
+EndFunction
+
+Event OnVersionUpdate(int a_version)
+EndEvent
