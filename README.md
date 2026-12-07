@@ -1,6 +1,8 @@
 # NAH-I-D-WIN (NahIDWin)
 
-> **v0.29.18** - poise quebrado: stagger do tamanho do ataque (V2 = medio, golpe forte = grande, gigante = maximo) e o NPC nao ataca nem bloqueia durante 3 s (sem congelar); BleedOut com a variavel IsBleedingOut; custo de golpe dos NPC 14%; armas 2H mais baratas. Ver LEIA-ME_0.29.18.txt.
+> **v0.29.19** - o menu volta a aplicar todas as abas ao carregar o save; estamina de NPC: criaturas e gigantes num grupo (25%/45%) com pausa de regeneracao, golpe forte x2.0 e bash x1.5 para NPC com arma; modo de execucao 'Inpa original' com as 5 modalidades + furtivo; impeto (momentum). Ver LEIA-ME_0.29.19.txt.
+
+> v0.29.18 - poise quebrado: stagger do tamanho do ataque (V2 = medio, golpe forte = grande, gigante = maximo) e o NPC nao ataca nem bloqueia durante 3 s (sem congelar); BleedOut com a variavel IsBleedingOut; custo de golpe dos NPC 14%; armas 2H mais baratas. Ver LEIA-ME_0.29.18.txt.
 
 > v0.29.16 - stagger por eventos poise_* (Behavior=1), poise por classe/raca, reducao de dano pelo poise, poise quebrado preso, M2 re-armado apos stagger, power attack 1.15/1.40/1.70, limpeza de Papyrus (essencial direto na DLL). Ver LEIA-ME_0.29.16.txt.
 

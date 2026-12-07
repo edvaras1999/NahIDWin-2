@@ -63,7 +63,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.18 (poise break size by attack, NPC cannot attack or block while broken, no freeze)"
+#define PLUGIN_VERSION_STR	"0.29.19 (menu applied on load, NPC stamina creatures/giants + regen pause, Inpa execution modes, momentum)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -308,6 +308,10 @@ namespace
 		float	execRange, execChance, execPowerChance;
 		float	lockProtectNpc, lockProtectPlayer;	// v0.29.1
 		float	creatureSwingPct, creaturePowerPct;						// v0.29.2
+		float	npcPowerMult, npcBashMult, creatureBashPct;
+		int		creatureRegenPauseMs;								// v0.29.19
+		int		momEnabled, momNpc, momWindowMs, momLevels;
+		float	momCapPlayer, momCapNpc, momPowerInc, momBashInc, momPoiseLoss;
 		int		execLethalAt, fatalFlag;	// v0.29.10
 		int		execMode, npcScanMs, kokusenAnim, execLethal, inpaVanilla;								// v0.29.1
 		float	gbDmgMult, lockPostureCapPct;
@@ -736,16 +740,31 @@ namespace
 		c.execChance	= IniF("Execution", "Chance", 100.0f);
 		c.execPowerChance = IniF("Execution", "PowerAttackChance", 100.0f);
 		c.execMode = IniI("Execution", "Mode", 0);	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
-		if(c.execMode < 0 || c.execMode > 4) c.execMode = 0;
+		if(c.execMode < 0 || c.execMode > 5) c.execMode = 0;	// v0.29.19: 5 = Inpa original (a DLL nao intervem na execucao)
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
 		// v0.29.14: modos 1/3 = caminho do Inpa (poisebreak + global zzzSekiro_killmove = 1): o dano nao e tocado, o motor decide a execucao no golpe do jogador
 		c.inpaVanilla = (c.execMode == 1 || c.execMode == 3) ? 1 : 0;
 		c.execLethal = (c.execMode == 4 && !c.kokusenAnim) ? 1 : 0;
 		c.execLethalAt = IniI("Execution", "LethalAt", 0);	// 0 = a quebra de postura abre a janela e o PROXIMO golpe do jogador e a execucao; 1 = o proprio golpe que quebra
 		c.fatalFlag = IniI("Execution", "FatalFlag", 1);	// 1 = o golpe letal chega ao motor marcado como fatal (assim o motor escolhe a animacao vanilla/VioLens)
-		c.execEnabled = (c.execMode != 0) ? 1 : 0;
-		c.creatureSwingPct = IniF("NpcStamina", "CreatureSwingPercent", 14.0f);	// v0.29.2: ataques de criaturas sem arma
-		c.creaturePowerPct = IniF("NpcStamina", "CreaturePowerPercent", 20.0f);
+		c.execEnabled = (c.execMode != 0 && c.execMode != 5) ? 1 : 0;
+		c.creatureSwingPct = IniF("NpcStamina", "CreatureSwingPercent", 25.0f);	// v0.29.2: ataques de criaturas sem arma
+		c.creaturePowerPct = IniF("NpcStamina", "CreaturePowerPercent", 45.0f);
+		c.npcPowerMult = IniF("NpcStamina", "PowerMult", 2.0f);		// v0.29.19: golpe forte de NPC com arma = x2.0 do golpe normal; bash x1.5
+		c.npcBashMult = IniF("NpcStamina", "BashMult", 1.5f);
+		c.creatureRegenPauseMs = IniI("NpcStamina", "CreatureRegenPauseMs", 1500);	// v0.29.19: criaturas e gigantes: a regeneracao de estamina para este tempo depois de atacar/bloquear
+		if(c.creatureRegenPauseMs < 0) c.creatureRegenPauseMs = 0;
+		// v0.29.19: impeto (momentum): armas pequenas e punhos; cada golpe que acerta dentro da janela sobe um nivel e aumenta o dano de poise e de postura
+		c.momEnabled = IniI("Momentum", "Enabled", 1);
+		c.momNpc = IniI("Momentum", "Npc", 1);
+		c.momWindowMs = (int)(IniF("Momentum", "WindowSeconds", 1.2f) * 1000.0f);
+		c.momLevels = IniI("Momentum", "Levels", 5);
+		if(c.momLevels < 1) c.momLevels = 1;
+		c.momCapPlayer = IniF("Momentum", "PlayerCap", 2.0f);
+		c.momCapNpc = IniF("Momentum", "NpcCap", 2.0f);
+		c.momPowerInc = IniF("Momentum", "PowerHitLevels", 1.5f);
+		c.momBashInc = IniF("Momentum", "BashHitLevels", 1.2f);
+		c.momPoiseLoss = IniF("Momentum", "LosePoisePercent", 50.0f);
 		c.lockProtectNpc = IniF("StaggerLock", "ProtectSecondsNpc", 2.0f);	// v0.29.1
 		c.lockProtectPlayer = IniF("StaggerLock", "ProtectSecondsPlayer", 2.0f);
 		if(c.lockProtectNpc < 0.0f) c.lockProtectNpc = 0.0f; if(c.lockProtectPlayer < 0.0f) c.lockProtectPlayer = 0.0f;
@@ -2629,6 +2648,48 @@ namespace
 		return dmg;
 	}
 
+	// v0.29.19: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
+	struct MomState { float lvl; DWORD last; };
+	std::map<UInt32, MomState> g_mom;
+	float MomentumFactor(const HitInfo & h, DWORD now)
+	{
+		if(!g_cfg.momEnabled || !h.attackerIsActor || h.sourceKind != 1 || h.projId) return 1.0f;
+		if(!h.attacker.isPlayer && !g_cfg.momNpc) return 1.0f;
+		const int t = h.weaponType;
+		const bool small = (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
+		if(!small) return 1.0f;
+		const bool blocked = (h.flags & TESHitEvent::kFlag_Blocked) != 0;
+		float poiseFrac = 1.0f;
+		Lock();
+		{
+			StateMap::iterator ps = g_states.find(h.attackerId);
+			if(ps != g_states.end() && ps->second.max > 0.0f) poiseFrac = ps->second.cur / ps->second.max;
+		}
+		float lv = 0.0f;
+		{
+			if(g_mom.size() > 300) g_mom.clear();
+			MomState & m = g_mom[h.attackerId];
+			if((LONG)(now - m.last) > g_cfg.momWindowMs || poiseFrac * 100.0f < g_cfg.momPoiseLoss) m.lvl = 0.0f;	// passou o tempo ou levou stagger (poise baixo)
+			lv = m.lvl;
+			if(!blocked)
+			{
+				float inc = 1.0f;
+				if(h.flags & TESHitEvent::kFlag_PowerAttack) inc = g_cfg.momPowerInc;
+				else if(h.flags & TESHitEvent::kFlag_Bash) inc = g_cfg.momBashInc;
+				m.lvl += inc;
+				if(m.lvl > (float)g_cfg.momLevels) m.lvl = (float)g_cfg.momLevels;
+				m.last = now;
+			}
+		}
+		Unlock();
+		const float cap = h.attacker.isPlayer ? g_cfg.momCapPlayer : g_cfg.momCapNpc;
+		if(cap <= 1.0f) return 1.0f;
+		const float f = 1.0f + (cap - 1.0f) * (lv / (float)g_cfg.momLevels);
+		static volatile LONG ml = 0;
+		if(g_cfg.diag && f > 1.0f && ml < 12) { InterlockedIncrement(&ml); _MESSAGE("momentum: attacker %08X level %.1f -> poise/posture x%.2f", h.attackerId, lv, f); }
+		return f;
+	}
+
 	// Classe de ataque 1-4: arma (tipo/peso), criatura (massa) ou magia; golpe forte sobe uma classe; gigante = 4.
 	int AttackClass(const HitInfo & h)
 	{
@@ -2907,7 +2968,9 @@ namespace
 		return g_cfg.swingBase + (weight > 0.0f ? weight : 0.0f) * g_cfg.swingPerWeight;
 	}
 	void NpcExhaustNow(Actor * a, UInt32 id, DWORD now);
-	void NpcSwingCharge(Actor * a, UInt32 id, DWORD now, float mult);
+	void NpcSwingCharge(Actor * a, UInt32 id, DWORD now, int kind);
+	void NoteRegenHold(Actor * a, UInt32 id, DWORD now, float level);
+	float ActorRaceMass(Actor * a);
 	// Estamina gasta ao bloquear: dano x fator x diferenca de classe contra a ARMADURA (nao contra o bloqueio). Guarda partida se nao chega.
 	void BlockStamina(Actor * va, const HitInfo & h, float dmg, int atkCls, bool heavyAtk, DWORD now)
 	{
@@ -2928,6 +2991,7 @@ namespace
 		const bool broke = cost >= avail;
 		const float take = broke ? avail : cost;
 		if(take > 0.0f) RestoreAV(va, 26, -take);
+		if(!h.victim.isPlayer && g_cfg.creatureRegenPauseMs > 0 && h.victim.mass >= g_cfg.kbGiantMass) NoteRegenHold(va, h.victim.id, now, c - take);
 		static volatile LONG bl = 0;
 		if(g_cfg.diag && bl < 120) { InterlockedIncrement(&bl); _MESSAGE("block stamina: %08X lost %.1f (hit %.0f, class %d vs armor %d), stamina %.0f -> %.0f%s", h.victim.id, take, dmg, atkCls, armorCls, c, c - take, broke ? " -> GUARD BREAK" : ""); }
 		if(!broke) return;
@@ -3307,7 +3371,9 @@ namespace
 		{
 			CacheNpcWeapon(h.attackerId, h.weaponWeight, h.weaponType);
 			// golpe forte do NPC: o custo extra (o balanco normal ja foi pago ao iniciar o ataque)
-			if(g_cfg.stamEnabled && g_cfg.npcSwingCharge && (h.flags & TESHitEvent::kFlag_PowerAttack) && h.attackerActor && g_cfg.powerMult2 > 1.0f)
+			if(g_cfg.stamEnabled && g_cfg.npcSwingCharge && (h.flags & TESHitEvent::kFlag_Bash) && !(h.flags & TESHitEvent::kFlag_PowerAttack) && h.attackerActor && g_cfg.npcBashMult > 1.0f)
+				NpcSwingCharge(h.attackerActor, h.attackerId, now, 3);	// v0.29.19: bash de NPC: o extra (x1.5) paga-se quando acerta
+			if(g_cfg.stamEnabled && g_cfg.npcSwingCharge && (h.flags & TESHitEvent::kFlag_PowerAttack) && h.attackerActor && g_cfg.npcPowerMult > 1.0f)
 			{
 				bool paid = false;
 				Lock();
@@ -3316,13 +3382,14 @@ namespace
 					if(pw != g_npcPower.end() && pw->second.paid && now - pw->second.paid < 2500) paid = true;
 				}
 				Unlock();
-				if(!paid) NpcSwingCharge(h.attackerActor, h.attackerId, now, g_cfg.powerMult2 - 1.0f);
+				if(!paid) NpcSwingCharge(h.attackerActor, h.attackerId, now, 2);
 			}
 		}
 
 		const float mx = ComputeMax(h.victim);
 		const float mp = ComputeMaxPosture(h.victim);
 		float dmg = PoiseDamage(h);	// dano "cheio" (sem bloqueio)
+		dmg *= MomentumFactor(h, now);	// v0.29.19
 		if(dotSustained) dmg *= g_cfg.magicDotMult;
 		if(g_cfg.exhaustDmgMult > 1.0f && ExhaustedId(h.victim.id, now)) dmg *= g_cfg.exhaustDmgMult;
 		else if(g_cfg.lowStamPoise > 1.0f && g_cfg.stamEnabled && h.victimRef)
@@ -4880,12 +4947,62 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { *w = 0.0f; *ty = 0; }
 	}
-	void NpcSwingCharge(Actor * a, UInt32 id, DWORD now, float mult)
+	float ActorRaceMass(Actor * a)
+	{
+		float m = 1.0f;
+		__try { if(a && a->race && a->race->formType == kFormType_Race) m = a->race->data.mass; }
+		__except(EXCEPTION_EXECUTE_HANDLER) { m = 1.0f; }
+		return m;
+	}
+	// v0.29.19: criaturas e gigantes: a regeneracao de estamina para depois de atacar/bloquear. A DLL repoe o valor pago a cada ~60 ms (sem Papyrus).
+	struct RegenHold { DWORD until; float level; };
+	std::map<UInt32, RegenHold> g_regenHold;
+	void NoteRegenHold(Actor * a, UInt32 id, DWORD now, float level)
+	{
+		if(!a || g_cfg.creatureRegenPauseMs <= 0) return;
+		Lock();
+		if(g_regenHold.size() > 200) g_regenHold.clear();
+		RegenHold & r = g_regenHold[id];
+		r.until = now + (DWORD)g_cfg.creatureRegenPauseMs;
+		r.level = level;
+		Unlock();
+	}
+	void TickRegenHold(DWORD now)
+	{
+		static DWORD last = 0;
+		if(g_regenHold.empty() || now - last < 60) return;
+		last = now;
+		UInt32 ids[64]; float lv[64]; int n = 0;
+		Lock();
+		for(std::map<UInt32, RegenHold>::iterator it = g_regenHold.begin(); it != g_regenHold.end(); )
+		{
+			if((LONG)(now - it->second.until) >= 0) { g_regenHold.erase(it++); continue; }
+			if(n < 64) { ids[n] = it->first; lv[n] = it->second.level; n++; }
+			++it;
+		}
+		Unlock();
+		for(int i = 0; i < n; i++)
+		{
+			Actor * a = ActorFromFormId(ids[i]);
+			if(!a) continue;
+			float c = 0.0f, m = 0.0f;
+			if(!ReadAV(a, 26, &c, &m) || m <= 0.0f) continue;
+			float nl = lv[i];
+			if(c > lv[i] + 0.3f)
+			{
+				if(c - lv[i] > 0.08f * m) nl = c;	// subida grande (pocao, efeito): aceita
+				else { RestoreAV(a, 26, lv[i] - c); nl = lv[i]; }
+			}
+			else nl = c;	// gastou mais: o novo nivel e o actual
+			if(nl != lv[i]) { Lock(); std::map<UInt32, RegenHold>::iterator f = g_regenHold.find(ids[i]); if(f != g_regenHold.end()) f->second.level = nl; Unlock(); }
+		}
+	}
+	// kind: 0 = inicio de golpe normal, 1 = inicio de golpe forte, 2 = extra do golpe forte (acertou sem pagar no inicio), 3 = extra do bash (acertou)
+	void NpcSwingCharge(Actor * a, UInt32 id, DWORD now, int kind)
 	{
 		float w = 10.0f; int t = 1;
 		bool unarmedCreature = false;
 		{
-			// primeiro a arma realmente equipada; sem arma (criaturas, punhos) vale a ultima conhecida ou o valor por defeito: todos os ataques custam
 			float aw = 0.0f; int at = 0;
 			ReadActorRightHand(a, &aw, &at);
 			if(at > 0) { w = aw; t = at; }
@@ -4904,25 +5021,43 @@ namespace
 		if(t < 0 || t > 12) t = 1;
 		float c = 0.0f, m = 0.0f;
 		if(!ReadAV(a, 26, &c, &m) || m <= 0.0f) return;
-		float cost = WeightCost(w) * g_cfg.typeMult[t] * mult;
-		if(unarmedCreature && g_cfg.creatureSwingPct > 0.0f)
+		// v0.29.19: criaturas e gigantes (com ou sem clava) formam um so grupo: % fixa da estamina maxima
+		const bool bigGroup = unarmedCreature || ActorRaceMass(a) >= g_cfg.kbGiantMass;
+		float cost = 0.0f;
+		if(bigGroup && g_cfg.creatureSwingPct > 0.0f)
 		{
-			// v0.29.2: ataque sem arma (aranhas, gigantes, animais): % fixa da estamina maxima, normal ou pesado; sem Papyrus
-			cost = m * ((mult > 1.0f && g_cfg.creaturePowerPct > 0.0f) ? g_cfg.creaturePowerPct : g_cfg.creatureSwingPct) / 100.0f;
+			const float nP = g_cfg.creatureSwingPct, pP = (g_cfg.creaturePowerPct > 0.0f) ? g_cfg.creaturePowerPct : nP;
+			float pct = nP;
+			if(kind == 1) pct = pP;
+			else if(kind == 2) pct = (pP > nP) ? pP - nP : 0.0f;
+			else if(kind == 3) pct = 0.0f;	// bash de criatura/gigante = golpe normal (ja pago)
+			cost = m * pct / 100.0f;
 		}
-		else if(!(cost > 0.0f)) return;
-		if(!unarmedCreature && g_cfg.npcSwingPct > 0.0f)
+		else
 		{
-			const float ref = WeightCost(10.0f);
-			if(ref > 0.0f) cost = m * g_cfg.npcSwingPct / 100.0f * (cost / ref);
+			cost = WeightCost(w) * g_cfg.typeMult[t];
+			if(!(cost > 0.0f)) return;
+			if(g_cfg.npcSwingPct > 0.0f)
+			{
+				const float ref = WeightCost(10.0f);
+				if(ref > 0.0f) cost = m * g_cfg.npcSwingPct / 100.0f * (cost / ref);
+			}
+			float f = 1.0f;
+			if(kind == 1) f = g_cfg.npcPowerMult;
+			else if(kind == 2) f = g_cfg.npcPowerMult - 1.0f;
+			else if(kind == 3) f = g_cfg.npcBashMult - 1.0f;
+			if(f < 0.0f) f = 0.0f;
+			cost *= f;
 		}
+		if(!(cost > 0.0f)) return;
 		const float floorV = (g_cfg.npcStamFloorPct > 0.0f) ? m * g_cfg.npcStamFloorPct / 100.0f : 0.0f;
 		float avail = c - floorV;
 		if(avail < 0.0f) avail = 0.0f;
 		const float take = (cost < avail) ? cost : avail;
 		if(take > 0.0f) RestoreAV(a, 26, -take);
+		if(bigGroup) NoteRegenHold(a, id, now, c - take);
 		static volatile LONG nl = 0;
-		if(g_cfg.diag && nl < 80) { InterlockedIncrement(&nl); _MESSAGE("npc swing: %08X weapon %.1f type %d -> %.1f stamina (%.0f -> %.0f)", id, w, t, take, c, c - take); }
+		if(g_cfg.diag && nl < 80) { InterlockedIncrement(&nl); _MESSAGE("npc swing: %08X weapon %.1f type %d kind %d%s -> %.1f stamina (%.0f -> %.0f)", id, w, t, kind, bigGroup ? " (creature/giant, regen paused)" : "", take, c, c - take); }
 		if(c - take <= 0.5f) NpcExhaustNow(a, id, now);
 	}
 	Actor * ActorFromFormId(UInt32 id);
@@ -5144,14 +5279,14 @@ namespace
 				Actor * a = ActorFromFormId(ids[i]);
 				if(a)
 				{
-					float mult = 1.0f;
+					int kind = 0;
 					Lock();
 					{
 						std::map<UInt32, NpcPower>::iterator pw = g_npcPower.find(ids[i]);
-						if(pw != g_npcPower.end() && pw->second.seen && now - pw->second.seen < 1500) { mult = g_cfg.powerMult2; pw->second.paid = now; pw->second.seen = 0; }
+						if(pw != g_npcPower.end() && pw->second.seen && now - pw->second.seen < 1500) { kind = 1; pw->second.paid = now; pw->second.seen = 0; }
 					}
 					Unlock();
-					NpcSwingCharge(a, ids[i], now, mult);
+					NpcSwingCharge(a, ids[i], now, kind);
 				}
 			}
 		}
@@ -6223,6 +6358,7 @@ namespace
 			TickLockJobs(now);
 			TickBlockResend(now);
 			TickNpcSwings(now);
+			TickRegenHold(now);
 			TickParryCap(now);
 			TickBlockReact(now);
 			TickPerilous(now);

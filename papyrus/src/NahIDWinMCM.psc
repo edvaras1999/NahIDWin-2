@@ -131,6 +131,7 @@ Event OnGameReload()
 	parent.OnGameReload()
 	ApplyIniGlobals()
 	ApplyOwner()
+	ApplyAllTabs()
 EndEvent
 
 Event OnVersionUpdate(int a_version)
@@ -146,6 +147,7 @@ Event OnConfigInit()
 	SetupPages()
 	ApplyIniGlobals()
 	ApplyOwner()
+	ApplyAllTabs()
 EndEvent
 
 Function SetupPages()
@@ -573,10 +575,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 24 && buildTab == tab
+	if count > 0 && tableRev == 25 && buildTab == tab
 		return
 	endif
-	tableRev = 24
+	tableRev = 25
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -609,6 +611,11 @@ Function BuildTable(int tab)
 	AddSetting(2, 0, "Posture", "BlockedMultNpc", "Postura do NPC ao bloquear (x)", "NPC posture when blocking (x)", "Fracao do dano de postura de um golpe bloqueado num NPC.", "Fraction of posture damage of a blocked hit on an NPC.", 0.0, 1.0, 0.01, 0.40)
 	AddSetting(5, 0, "NpcStamina", "SwingPercent", "NPC: custo do golpe (% da estamina)", "NPC: swing cost (% of stamina)", "Percentagem da estamina maxima do NPC por golpe de referencia.", "Percent of the NPC's max stamina per reference swing.", 0.0, 40.0, 0.25, 14.0)
 	AddSetting(5, 0, "NpcStamina", "BlockPercent", "NPC: custo do bloqueio (% da estamina)", "NPC: block cost (% of stamina)", "Percentagem da estamina maxima do NPC por golpe bloqueado.", "Percent of the NPC's max stamina per blocked hit.", 0.0, 50.0, 1.0, 14.0)
+	AddSetting(5, 0, "NpcStamina", "PowerMult", "NPC: golpe forte (x o golpe normal)", "NPC: power attack (x normal swing)", "Custo do golpe forte de NPC com arma, em multiplos do golpe normal.", "Cost of a weapon NPC's power attack, as a multiple of the normal swing.", 1.0, 4.0, 0.1, 2.0)
+	AddSetting(5, 0, "NpcStamina", "BashMult", "NPC: bash (x o golpe normal)", "NPC: bash (x normal swing)", "Custo do bash de NPC com arma, em multiplos do golpe normal (pago quando acerta).", "Cost of a weapon NPC's bash, as a multiple of the normal swing (paid when it hits).", 1.0, 3.0, 0.1, 1.5)
+	AddSetting(5, 0, "NpcStamina", "CreatureSwingPercent", "Criaturas e gigantes: golpe normal (%)", "Creatures and giants: normal attack (%)", "Percentagem da estamina maxima por ataque normal. Vale para criaturas sem arma e para gigantes (mesmo com clava).", "Percent of max stamina per normal attack. Applies to unarmed creatures and giants (even with a club).", 0.0, 80.0, 1.0, 25.0)
+	AddSetting(5, 0, "NpcStamina", "CreaturePowerPercent", "Criaturas e gigantes: golpe forte (%)", "Creatures and giants: power attack (%)", "Percentagem da estamina maxima por ataque forte.", "Percent of max stamina per power attack.", 0.0, 100.0, 1.0, 45.0)
+	AddSetting(5, 0, "NpcStamina", "CreatureRegenPauseMs", "Criaturas e gigantes: pausa da regeneracao (ms)", "Creatures and giants: regen pause (ms)", "Depois de atacar ou bloquear, a estamina deles nao regenera durante este tempo. 0 = regeneracao normal. Humanos nao sao afetados.", "After attacking or blocking their stamina does not regenerate for this long. 0 = normal regen. Humans are not affected.", 0.0, 5000.0, 100.0, 1500.0)
 	AddSetting(1, 0, "Damage", "BlockedMult", "Poise gasto ao bloquear (x)", "Poise spent when blocking (x)", "Fracao do dano de poise que um golpe bloqueado causa.", "Fraction of poise damage a blocked hit causes.", 0.0, 1.0, 0.01, 0.15)
 	AddSetting(2, 1, "Posture", "Enabled", "Postura ligada", "Posture enabled", "Liga a barra de postura (separada da estamina). Quando enche: BleedOut.", "Enables the posture bar (separate from stamina). When it fills: BleedOut.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(2, 0, "Posture", "Difficulty", "DIFICULDADE da postura", "Posture DIFFICULTY", "1.0 normal. 2.0 = a postura aguenta o dobro. 0.5 = quebra com metade.", "1.0 normal. 2.0 = posture lasts twice as long. 0.5 = breaks with half.", 0.2, 10.0, 0.1, 1.0)
@@ -726,7 +733,9 @@ Function BuildTable(int tab)
 	AddSetting(20, 1, "Safety", "ControlsWatchdog", "Vigia de controles (log)", "Controls watchdog (log)", "Regista no log quando algum controle do jogador (menu, movimento, etc.) fica bloqueado. Ajuda a achar o mod que impede de salvar.", "Logs when a player control (menu, movement, etc.) gets blocked. Helps find the mod that stops saving.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(20, 1, "Safety", "AutoFix", "Reativar controles presos (automatico)", "Auto re-enable stuck controls", "Se os controles ficarem bloqueados depois do combate (e fora de menus), o mod tenta reativa-los. Pode interferir em cenas de missoes.", "If controls stay blocked after combat (outside menus) the mod tries to re-enable them. May interfere with quest scenes.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(20, 0, "Performance", "Mode", "Modo de desempenho (0 normal, 1 leve, 2 minimo)", "Performance mode (0 normal, 1 light, 2 minimal)", "Leve: sem log de depuracao, ciclos mais lentos. Minimo: tambem sem as nossas barras no HUD. Reinicie o jogo para aplicar tudo.", "Light: no debug log, slower loops. Minimal: also no own HUD bars. Restart the game to apply everything.", 0.0, 2.0, 1.0, 0.0)
-	AddSetting(14, 2, "Execution", "Mode", "Modo de execucao", "Execution mode", "So actua quando TU acertas o alvo. Vanilla/VioLens: com a postura quebrada (ou no golpe que a quebra) o proximo golpe e letal e o jogo/VioLens escolhe a animacao, sem regra de vida; golpes normais que o jogo calcula como fatais tambem tocam a execucao deles. Animacao: so o script do Inpa com 30% de dano. Kokusen: animacao pareada.", "Only acts when YOU hit the target. Vanilla/VioLens: with posture broken (or on the hit that breaks it) the next hit is lethal and the game/VioLens picks the animation, no health rule; normal hits the game computes as fatal also play their killmove. Animation: Inpa script only, 30% damage. Kokusen: paired animation.", 0.0, 4.0, 1.0, 0.0)
+	AddSetting(14, 2, "Execution", "Mode", "Modo de execucao", "Execution mode", "So actua quando TU acertas o alvo. Vanilla/VioLens: com a postura quebrada (ou no golpe que a quebra) o proximo golpe e letal e o jogo/VioLens escolhe a animacao, sem regra de vida; golpes normais que o jogo calcula como fatais tambem tocam a execucao deles. Animacao: so o script do Inpa com 30% de dano. Kokusen: animacao pareada. Inpa original: o Inpa decide tudo (ver os dois menus abaixo), a nossa execucao fica desligada.", "Only acts when YOU hit the target. Vanilla/VioLens: with posture broken (or on the hit that breaks it) the next hit is lethal and the game/VioLens picks the animation, no health rule; normal hits the game computes as fatal also play their killmove. Animation: Inpa script only, 30% damage. Kokusen: paired animation. Inpa original: Inpa decides everything (see the two menus below), our execution stays off.", 0.0, 5.0, 1.0, 0.0)
+	AddSetting(14, 2, "Execution", "InpaMode", "Inpa original: modalidade", "Inpa original: type", "So com o modo 'Inpa original'. Dano aumentado x5 / VioLens com dano letal / VioLens com animacao de script / so animacao de script / so dano letal (como no menu do Inpa).", "Only with the 'Inpa original' mode. Increased damage x5 / VioLens with onekill damage / VioLens with script animation / script animation only / onekill damage only (as in the Inpa menu).", 0.0, 4.0, 1.0, 1.0)
+	AddSetting(14, 2, "Execution", "SneakMode", "Inpa original: execucao furtiva", "Inpa original: sneak execution", "So com o modo 'Inpa original'. Ataque furtivo pelas costas: desligado, dano aumentado ou animacao de script.", "Only with the 'Inpa original' mode. Backstab while sneaking: off, increased damage or script animation.", 0.0, 2.0, 1.0, 0.0)
 	AddSetting(14, 1, "Execution", "KillBigCreatures", "Executar gigantes/dragoes", "Execute giants/dragons", "Ligado: gigantes, chefes e dragoes tambem levam a execucao letal. Desligado: nao levam execucao letal (so o script, nos modos que o tem).", "On: giants, bosses and dragons also get the lethal execution. Off: no lethal execution for them (script only, in the modes that have it).", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(14, 1, "Execution", "MeleeOnly", "Executar so com golpe corpo a corpo", "Execute only on melee hits", "Flechas e bestas nunca executam.", "Arrows and crossbow bolts never execute.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(14, 0, "Execution", "Chance", "Chance de execucao (%)", "Execution chance (%)", "Chance de executar a cada golpe normal num alvo em bleedout.", "Chance to execute on each normal hit on a bleeding-out target.", 0.0, 100.0, 5.0, 100.0)
@@ -781,6 +790,13 @@ Function BuildTable(int tab)
 	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
 	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
+	AddSetting(22, 1, "Momentum", "Enabled", "Impeto (armas pequenas e punhos)", "Momentum (small weapons and fists)", "Cada golpe que acerta dentro da janela sobe um nivel e aumenta o dano de poise e de postura, ate um teto. Perde-se com o tempo ou ao levar stagger. Armas pesadas nao ganham.", "Each hit that lands inside the window adds a level and raises poise and posture damage up to a cap. Lost with time or when staggered. Heavy weapons do not gain.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(22, 1, "Momentum", "Npc", "Impeto tambem nos NPCs", "Momentum also for NPCs", "Os NPCs com adaga ou punhos tambem ganham impeto.", "NPCs with daggers or fists gain momentum too.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(22, 0, "Momentum", "PlayerCap", "Teto do impeto - jogador (x)", "Momentum cap - player (x)", "Multiplicador maximo do dano de poise/postura.", "Maximum poise/posture damage multiplier.", 1.0, 4.0, 0.1, 2.0)
+	AddSetting(22, 0, "Momentum", "NpcCap", "Teto do impeto - NPCs (x)", "Momentum cap - NPCs (x)", "Multiplicador maximo para NPCs (muda com a dificuldade).", "Maximum multiplier for NPCs (changes with difficulty).", 1.0, 4.0, 0.1, 2.0)
+	AddSetting(22, 0, "Momentum", "WindowSeconds", "Janela entre golpes (s)", "Window between hits (s)", "Sem acertar durante este tempo o impeto desce a zero.", "Without landing a hit for this long the momentum drops to zero.", 0.4, 4.0, 0.1, 1.2)
+	AddSetting(22, 0, "Momentum", "Levels", "Niveis ate ao teto", "Levels to the cap", "Quantos niveis para chegar ao teto. Golpe forte conta 1.5 e bash 1.2.", "How many levels to reach the cap. A power attack counts 1.5 and a bash 1.2.", 2.0, 10.0, 1.0, 5.0)
+	AddSetting(22, 0, "Momentum", "LosePoisePercent", "Perde o impeto com poise abaixo de (%)", "Lose momentum with poise below (%)", "Se o poise de quem ataca cair abaixo disto, o impeto perde-se.", "If the attacker's poise falls below this, the momentum is lost.", 0.0, 100.0, 5.0, 50.0)
 	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: stagger do tamanho do ataque (leve = medio, forte = grande, gigante = maximo). Durante o tempo o NPC nao ataca nem levanta a guarda. Depois o poise enche.", "Broken poise: stagger sized by the attack (light = medium, power = large, giant = largest). During the time the NPC cannot attack or raise its guard. Then poise refills.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(17, 1, "PoiseHold", "Style", "Estilo: ajoelhar (BleedOut)", "Style: kneel (BleedOut)", "Desligado = Stun (stagger e sem atacar). Ligado = o poise quebrado ajoelha o alvo como a postura quebrada.", "Off = Stun (stagger, cannot attack). On = broken poise kneels the target like a posture break.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(17, 0, "PoiseHold", "HeavySeconds", "Tempo preso (s)", "Hold time (s)", "Tempo que o alvo fica preso. 3.0 = o mesmo do Valhalla Combat.", "How long the target stays held. 3.0 = same as Valhalla Combat.", 1.0, 10.0, 0.5, 3.0)
@@ -795,7 +811,7 @@ int Function TabOfBlk(int b)
 		return 0
 	elseif b == 4 || b == 5 || b == 8 || b == 9
 		return 1
-	elseif b == 1 || b == 2
+	elseif b == 1 || b == 2 || b == 22
 		return 2
 	elseif b == 7 || b == 12 || b == 17 || b == 18 || b == 19
 		return 3
@@ -857,6 +873,10 @@ Function ApplyPreset(int tab, int lvl)
 	pLvl = lvl
 	if tab == 1
 		PV("NpcStamina", "SwingPercent", 20.0, 14.0, 10.0)
+		PV("NpcStamina", "PowerMult", 2.2, 2.0, 1.8)
+		PV("NpcStamina", "BashMult", 1.7, 1.5, 1.3)
+		PV("NpcStamina", "CreatureSwingPercent", 35.0, 25.0, 18.0)
+		PV("NpcStamina", "CreaturePowerPercent", 60.0, 45.0, 32.0)
 		PV("PoiseHold", "HeavySeconds", 3.5, 3.0, 2.5)
 		PV("NpcStamina", "BlockPercent", 32.0, 22.0, 14.0)
 		PV("Stamina", "SwingBase", 4.0, 5.0, 6.0)
@@ -885,6 +905,7 @@ Function ApplyPreset(int tab, int lvl)
 		PV("Exhaustion", "RegenFactor", 0.8, 0.7, 0.6)
 		PV("Parry", "DefenderStaminaRecoverFraction", 0.50, 0.30, 0.15)
 	elseif tab == 2
+		PV("Momentum", "NpcCap", 1.6, 2.0, 2.4)
 		PV("Poise", "MaxScalePlayer", 6.0, 5.0, 4.5)
 		PV("Poise", "MaxScaleNPC", 5.5, 6.5, 8.0)
 		PV("Poise", "NPCTakenMult", 3.5, 3.1, 2.75)
@@ -1102,6 +1123,9 @@ int Function IniChoiceCount(string key)
 		return 2
 	endif
 	if key == "Mode"
+		return 6
+	endif
+	if key == "InpaMode"
 		return 5
 	endif
 	return 3
@@ -1117,8 +1141,30 @@ string Function IniChoiceName(string key, int v)
 			return Tr("Only Script Animation (Inpa)", "So animacao (Inpa)")
 		elseif v == 3
 			return Tr("Vanilla / VioLens + Animation", "Vanilla / VioLens + animacao")
+		elseif v == 5
+			return Tr("Inpa original (modes below)", "Inpa original (modos abaixo)")
 		endif
 		return "Kokusen"
+	endif
+	if key == "InpaMode"
+		if v <= 0
+			return Tr("Increased Damage X5", "Dano aumentado x5")
+		elseif v == 1
+			return Tr("VioLens Killmove / Onekill Damage", "VioLens / Dano letal")
+		elseif v == 2
+			return Tr("VioLens Killmove / Script Animation", "VioLens / Animacao de script")
+		elseif v == 3
+			return Tr("Only Script Animation", "So animacao de script")
+		endif
+		return Tr("Only Onekill Damage", "So dano letal")
+	endif
+	if key == "SneakMode"
+		if v <= 0
+			return Tr("Off", "Desligado")
+		elseif v == 1
+			return Tr("Increased Damage", "Dano aumentado")
+		endif
+		return Tr("Script Animation", "Animacao de script")
 	endif
 	if key == "BarStyle"
 		if v == 0
@@ -1294,6 +1340,7 @@ Function DrawPage2()
 	DrawBlock(1, "Poise", "Poise")
 	SetCursorPosition(1)
 	DrawBlock(2, "Posture", "Postura")
+	DrawBlock(22, "Momentum", "Impeto")
 EndFunction
 
 Function DrawPage3()
@@ -1458,6 +1505,15 @@ Event OnOptionMenuOpen(int a_option)
 		opts9[0] = IniChoiceName(sKey[r], 0)
 		opts9[1] = IniChoiceName(sKey[r], 1)
 		opts9[2] = IniChoiceName(sKey[r], 2)
+		if n == 6
+			opts9 = new string[6]
+			opts9[0] = IniChoiceName(sKey[r], 0)
+			opts9[1] = IniChoiceName(sKey[r], 1)
+			opts9[2] = IniChoiceName(sKey[r], 2)
+			opts9[3] = IniChoiceName(sKey[r], 3)
+			opts9[4] = IniChoiceName(sKey[r], 4)
+			opts9[5] = IniChoiceName(sKey[r], 5)
+		endif
 		if n == 5
 			opts9 = new string[5]
 			opts9[0] = IniChoiceName(sKey[r], 0)

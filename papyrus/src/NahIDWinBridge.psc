@@ -471,9 +471,15 @@ Function OwnExecution()
 	if gk && !executing && gk.GetValue() != BaseKillmove()
 		gk.SetValue(BaseKillmove())
 	endif
+	; v0.29.19: modo 5 = Inpa original: o interruptor furtivo segue o menu; nos outros modos fica sempre a 0
+	float sneakWant = 0.0
+	int xm = NahIDWinNative.IniGetF("Execution", "Mode", 0.0) as int
+	if xm == 5
+		sneakWant = NahIDWinNative.IniGetF("Execution", "SneakMode", 0.0)
+	endif
 	GlobalVariable gs = Game.GetFormFromFile(0x008854C8, "NahIDWin.esp") as GlobalVariable
-	if gs && gs.GetValue() != 0.0
-		gs.SetValue(0.0)
+	if gs && gs.GetValue() != sneakWant
+		gs.SetValue(sneakWant)
 	endif
 EndFunction
 
@@ -483,6 +489,9 @@ EndFunction
 ; Modos 1 (vanilla/VioLens) e 3 (ambos): 1. Os outros: 0.
 float Function BaseKillmove()
 	int m = NahIDWinNative.IniGetF("Execution", "Mode", 0.0) as int
+	if m == 5
+		return NahIDWinNative.IniGetF("Execution", "InpaMode", 1.0)
+	endif
 	if m == 1 || m == 3
 		return 1.0
 	endif
