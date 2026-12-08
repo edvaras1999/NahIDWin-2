@@ -575,10 +575,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 25 && buildTab == tab
+	if count > 0 && tableRev == 26 && buildTab == tab
 		return
 	endif
-	tableRev = 25
+	tableRev = 26
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -616,6 +616,7 @@ Function BuildTable(int tab)
 	AddSetting(5, 0, "NpcStamina", "CreatureSwingPercent", "Criaturas e gigantes: golpe normal (%)", "Creatures and giants: normal attack (%)", "Percentagem da estamina maxima por ataque normal. Vale para criaturas sem arma e para gigantes (mesmo com clava).", "Percent of max stamina per normal attack. Applies to unarmed creatures and giants (even with a club).", 0.0, 80.0, 1.0, 25.0)
 	AddSetting(5, 0, "NpcStamina", "CreaturePowerPercent", "Criaturas e gigantes: golpe forte (%)", "Creatures and giants: power attack (%)", "Percentagem da estamina maxima por ataque forte.", "Percent of max stamina per power attack.", 0.0, 100.0, 1.0, 45.0)
 	AddSetting(5, 0, "NpcStamina", "CreatureRegenPauseMs", "Criaturas e gigantes: pausa da regeneracao (ms)", "Creatures and giants: regen pause (ms)", "Depois de atacar ou bloquear, a estamina deles nao regenera durante este tempo. 0 = regeneracao normal. Humanos nao sao afetados.", "After attacking or blocking their stamina does not regenerate for this long. 0 = normal regen. Humans are not affected.", 0.0, 5000.0, 100.0, 1500.0)
+	AddSetting(5, 0, "NpcStamina", "CreatureRegenPercent", "Criaturas e gigantes: regeneracao depois da pausa (%/s)", "Creatures and giants: regen after the pause (%/s)", "Depois da pausa regeneram so esta percentagem da estamina maxima por segundo (a DLL segura o motor). 0 = nao regeneram em combate.", "After the pause they regenerate only this percent of max stamina per second (the DLL holds the engine back). 0 = no regen during combat.", 0.0, 50.0, 0.5, 5.0)
 	AddSetting(1, 0, "Damage", "BlockedMult", "Poise gasto ao bloquear (x)", "Poise spent when blocking (x)", "Fracao do dano de poise que um golpe bloqueado causa.", "Fraction of poise damage a blocked hit causes.", 0.0, 1.0, 0.01, 0.15)
 	AddSetting(2, 1, "Posture", "Enabled", "Postura ligada", "Posture enabled", "Liga a barra de postura (separada da estamina). Quando enche: BleedOut.", "Enables the posture bar (separate from stamina). When it fills: BleedOut.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(2, 0, "Posture", "Difficulty", "DIFICULDADE da postura", "Posture DIFFICULTY", "1.0 normal. 2.0 = a postura aguenta o dobro. 0.5 = quebra com metade.", "1.0 normal. 2.0 = posture lasts twice as long. 0.5 = breaks with half.", 0.2, 10.0, 0.1, 1.0)
@@ -877,6 +878,7 @@ Function ApplyPreset(int tab, int lvl)
 		PV("NpcStamina", "BashMult", 1.7, 1.5, 1.3)
 		PV("NpcStamina", "CreatureSwingPercent", 35.0, 25.0, 18.0)
 		PV("NpcStamina", "CreaturePowerPercent", 60.0, 45.0, 32.0)
+		PV("NpcStamina", "CreatureRegenPercent", 8.0, 5.0, 3.0)
 		PV("PoiseHold", "HeavySeconds", 3.5, 3.0, 2.5)
 		PV("NpcStamina", "BlockPercent", 32.0, 22.0, 14.0)
 		PV("Stamina", "SwingBase", 4.0, 5.0, 6.0)
@@ -1254,13 +1256,14 @@ Event OnPageReset(string a_page)
 	BuildTable(pg)
 	oKind = new int[128]
 	oRef = new int[128]
-	if ModOn()
-		sFlag = OPTION_FLAG_NONE
-	else
-		sFlag = OPTION_FLAG_DISABLED
-	endif
+	sFlag = OPTION_FLAG_NONE
 	SetCursorFillMode(TOP_TO_BOTTOM)
 	sPageNo = pg
+	if !ModOn()
+		; v0.30.0: como no Inpa, com o mod desligado so aparece o interruptor (nada a cinzento)
+		DrawPageOff(pg)
+		return
+	endif
 	if pg == 0
 		DrawPage0()
 	elseif pg == 1
@@ -1288,6 +1291,18 @@ bool Function DrawMode(int tab)
 		AddTextOption(Tr("Values are applied when the menu closes.", "Os valores sao aplicados ao fechar o menu."), "", OPTION_FLAG_DISABLED)
 	endif
 	return man
+EndFunction
+
+Function DrawPageOff(int pg)
+	SetCursorPosition(0)
+	if pg == 0
+		Track(AddToggleOption("<font color=\"#d9b111\">MOD On/Off</font>", false, 0), 1, 0)
+		int li = AddToggleOption(Tr("Language: Portugues (BR)", "Idioma: Portugues (BR)"), IsPT(), 0)
+		Track(li, 7, 0)
+		Track(AddTextOption(Tr("Repair game / prepare to uninstall", "Reparar jogo / Preparar para desinstalar"), Tr("[ Run ]", "[ Executar ]"), 0), 30, 0)
+	else
+		AddTextOption(Tr("The mod is off. Turn it on in the first page.", "O mod esta desligado. Liga-o na primeira pagina."), "", OPTION_FLAG_DISABLED)
+	endif
 EndFunction
 
 Function DrawPage0()
@@ -1377,6 +1392,7 @@ Event OnOptionSelect(int a_option)
 		bool turnOn = !ModOn()
 		SetToggleOptionValue(a_option, turnOn)
 		SetModOn(turnOn)
+		NahIDWinNative.ModActive()	; v0.30.0: a DLL liga ou desliga tudo agora (nao espera pelo proximo ciclo)
 		ForcePageReset()
 	elseif k == 11
 		float mv = 1.0
@@ -1393,8 +1409,12 @@ Event OnOptionSelect(int a_option)
 		NahIDWinNative.IniSetF("Menu", "Language", nv)
 		ForcePageReset()
 	elseif k == 30
+		; v0.30.0: reparar = desligar o mod (a DLL para e repoe tudo) e repor o que e do Papyrus, na hora
+		SetModOn(false)
+		NahIDWinNative.ModActive()
 		SendModEvent("NahIDWin_Repair", "", 0.0)
-		Debug.Notification(Tr("Repair sent. Save the game now, then you can uninstall the mod.", "Reparo enviado. Salve o jogo agora; depois pode desinstalar o mod."))
+		Debug.Notification(Tr("Mod turned off and repaired. You can save and uninstall it now.", "Mod desligado e reparado. Ja pode salvar e desinstalar."))
+		ForcePageReset()
 	elseif k == 10
 		float od = 0.0
 		if r == 3

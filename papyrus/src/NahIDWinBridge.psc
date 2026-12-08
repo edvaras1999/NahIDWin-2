@@ -27,6 +27,8 @@ Event OnInit()
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
 	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
 	RegisterForModEvent("NahIDWin_Mark", "OnNahMark")
+	RegisterForModEvent("NahIDWin_Recover", "OnNahRecover")
+	RegisterForModEvent("NahIDWin_Switch", "OnNahSwitch")
 	RegisterForSleep()
 	RegisterInputs()
 	RegisterForSingleUpdate(0.5)
@@ -65,6 +67,8 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
 	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
 	RegisterForModEvent("NahIDWin_Mark", "OnNahMark")
+	RegisterForModEvent("NahIDWin_Recover", "OnNahRecover")
+	RegisterForModEvent("NahIDWin_Switch", "OnNahSwitch")
 	RegisterForSleep()
 	NahIDWinNative.SetLivesUsed(livesUsed)
 	executing = false
@@ -200,7 +204,7 @@ Function CheckModSwitch()
 		ZeroVanillaCosts()
 	else
 		RestoreVanillaCosts()
-		Game.GetPlayer().SetActorValue("StaminaRateMult", 100.0)
+		DoRestore()
 		lastRegen = -1.0
 	endif
 EndFunction
@@ -416,6 +420,12 @@ EndFunction
 
 ; Botao do MCM "Reparar jogo / Preparar para desinstalar": devolve tudo ao normal e para os ciclos do mod.
 Function OnNahRepair(string eventName, string strArg, float numArg, Form sender)
+	DoRestore()
+	Debug.Notification("NAH-I-D-WIN: jogo reparado / game repaired")
+EndFunction
+
+; v0.30.0: devolve ao normal tudo o que o Papyrus do mod mexeu (velocidade, regeneracao, controlos, Game Settings). Usado ao desligar o mod e no botao de reparar.
+Function DoRestore()
 	Actor pl = Game.GetPlayer()
 	if exhaustedNow
 		NahIDWinNative.ExhaustEnded()
@@ -442,7 +452,6 @@ Function OnNahRepair(string eventName, string strArg, float numArg, Form sender)
 	Game.SetGameSettingFloat("fStaminaAttackWeaponBase", 20.0)
 	Game.SetGameSettingFloat("fStaminaAttackWeaponMult", 1.0)
 	NahIDWinNative.Log("REPAIR: speed, attack speed, stamina regen, GMSTs and controls restored")
-	Debug.Notification("NAH-I-D-WIN: jogo reparado / game repaired")
 EndFunction
 
 ; ---------------- vidas extra do jogador ----------------
@@ -1009,6 +1018,22 @@ float atkCut = 0.0
 
 ; sender = a vitima. numArg = sequencia * 8 + tipo (1..6). strArg = form id do agressor (decimal, pode ser negativo).
 ; v0.29.18: poise quebrado marca o alvo para execucao (feitico poisebreak do Inpa). Nao mexe em velocidade nem em animacao.
+; v0.30.0: a DLL avisa que o NPC devia ja estar de pe (o script que o levantava perdeu-se). Uma vez, sem esperas.
+Function OnNahRecover(string eventName, string strArg, float numArg, Form sender)
+	Actor a = sender as Actor
+	if !a || a.IsDead() || a == Game.GetPlayer() || a.IsInKillMove()
+		return
+	endif
+	NahIDWinNative.OwnAnim(800)
+	a.SetAnimationVariableBool("IsBleedingOut", false)
+	Debug.SendAnimationEvent(a, "BleedoutStop")
+EndFunction
+
+; v0.30.0: o estado ligado/desligado mudou (a DLL ja parou tudo do seu lado): aplica ou repoe o que e do Papyrus, na hora.
+Function OnNahSwitch(string eventName, string strArg, float numArg, Form sender)
+	CheckModSwitch()
+EndFunction
+
 Function OnNahMark(string eventName, string strArg, float numArg, Form sender)
 	Actor a = sender as Actor
 	if !a || a.IsDead() || a == Game.GetPlayer() || a.IsInKillMove()

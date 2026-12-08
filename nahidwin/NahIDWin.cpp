@@ -53,6 +53,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <map>
+#include <vector>
 #include <string>
 #include <math.h>
 #include <string.h>
@@ -63,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.29.19 (menu applied on load, NPC stamina creatures/giants + regen pause, Inpa execution modes, momentum)"
+#define PLUGIN_VERSION_STR	"0.30.0 (one ON/OFF, effects after load, NPC stamina by animation event, regen held by the DLL, recover watchdog, vanilla execution untouched)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -310,6 +311,7 @@ namespace
 		float	creatureSwingPct, creaturePowerPct;						// v0.29.2
 		float	npcPowerMult, npcBashMult, creatureBashPct;
 		int		creatureRegenPauseMs;								// v0.29.19
+		float	creatureRegenPct;									// v0.30.0: depois da pausa regenera so isto (% da estamina maxima por segundo)
 		int		momEnabled, momNpc, momWindowMs, momLevels;
 		float	momCapPlayer, momCapNpc, momPowerInc, momBashInc, momPoiseLoss;
 		int		execLethalAt, fatalFlag;	// v0.29.10
@@ -754,6 +756,8 @@ namespace
 		c.npcBashMult = IniF("NpcStamina", "BashMult", 1.5f);
 		c.creatureRegenPauseMs = IniI("NpcStamina", "CreatureRegenPauseMs", 1500);	// v0.29.19: criaturas e gigantes: a regeneracao de estamina para este tempo depois de atacar/bloquear
 		if(c.creatureRegenPauseMs < 0) c.creatureRegenPauseMs = 0;
+		c.creatureRegenPct = IniF("NpcStamina", "CreatureRegenPercent", 5.0f);
+		if(c.creatureRegenPct < 0.0f) c.creatureRegenPct = 0.0f;
 		// v0.29.19: impeto (momentum): armas pequenas e punhos; cada golpe que acerta dentro da janela sobe um nivel e aumenta o dano de poise e de postura
 		c.momEnabled = IniI("Momentum", "Enabled", 1);
 		c.momNpc = IniI("Momentum", "Npc", 1);
@@ -992,6 +996,7 @@ namespace
 		bool	big;			// v0.29.0: criatura grande (regeneracao do poise/postura mais lenta)
 		int		lockTier;		// v0.29.16: stagger (1-4) em que o poise quebrado fica preso durante o lock (0 = nao preso)
 		UInt32	lockAtk;		// v0.29.16: quem quebrou o poise (direcao do stagger)
+		DWORD	recoverFor;		// v0.30.0: bleedUntil ja tratado pelo vigia de recuperacao (0 = nenhum)
 	};
 	typedef std::map<UInt32, PoiseState> StateMap;
 
@@ -1225,6 +1230,7 @@ namespace
 				}
 			}
 			PoiseState s;
+			s.recoverFor = 0;
 			s.isPl = (id == 0x14);
 			s.cur = maxPoise; s.max = maxPoise; s.lastHit = 0; s.lastTick = now; s.immuneUntil = 0; s.lockUntil = 0; s.protUntil = 0; s.lethalUntil = 0; s.lethalFrom = 0; s.staggerUntil = 0;
 			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.rageUntil = 0; s.rageReadyAt = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big; s.lockTier = 0; s.lockAtk = 0;
@@ -1901,6 +1907,7 @@ namespace
 
 	bool			g_stamBroken = false;
 	bool			g_dataLoaded = false;
+	volatile DWORD	g_settleUntil = 0;	// v0.30.0: depois de carregar um save o mod espera um pouco antes de agir
 	void OnConfigLoaded()
 	{
 		InterlockedIncrement(&g_statGen);	// os stats em cache dependem do INI (armorAV, boss)
@@ -2656,8 +2663,8 @@ namespace
 		if(!g_cfg.momEnabled || !h.attackerIsActor || h.sourceKind != 1 || h.projId) return 1.0f;
 		if(!h.attacker.isPlayer && !g_cfg.momNpc) return 1.0f;
 		const int t = h.weaponType;
-		const bool isSmallWeapon = (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
-		if(!isSmallWeapon) return 1.0f;
+		const bool small = (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
+		if(!small) return 1.0f;
 		const bool blocked = (h.flags & TESHitEvent::kFlag_Blocked) != 0;
 		float poiseFrac = 1.0f;
 		Lock();
@@ -2932,7 +2939,7 @@ namespace
 			firstOn = false; lastOn = on;
 			_MESSAGE("MOD SWITCH: effective state = %s (ini Enabled=%d, Mode %d%s)", on ? "ON" : "OFF", (int)g_cfg.enabled, (int)g_cfg.inpaMode, g_cfg.inpaMode ? ", master = zzzSekiro_MCM_turn of this save" : "");
 		}
-		if(!g_cfg.inpaMode) return;
+		if(!g_cfg.inpaMode || !on) return;
 		static float lastCtl = -99.0f;
 		static bool warned = false;
 		static LONG logged = 0;
@@ -3370,20 +3377,6 @@ namespace
 		if(h.attackerIsActor && !h.attacker.isPlayer && h.sourceKind == 1)
 		{
 			CacheNpcWeapon(h.attackerId, h.weaponWeight, h.weaponType);
-			// golpe forte do NPC: o custo extra (o balanco normal ja foi pago ao iniciar o ataque)
-			if(g_cfg.stamEnabled && g_cfg.npcSwingCharge && (h.flags & TESHitEvent::kFlag_Bash) && !(h.flags & TESHitEvent::kFlag_PowerAttack) && h.attackerActor && g_cfg.npcBashMult > 1.0f)
-				NpcSwingCharge(h.attackerActor, h.attackerId, now, 3);	// v0.29.19: bash de NPC: o extra (x1.5) paga-se quando acerta
-			if(g_cfg.stamEnabled && g_cfg.npcSwingCharge && (h.flags & TESHitEvent::kFlag_PowerAttack) && h.attackerActor && g_cfg.npcPowerMult > 1.0f)
-			{
-				bool paid = false;
-				Lock();
-				{
-					std::map<UInt32, NpcPower>::iterator pw = g_npcPower.find(h.attackerId);
-					if(pw != g_npcPower.end() && pw->second.paid && now - pw->second.paid < 2500) paid = true;
-				}
-				Unlock();
-				if(!paid) NpcSwingCharge(h.attackerActor, h.attackerId, now, 2);
-			}
 		}
 
 		const float mx = ComputeMax(h.victim);
@@ -4193,6 +4186,13 @@ namespace
 				result *= g_cfg.exhAtkDmgMult;	// exhausted player deals less damage
 				why = "exhausted attack";
 			}
+			// v0.30.0: execucao vanilla / VioLens (modos 1, 3 e Inpa original): o golpe que leva o NPC para a vida baixa ou o mata chega ao motor INTACTO.
+			// So assim o jogo (ou o VioLens) decide a animacao de execucao pela vida do alvo; nenhuma reducao nossa (poise, exaustao...) lhe mexe.
+			if(!isPlayer && result > amount && amount < 0.0f && attacker && attacker->formID == 0x14 && (g_cfg.execMode == 1 || g_cfg.execMode == 3 || g_cfg.execMode == 5))
+			{
+				float ec = 0.0f, em = 0.0f;
+				if(ReadAV(self, 24, &ec, &em) && em > 0.0f && ec + amount <= 0.35f * em) { result = amount; why = "vanilla execution (left untouched)"; }
+			}
 			if(isPlayer && attacker && attacker != self) NoteAttackerOfPlayer(attacker->formID, now);
 			if(isPlayer && g_cfg.livesEnabled)
 			{
@@ -4486,6 +4486,23 @@ namespace
 	volatile DWORD g_lastBlockHitAnim = 0;
 	volatile DWORD g_blockUpTick = 0;	// v0.26.1: diagnostic of block lag (button -> animation graph)
 	// Sem objetos com destrutor: pode usar __try.
+	struct NpcSwingEv { UInt32 id; int kind; };
+	std::vector<NpcSwingEv> g_swingEvents;
+	std::map<UInt32, DWORD> g_swingEvLast;
+	void QueueNpcSwing(UInt32 id, int kind)
+	{
+		const DWORD now = GetTickCount();
+		Lock();
+		DWORD & last = g_swingEvLast[id];
+		if(now - last >= 350 && g_swingEvents.size() < 48)
+		{
+			last = now;
+			NpcSwingEv e; e.id = id; e.kind = kind;
+			g_swingEvents.push_back(e);
+		}
+		if(g_swingEvLast.size() > 600) g_swingEvLast.clear();
+		Unlock();
+	}
 	bool ShouldBlockNotify(void * holder, const BSFixedString * evn)
 	{
 		__try
@@ -4532,13 +4549,7 @@ namespace
 				static volatile LONG powLogged = 0;
 				if(g_cfg.diag && powLogged < 40) { InterlockedIncrement(&powLogged); _MESSAGE("power attack input: %s on %08X", evn->data, pid); }
 				if(pid == 0x14) g_powerIntent = pnow;
-				else if(pid != 0)
-				{
-					Lock();
-					if(g_npcPower.size() > 600) g_npcPower.clear();
-					g_npcPower[pid].seen = pnow;
-					Unlock();
-				}
+
 			}
 			// Dupla reacao do parry: o jogo gera o seu blockHitStart (thread principal) e o Inpa manda outro (Papyrus). Com a janela do parry aberta
 			// engolimos so o do jogo; o do Inpa (outra thread) passa sempre, porque o script do Inpa precisa dele.
@@ -4569,6 +4580,19 @@ namespace
 						if(g_cfg.diag && InterlockedIncrement(&heldLogged) <= 12) _MESSAGE("NPC held: swallowed '%s' on %08X", evn->data, hid);
 						return true;
 					}
+				}
+			}
+			// v0.30.0: o custo de estamina do golpe do NPC vem do evento de animacao do proprio ataque (tipo exacto: normal / forte / bash), sem ler estados a cada 60 ms
+			if(!g_ownNotify && g_cfg.stamEnabled && g_cfg.npcSwingCharge && evn && evn->data && holder)
+			{
+				int sk = -1;
+				if(_strnicmp(evn->data, "attackPowerStart", 16) == 0) sk = 1;
+				else if(_strnicmp(evn->data, "attackStart", 11) == 0) sk = 0;
+				else if(_strnicmp(evn->data, "bashPowerStart", 14) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0) sk = 2;
+				if(sk >= 0)
+				{
+					const UInt32 sid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+					if(sid != 0 && sid != 0x14 && ModOn()) QueueNpcSwing(sid, sk);
 				}
 			}
 			const bool brokenNow = g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0;
@@ -4661,7 +4685,7 @@ namespace
 		__try { vtbl = *(void ***)holder; } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 		void * orig = FindNotifyOrig(vtbl);
 		if(!orig) return false;
-		if(ShouldBlockNotify(holder, evn)) return true;
+		if(ModOn() && ShouldBlockNotify(holder, evn)) return true;	// v0.30.0: desligado = o gancho so repassa
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		NoteBlockResend(holder, evn);
@@ -4700,6 +4724,12 @@ namespace
 	// ------------------------------------------------------------------ dificuldade do jogo (vida estilo Sekiro)
 	SettingCollectionMap ** g_gmstColl = (SettingCollectionMap **)0x012E7164;
 
+	// v0.30.0: o valor original de cada Game Setting que o mod muda fica guardado na 1a escrita; ao desligar o mod voltam todos de uma vez
+	std::map<std::string, float> g_gmstOrig;
+	void RememberGmst(const char * name, float v)
+	{
+		if(g_gmstOrig.find(name) == g_gmstOrig.end()) g_gmstOrig[name] = v;
+	}
 	bool SetGMSTFloat(const char * name, float value)
 	{
 		__try
@@ -4708,6 +4738,7 @@ namespace
 			if(!c) return false;
 			Setting * st = c->items.Get(name);
 			if(!st || !st->name || st->name[0] != 'f') return false;
+			RememberGmst(name, st->data.f32);
 			st->data.f32 = value;
 			return true;
 		}
@@ -4719,7 +4750,7 @@ namespace
 
 	void ApplyHealthGMST()
 	{
-		if(!g_cfg.healthEnabled || !g_dataLoaded) return;
+		if(!g_cfg.healthEnabled || !g_dataLoaded || !ModOn()) return;
 		static const char * toPC[6] = { "fDiffMultHPToPCVE", "fDiffMultHPToPCE", "fDiffMultHPToPCN", "fDiffMultHPToPCH", "fDiffMultHPToPCVH", "fDiffMultHPToPCL" };
 		static const char * byPC[6] = { "fDiffMultHPByPCVE", "fDiffMultHPByPCE", "fDiffMultHPByPCN", "fDiffMultHPByPCH", "fDiffMultHPByPCVH", "fDiffMultHPByPCL" };
 		int ok = 0;
@@ -4733,9 +4764,30 @@ namespace
 
 	// v0.29.9: resistencias e bloqueio (antes so o Papyrus mexia nestes game settings, e so ao mexer no menu). Agora a DLL aplica-os ao carregar o jogo e
 	// sempre que o .ini muda; o teto do bloqueio (fBlockMax, 0.8 no jogo) tambem e uma opcao: sem subi-lo, a base do escudo/arma a 1.0 nunca passa de 80%.
+	bool WriteGMSTRaw(const char * name, float v)
+	{
+		__try
+		{
+			SettingCollectionMap * c = *g_gmstColl;
+			if(!c) return false;
+			Setting * st = c->items.Get(name);
+			if(!st || !st->name || st->name[0] != 'f') return false;
+			st->data.f32 = v;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	void RestoreAllGMST()
+	{
+		int n = 0;
+		for(std::map<std::string, float>::iterator it = g_gmstOrig.begin(); it != g_gmstOrig.end(); ++it)
+			if(WriteGMSTRaw(it->first.c_str(), it->second)) n++;
+		_MESSAGE("mod off: %d game settings restored to the game's own values", n);
+	}
+
 	void ApplyResistGMST()
 	{
-		if(!g_dataLoaded) return;
+		if(!g_dataLoaded || !ModOn()) return;
 		struct Row { const char * name; float v; };
 		const Row rows[5] = {
 			{ "fPlayerMaxResistance", g_cfg.resMaxRes }, { "fMaxArmorRating", g_cfg.resMaxArmor },
@@ -4954,30 +5006,35 @@ namespace
 		__except(EXCEPTION_EXECUTE_HANDLER) { m = 1.0f; }
 		return m;
 	}
-	// v0.29.19: criaturas e gigantes: a regeneracao de estamina para depois de atacar/bloquear. A DLL repoe o valor pago a cada ~60 ms (sem Papyrus).
-	struct RegenHold { DWORD until; float level; };
+	// v0.30.0: criaturas e gigantes: depois de atacar/bloquear a estamina nao regenera durante a pausa e depois regenera so a CreatureRegenPercent (% da maxima por segundo).
+	// A DLL guarda um "teto" por actor e, a cada imagem, devolve ao teto o que o motor regenerou a mais (sem Papyrus). Fora de combate (4 s sem ataque) larga-o.
+	struct RegenHold { DWORD pauseUntil; DWORD lastSeen; DWORD lastT; float level; };
 	std::map<UInt32, RegenHold> g_regenHold;
 	void NoteRegenHold(Actor * a, UInt32 id, DWORD now, float level)
 	{
 		if(!a || g_cfg.creatureRegenPauseMs <= 0) return;
 		Lock();
 		if(g_regenHold.size() > 200) g_regenHold.clear();
-		RegenHold & r = g_regenHold[id];
-		r.until = now + (DWORD)g_cfg.creatureRegenPauseMs;
-		r.level = level;
+		std::map<UInt32, RegenHold>::iterator f = g_regenHold.find(id);
+		if(f == g_regenHold.end())
+		{
+			RegenHold r; r.lastT = now; r.level = level; r.pauseUntil = 0; r.lastSeen = now;
+			f = g_regenHold.insert(std::make_pair(id, r)).first;
+		}
+		f->second.pauseUntil = now + (DWORD)g_cfg.creatureRegenPauseMs;
+		f->second.lastSeen = now;
+		f->second.level = level;
 		Unlock();
 	}
 	void TickRegenHold(DWORD now)
 	{
-		static DWORD last = 0;
-		if(g_regenHold.empty() || now - last < 60) return;
-		last = now;
-		UInt32 ids[64]; float lv[64]; int n = 0;
+		if(g_regenHold.empty()) return;
+		UInt32 ids[64]; RegenHold rh[64]; int n = 0;
 		Lock();
 		for(std::map<UInt32, RegenHold>::iterator it = g_regenHold.begin(); it != g_regenHold.end(); )
 		{
-			if((LONG)(now - it->second.until) >= 0) { g_regenHold.erase(it++); continue; }
-			if(n < 64) { ids[n] = it->first; lv[n] = it->second.level; n++; }
+			if((LONG)(now - it->second.lastSeen) > 4000) { g_regenHold.erase(it++); continue; }
+			if(n < 64) { ids[n] = it->first; rh[n] = it->second; n++; }
 			++it;
 		}
 		Unlock();
@@ -4987,17 +5044,25 @@ namespace
 			if(!a) continue;
 			float c = 0.0f, m = 0.0f;
 			if(!ReadAV(a, 26, &c, &m) || m <= 0.0f) continue;
-			float nl = lv[i];
-			if(c > lv[i] + 0.3f)
+			float dt = (float)(now - rh[i].lastT) / 1000.0f;
+			if(dt < 0.0f || dt > 0.5f) dt = 0.0f;
+			float lv = rh[i].level;
+			if((LONG)(now - rh[i].pauseUntil) >= 0) { lv += m * g_cfg.creatureRegenPct / 100.0f * dt; if(lv > m) lv = m; }	// acabou a pausa: sobe devagar
+			if(c < lv - 0.3f) lv = c;												// gastou mais: o teto desce com ele
+			else if(c > lv + 0.3f)
 			{
-				if(c - lv[i] > 0.08f * m) nl = c;	// subida grande (pocao, efeito): aceita
-				else { RestoreAV(a, 26, lv[i] - c); nl = lv[i]; }
+				if(c - lv > 0.5f * m) lv = c;										// subida enorme (pocao, efeito): aceita
+				else RestoreAV(a, 26, lv - c);										// o motor regenerou a mais: devolve ao teto
 			}
-			else nl = c;	// gastou mais: o novo nivel e o actual
-			if(nl != lv[i]) { Lock(); std::map<UInt32, RegenHold>::iterator f = g_regenHold.find(ids[i]); if(f != g_regenHold.end()) f->second.level = nl; Unlock(); }
+			Lock();
+			{
+				std::map<UInt32, RegenHold>::iterator f = g_regenHold.find(ids[i]);
+				if(f != g_regenHold.end()) { f->second.level = lv; f->second.lastT = now; }
+			}
+			Unlock();
 		}
 	}
-	// kind: 0 = inicio de golpe normal, 1 = inicio de golpe forte, 2 = extra do golpe forte (acertou sem pagar no inicio), 3 = extra do bash (acertou)
+	// v0.30.0: kind vem do evento de animacao do proprio NPC no inicio do ataque: 0 = golpe normal, 1 = golpe forte, 2 = bash
 	void NpcSwingCharge(Actor * a, UInt32 id, DWORD now, int kind)
 	{
 		float w = 10.0f; int t = 1;
@@ -5027,10 +5092,7 @@ namespace
 		if(bigGroup && g_cfg.creatureSwingPct > 0.0f)
 		{
 			const float nP = g_cfg.creatureSwingPct, pP = (g_cfg.creaturePowerPct > 0.0f) ? g_cfg.creaturePowerPct : nP;
-			float pct = nP;
-			if(kind == 1) pct = pP;
-			else if(kind == 2) pct = (pP > nP) ? pP - nP : 0.0f;
-			else if(kind == 3) pct = 0.0f;	// bash de criatura/gigante = golpe normal (ja pago)
+			const float pct = (kind == 1) ? pP : nP;	// bash de criatura/gigante = golpe normal
 			cost = m * pct / 100.0f;
 		}
 		else
@@ -5044,8 +5106,7 @@ namespace
 			}
 			float f = 1.0f;
 			if(kind == 1) f = g_cfg.npcPowerMult;
-			else if(kind == 2) f = g_cfg.npcPowerMult - 1.0f;
-			else if(kind == 3) f = g_cfg.npcBashMult - 1.0f;
+			else if(kind == 2) f = g_cfg.npcBashMult;
 			if(f < 0.0f) f = 0.0f;
 			cost *= f;
 		}
@@ -5237,10 +5298,9 @@ namespace
 	void TickNpcSwings(DWORD now)
 	{
 		static DWORD last = 0;
-		const bool charge = g_cfg.stamEnabled && g_cfg.npcSwingCharge;
-		if((!charge && !g_cfg.npcGuardRules) || now - last < 60) return;
+		if(!g_cfg.npcGuardRules || now - last < 60) return;	// v0.30.0: so serve a regra "NPC ocupado nao bloqueia"; o custo vem dos eventos (TickNpcSwingEvents)
 		last = now;
-		if(charge && g_cfg.npcScanMs > 0)
+		if(g_cfg.npcScanMs > 0)
 		{
 			static DWORD lastScan = 0;
 			if(now - lastScan >= (DWORD)g_cfg.npcScanMs)
@@ -5274,22 +5334,102 @@ namespace
 				if(g_npcAtkPrev.size() > 600) g_npcAtkPrev.clear();
 			}
 			Unlock();
-			if(start && charge)
-			{
-				Actor * a = ActorFromFormId(ids[i]);
-				if(a)
-				{
-					int kind = 0;
-					Lock();
-					{
-						std::map<UInt32, NpcPower>::iterator pw = g_npcPower.find(ids[i]);
-						if(pw != g_npcPower.end() && pw->second.seen && now - pw->second.seen < 1500) { kind = 1; pw->second.paid = now; pw->second.seen = 0; }
-					}
-					Unlock();
-					NpcSwingCharge(a, ids[i], now, kind);
-				}
-			}
+			(void)start;
 		}
+	}
+
+	// v0.30.0: paga o golpe dos NPC que os eventos de animacao anunciaram (corre no ciclo do mod, nao na thread da animacao)
+	bool NpcSwingEligible(Actor * a, PlayerCharacter * pc);
+	void TickNpcSwingEvents(DWORD now)
+	{
+		if(g_swingEvents.empty()) return;
+		NpcSwingEv ev[48]; int n = 0;
+		Lock();
+		for(size_t i = 0; i < g_swingEvents.size() && n < 48; i++) ev[n++] = g_swingEvents[i];
+		g_swingEvents.clear();
+		Unlock();
+		PlayerCharacter * pc = Engine::Player();
+		for(int i = 0; i < n; i++)
+		{
+			Actor * a = ActorFromFormId(ev[i].id);
+			if(!a || !pc) continue;
+			const bool ok = NpcSwingEligible(a, pc);
+			if(ok) NpcSwingCharge(a, ev[i].id, now, ev[i].kind);
+		}
+	}
+
+	// v0.30.0: vigia de recuperacao. Se o NPC devia ter levantado do bleedout ha mais de 1,5 s (o script que o levantava perdeu-se: save, carga, Papyrus lento)
+	// a DLL pede ao Papyrus uma unica vez que o levante. Evita o NPC parado sem atacar ate levar outro stagger.
+	bool ActorAliveSafe(Actor * a)
+	{
+		__try { return Engine::LifeState(a) == 0; } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	bool NpcSwingEligible(Actor * a, PlayerCharacter * pc)
+	{
+		__try
+		{
+			const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
+			return !(a->flags1 & Actor::kFlags_IsPlayerTeammate) && Engine::LifeState(a) == 0 && dx * dx + dy * dy <= g_cfg.npcSwingRange * g_cfg.npcSwingRange;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	void SendSimpleEvent(const char * name, float num, TESForm * form)
+	{
+		EventDispatcher<PoiseModEvent> * d = NULL;
+		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+		if(!d) return;
+		PoiseModEvent evn(name, "", num, form);
+		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
+	}
+	void TickRecover(DWORD now)
+	{
+		static DWORD last = 0;
+		if(now - last < 300) return;
+		last = now;
+		UInt32 ids[16]; int n = 0;
+		Lock();
+		for(StateMap::iterator it = g_states.begin(); it != g_states.end() && n < 16; ++it)
+		{
+			if(it->first == 0x14) continue;
+			PoiseState & st = it->second;
+			if(st.bleedUntil && st.recoverFor != st.bleedUntil && (LONG)(now - (st.bleedUntil + 1500)) >= 0) { st.recoverFor = st.bleedUntil; ids[n++] = it->first; }
+		}
+		Unlock();
+		for(int i = 0; i < n; i++)
+		{
+			Actor * a = ActorFromFormId(ids[i]);
+			if(!a) continue;
+			if(!ActorAliveSafe(a)) continue;
+			static volatile LONG rl = 0;
+			if(g_cfg.diag && rl < 12) { InterlockedIncrement(&rl); _MESSAGE("recover watchdog: %08X should be standing, asking the bridge to stand it up", ids[i]); }
+			SendSimpleEvent("NahIDWin_Recover", 0.0f, (TESForm *)a);
+		}
+	}
+
+	// v0.30.0: interruptor unico. Quando o estado efectivo muda (menu, Inpa, save novo) a DLL liga ou desliga TUDO de uma vez, sem precisar de gravar e carregar.
+	volatile LONG g_modLast = -1;
+	void ModOffCleanup()
+	{
+		ClearStates("mod off");
+		Lock();
+		g_regenHold.clear(); g_mom.clear(); g_swingEvents.clear(); g_swingEvLast.clear(); g_npcAtkPrev.clear(); g_npcAtkEnd.clear(); g_lockJobs.clear();
+		Unlock();
+		FlushBars(GetTickCount());
+		RestoreAllGMST();
+	}
+	void ModSwitchTick(DWORD now)
+	{
+		if(!g_dataLoaded || !g_settleUntil || (LONG)(now - g_settleUntil) < 0) return;	// so depois de carregar um save e de ele assentar
+		const LONG cur = ModOn() ? 1 : 0;
+		if(InterlockedExchange(&g_modLast, cur) == cur) return;
+		_MESSAGE("MOD SWITCH: %s (everything is %s now)", cur ? "ON" : "OFF", cur ? "applied" : "restored and stopped");
+		if(cur)
+		{
+			ApplyHealthGMST(); ApplyResistGMST(); ApplyStaminaGMST();
+			g_regenResend = 1;
+		}
+		else ModOffCleanup();
+		SendSimpleEvent("NahIDWin_Switch", (float)cur, (TESForm *)Engine::Player());
 	}
 
 	// ---- v0.29.2: execucao pelo modo do menu. Gigantes/chefes/dragoes: dano grande quando o jogador acerta. Sem relogio: nada acontece sem um golpe do jogador. ----
@@ -5483,6 +5623,8 @@ namespace
 	void OnInput(InputEvent * first)
 	{
 		FlushBars(GetTickCount());	// limpa as barras quando o TrueHUD deixou de as mostrar
+		ModSwitchTick(GetTickCount());
+		if(!ModOn()) return;		// v0.30.0: mod desligado = nao le teclas nem escreve no log
 		InputStringHolder * strings = InputStringHolder::GetSingleton();
 		for(InputEvent * ev = first; ev; ev = ev->next)
 		{
@@ -5809,7 +5951,7 @@ namespace
 		if(g_cfg.regenEnabled && inCombat && g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f) return g_cfg.classRegenCombat[cls];
 		return base;
 	}
-	bool N_ModActive(StaticFunctionTag *) { return ModOn(); }
+	bool N_ModActive(StaticFunctionTag *) { ModSwitchTick(GetTickCount()); return ModOn(); }
 	// v0.29.9: o plugin (esp/esm) esta na lista de carregados? (o MCM mostra se o VioLens foi detectado)
 	bool N_ModLoaded(StaticFunctionTag *, BSFixedString name)
 	{
@@ -6343,7 +6485,8 @@ namespace
 	void FillHudData(GFxValue * o)
 	{
 		const DWORD now = GetTickCount();
-		const bool ready = g_cfg.wEnabled && g_dataLoaded && Engine::Player() && !AnyMenuOpen();
+		ModSwitchTick(now);
+		const bool ready = ModOn() && g_cfg.wEnabled && g_dataLoaded && Engine::Player() && !AnyMenuOpen() && (LONG)(now - g_settleUntil) >= 0;
 		PutBool(o, "ready", ready);
 		if(!ready) return;
 		MaybeReloadConfig(now);	// v0.26.2: o MCM grava o .ini sem recarregar; aqui a DLL repara e recarrega uma vez
@@ -6358,7 +6501,9 @@ namespace
 			TickLockJobs(now);
 			TickBlockResend(now);
 			TickNpcSwings(now);
+			TickNpcSwingEvents(now);
 			TickRegenHold(now);
+			TickRecover(now);
 			TickParryCap(now);
 			TickBlockReact(now);
 			TickPerilous(now);
@@ -6540,19 +6685,16 @@ namespace
 				InstallHudSink();
 				InstallHealthHook();
 				InstallHitHook();
-				ApplyHealthGMST();
-				ApplyResistGMST();
-				ApplyStaminaGMST();
-				TryHud();
+				TryHud();	// v0.30.0: os Game Settings so se aplicam depois de carregar um save (e so com o mod ligado)
 				break;
 
 			case SKSEMessagingInterface::kMessage_NewGame:
 			case SKSEMessagingInterface::kMessage_PostLoadGame:
 				ClearStates(message->type == SKSEMessagingInterface::kMessage_NewGame ? "new game" : "load game");
+				g_settleUntil = GetTickCount() + 3000;	// v0.30.0: durante 3 s depois de carregar o mod nao faz nada
+				InterlockedExchange(&g_modLast, -1);		// e o estado ligado/desligado do save novo volta a ser avaliado
 				if(Engine::Player()) EnsureNotifyHook((TESObjectREFR *)Engine::Player());
-				ApplyHealthGMST();
-				ApplyResistGMST();
-				DumpVtable();
+				DumpVtable();	// v0.30.0: os Game Settings so se aplicam quando o save assentou (ModSwitchTick), nao aqui
 				SendLoadEvent();
 				break;
 
