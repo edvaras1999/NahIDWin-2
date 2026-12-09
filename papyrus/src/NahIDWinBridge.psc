@@ -310,6 +310,7 @@ Event OnUpdate()
 		RegisterForSingleUpdate(loopIdle)
 		return
 	endif
+	CalmCleanup()
 	; v0.29.12: a regeneracao e a exaustao sao decididas pela DLL (evento NahIDWin_Regen); o ciclo so vigia controles, imunidade e interruptor
 	ControlsWatchdog()
 	; v0.29.11: sem combate nem exaustao ha 20 s o ciclo passa a 10 s (repouso). Qualquer evento de combate acorda-o logo (WakeLoop).
@@ -329,6 +330,27 @@ Event OnUpdate()
 		endif
 	endif
 EndEvent
+
+; v0.32.0: feiticos e perk dados aos NPCs saem quando o combate do jogador acaba (6 s sem combate). So o jogador os mantem.
+float calmSince = -1.0
+Function CalmCleanup()
+	if givenCount <= 0
+		calmSince = -1.0
+		return
+	endif
+	float t = Utility.GetCurrentRealTime()
+	if Game.GetPlayer().IsInCombat()
+		calmSince = -1.0
+		return
+	endif
+	if calmSince < 0.0
+		calmSince = t
+	elseif t - calmSince >= 6.0
+		int n = StripNpcs()
+		calmSince = -1.0
+		NahIDWinNative.Log("combat ended: spells and perk removed from " + n + " NPCs")
+	endif
+EndFunction
 
 float idleSince = 0.0
 bool deepIdle = false
@@ -461,6 +483,10 @@ Function DoRestore()
 	ctrlHeld = false
 	Game.SetGameSettingFloat("fStaminaAttackWeaponBase", 20.0)
 	Game.SetGameSettingFloat("fStaminaAttackWeaponMult", 1.0)
+	; v0.32.0: limpeza geral do jogador (o que o Inpa fazia no botao de limpar, mas em silencio): nada de essencial, bleedout ou morte adiada presos no save
+	pl.GetActorBase().SetEssential(false)
+	pl.SetNoBleedoutRecovery(false)
+	pl.EndDeferredKill()
 	lastStripped = StripNpcs()
 	NahIDWinNative.Log("REPAIR: speed, attack speed, stamina regen, GMSTs and controls restored; NPCs cleaned: " + lastStripped)
 EndFunction
@@ -1331,6 +1357,7 @@ EndFunction
 ; v0.31.0: lista de NPCs a quem o mod deu feiticos e perk (fica no save). Ao desligar, reparar ou desinstalar, tudo isto sai de todos eles.
 Actor[] givenNpcs
 int givenPos = 0
+int givenCount = 0
 
 Function NoteGiven(Actor a)
 	if !givenNpcs
@@ -1345,6 +1372,7 @@ Function NoteGiven(Actor a)
 		i += 1
 	endwhile
 	givenNpcs[givenPos] = a
+	givenCount += 1
 	givenPos += 1
 	if givenPos >= 128
 		givenPos = 0
@@ -1381,5 +1409,6 @@ int Function StripNpcs()
 		i += 1
 	endwhile
 	givenPos = 0
+	givenCount = 0
 	return n
 EndFunction

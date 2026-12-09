@@ -577,10 +577,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 27 && buildTab == tab
+	if count > 0 && tableRev == 28 && buildTab == tab
 		return
 	endif
-	tableRev = 27
+	tableRev = 28
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -795,10 +795,28 @@ Function BuildTable(int tab)
 	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
 	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
-	AddSetting(22, 1, "Momentum", "Enabled", "Impeto (armas pequenas e punhos)", "Momentum (small weapons and fists)", "Cada golpe que acerta dentro da janela sobe um nivel e aumenta o dano de poise e de postura, ate um teto. Perde-se com o tempo ou ao levar stagger. Armas pesadas nao ganham.", "Each hit that lands inside the window adds a level and raises poise and posture damage up to a cap. Lost with time or when staggered. Heavy weapons do not gain.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(22, 1, "Momentum", "Npc", "Impeto tambem nos NPCs", "Momentum also for NPCs", "Os NPCs com adaga ou punhos tambem ganham impeto.", "NPCs with daggers or fists gain momentum too.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(22, 0, "Momentum", "PlayerCap", "Teto do impeto - jogador (x)", "Momentum cap - player (x)", "Multiplicador maximo do dano de poise/postura.", "Maximum poise/posture damage multiplier.", 1.0, 4.0, 0.1, 2.0)
-	AddSetting(22, 0, "Momentum", "NpcCap", "Teto do impeto - NPCs (x)", "Momentum cap - NPCs (x)", "Multiplicador maximo para NPCs (muda com a dificuldade).", "Maximum multiplier for NPCs (changes with difficulty).", 1.0, 4.0, 0.1, 2.0)
+	AddSetting(22, 1, "Momentum", "Enabled", "Impeto (combo do jogador)", "Momentum (player combo)", "Cada golpe que acerta dentro da janela sobe um nivel do combo: quanto mais alto, mais dano de poise, de postura e de arma, ate um teto. Perde-se com o tempo ou ao levar stagger.", "Each hit that lands inside the window raises the combo one level: the higher it is, the more poise, posture and weapon damage, up to a cap. Lost with time or when staggered.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(22, 1, "Momentum", "AllWeapons", "Impeto com todas as armas", "Momentum with all weapons", "Ligado: qualquer arma ganha combo. Desligado: so armas pequenas e punhos.", "On: every weapon gains combo. Off: small weapons and fists only.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(22, 0, "Momentum", "PlayerCap", "Teto do combo - poise e postura (x)", "Combo cap - poise and posture (x)", "Multiplicador maximo do dano de poise/postura no nivel mais alto.", "Maximum poise/posture damage multiplier at the top level.", 1.0, 4.0, 0.1, 2.0)
+	AddSetting(22, 0, "Momentum", "DamagePercent", "Teto do combo - dano da arma (+%)", "Combo cap - weapon damage (+%)", "Dano normal extra no nivel mais alto do combo. 0 = so poise e postura.", "Extra normal damage at the top combo level. 0 = poise and posture only.", 0.0, 100.0, 5.0, 30.0)
+	AddSetting(23, 0, "ActorClass", "UndeadPoise", "Poise: Mortos-vivos (draugr, esqueletos) (x)", "Poise: Undead (draugr, skeletons) (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.0)
+	AddSetting(23, 0, "ActorClass", "SmallBeastPoise", "Poise: Animais pequenos (aranhas, skeevers) (x)", "Poise: Small animals (spiders, skeevers) (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 0.6)
+	AddSetting(23, 0, "ActorClass", "BeastPoise", "Poise: Animais (lobos, ursos, sabre-cats) (x)", "Poise: Animals (wolves, bears, sabre cats) (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.0)
+	AddSetting(23, 0, "ActorClass", "ConstructPoise", "Poise: Constructos anoes (x)", "Poise: Dwarven constructs (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.3)
+	AddSetting(23, 0, "ActorClass", "DaedraPoise", "Poise: Daedra e espiritos (x)", "Poise: Daedra and spirits (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.2)
+	AddSetting(23, 0, "ActorClass", "DragonPoise", "Poise: Dragoes (x)", "Poise: Dragons (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "UndeadPosture", "Postura: Mortos-vivos (draugr, esqueletos) (x)", "Posture: Undead (draugr, skeletons) (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "UndeadAttack", "Dano de poise/postura: Mortos-vivos (draugr, esqueletos) (x)", "Poise/posture damage: Undead (draugr, skeletons) (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "SmallBeastPosture", "Postura: Animais pequenos (aranhas, skeevers) (x)", "Posture: Small animals (spiders, skeevers) (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 0.6)
+	AddSetting(24, 0, "ActorClass", "SmallBeastAttack", "Dano de poise/postura: Animais pequenos (aranhas, skeevers) (x)", "Poise/posture damage: Small animals (spiders, skeevers) (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "BeastPosture", "Postura: Animais (lobos, ursos, sabre-cats) (x)", "Posture: Animals (wolves, bears, sabre cats) (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "BeastAttack", "Dano de poise/postura: Animais (lobos, ursos, sabre-cats) (x)", "Poise/posture damage: Animals (wolves, bears, sabre cats) (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "ConstructPosture", "Postura: Constructos anoes (x)", "Posture: Dwarven constructs (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 1.3)
+	AddSetting(24, 0, "ActorClass", "ConstructAttack", "Dano de poise/postura: Constructos anoes (x)", "Poise/posture damage: Dwarven constructs (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "DaedraPosture", "Postura: Daedra e espiritos (x)", "Posture: Daedra and spirits (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 1.2)
+	AddSetting(24, 0, "ActorClass", "DaedraAttack", "Dano de poise/postura: Daedra e espiritos (x)", "Poise/posture damage: Daedra and spirits (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "DragonPosture", "Postura: Dragoes (x)", "Posture: Dragons (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 1.0)
+	AddSetting(24, 0, "ActorClass", "DragonAttack", "Dano de poise/postura: Dragoes (x)", "Poise/posture damage: Dragons (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
 	AddSetting(22, 0, "Momentum", "WindowSeconds", "Janela entre golpes (s)", "Window between hits (s)", "Sem acertar durante este tempo o impeto desce a zero.", "Without landing a hit for this long the momentum drops to zero.", 0.4, 4.0, 0.1, 1.2)
 	AddSetting(22, 0, "Momentum", "Levels", "Niveis ate ao teto", "Levels to the cap", "Quantos niveis para chegar ao teto. Golpe forte conta 1.5 e bash 1.2.", "How many levels to reach the cap. A power attack counts 1.5 and a bash 1.2.", 2.0, 10.0, 1.0, 5.0)
 	AddSetting(22, 0, "Momentum", "LosePoisePercent", "Perde o impeto com poise abaixo de (%)", "Lose momentum with poise below (%)", "Se o poise de quem ataca cair abaixo disto, o impeto perde-se.", "If the attacker's poise falls below this, the momentum is lost.", 0.0, 100.0, 5.0, 50.0)
@@ -816,7 +834,7 @@ int Function TabOfBlk(int b)
 		return 0
 	elseif b == 4 || b == 5 || b == 8 || b == 9
 		return 1
-	elseif b == 1 || b == 2 || b == 22
+	elseif b == 1 || b == 2 || b == 22 || b == 23 || b == 24
 		return 2
 	elseif b == 7 || b == 12 || b == 17 || b == 18 || b == 19
 		return 3
@@ -1197,7 +1215,7 @@ EndFunction
 Function DrawBlock(int blk, string en, string pt)
 	; cabecalho retratil: clicar abre ou fecha o bloco (estado guardado no .ini, seccao MenuOpen)
 	float openDef = 0.0
-	if blk == 3 || blk == 21
+	if blk == 3 || blk == 21 || blk == 23
 		openDef = 1.0
 	endif
 	bool isOpen = NahIDWinNative.IniGetF("MenuOpen", "B" + blk, openDef) > 0.5
@@ -1391,7 +1409,9 @@ Function DrawPage2()
 	DrawBlock(1, "Poise", "Poise")
 	SetCursorPosition(1)
 	DrawBlock(2, "Posture", "Postura")
-	DrawBlock(22, "Momentum", "Impeto")
+	DrawBlock(22, "Momentum (combo)", "Impeto (combo)")
+	DrawBlock(23, "Actor types", "Tipos de ator")
+	DrawBlock(24, "Actor types - advanced", "Tipos de ator - avancado")
 EndFunction
 
 Function DrawPage3()

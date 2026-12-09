@@ -31,3 +31,6 @@ bool Function IsInCombat() native
 bool Function PlayIdleWithTarget(Idle akIdle, ObjectReference akTarget) native
 Function AddPerk(Perk akPerk) native
 Function RemovePerk(Perk akPerk) native
+
+Function SetNoBleedoutRecovery(bool abAllowed) native
+Function EndDeferredKill() native

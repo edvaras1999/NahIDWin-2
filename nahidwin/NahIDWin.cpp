@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.31.0 (execution tied to posture break, execute key on Activate, NPC spells and perks removed when off)"
+#define PLUGIN_VERSION_STR	"0.32.0 (actor types, player combo momentum with weapon damage, general cleanup, NPC spells removed after combat)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -327,6 +327,9 @@ namespace
 		int		holdStyle, holdMarkExec, playerPostureBleed;	// v0.29.17: 0 stun (stagger do tamanho da arma + imobilizado), 1 bleedout; marca de execucao; reacao do jogador
 		float	holdHeavySeconds;			// execucao garantida (evento para o Papyrus); gigantes/dragoes: matar
 		float	bossPoiseMult, bossPostureMult, bigPoiseMult, bigPostureMult;
+		float	clsPoise[8], clsPosture[8], clsAtk[8];	// v0.32.0: classe do ator (0 humanoide, 1 morto-vivo, 2 animal pequeno, 3 animal, 4 gigante/troll, 5 dragao, 6 constructo, 7 daedra/espirito)
+		int		momAll;
+		float	momDmgPct;
 		char	supAnim[48];						// evento de animacao ao ativar o Supremo (vazio = nenhum)
 		int		livesEssential;	// 1 = metodo do SkyTweak: jogador essencial enquanto ha vidas (bleedout verdadeiro do jogo)
 		int		bossEnabled, bossLevelMargin;
@@ -766,7 +769,9 @@ namespace
 		if(c.creatureRegenPct < 0.0f) c.creatureRegenPct = 0.0f;
 		// v0.29.19: impeto (momentum): armas pequenas e punhos; cada golpe que acerta dentro da janela sobe um nivel e aumenta o dano de poise e de postura
 		c.momEnabled = IniI("Momentum", "Enabled", 1);
-		c.momNpc = IniI("Momentum", "Npc", 1);
+		c.momNpc = IniI("Momentum", "Npc", 0);
+		c.momAll = IniI("Momentum", "AllWeapons", 1);
+		c.momDmgPct = IniF("Momentum", "DamagePercent", 30.0f) / 100.0f;
 		c.momWindowMs = (int)(IniF("Momentum", "WindowSeconds", 1.2f) * 1000.0f);
 		c.momLevels = IniI("Momentum", "Levels", 5);
 		if(c.momLevels < 1) c.momLevels = 1;
@@ -786,6 +791,18 @@ namespace
 		c.bossPostureMult = IniF("Bosses", "PostureMult", 1.5f);
 		c.bigPoiseMult	= IniF("BigCreatures", "PoiseMult", 1.5f);
 		c.bigPostureMult = IniF("BigCreatures", "PostureMult", 1.5f);
+		{
+			static const char * const cn[8] = {"Humanoid","Undead","SmallBeast","Beast","Giant","Dragon","Construct","Daedra"};
+			static const float dp[8] = {1.0f,1.0f,0.6f,1.0f,1.0f,1.0f,1.3f,1.2f};
+			static const float da[8] = {1.0f,1.0f,1.0f,1.0f,1.0f,1.0f,1.0f,1.0f};
+			for(int i = 0; i < 8; i++)
+			{
+				char k[48];
+				sprintf_s(k, "%sPoise", cn[i]);	c.clsPoise[i]	= IniF("ActorClass", k, dp[i]);
+				sprintf_s(k, "%sPosture", cn[i]);	c.clsPosture[i]	= IniF("ActorClass", k, dp[i]);
+				sprintf_s(k, "%sAttack", cn[i]);	c.clsAtk[i]	= IniF("ActorClass", k, da[i]);
+			}
+		}
 		GetPrivateProfileStringA("Supreme", "ActivationAnim", "shoutStart", c.supAnim, sizeof(c.supAnim), g_iniPath);
 		c.bossEnabled	= IniI("Bosses", "Enabled", 1);
 		c.bossLevelMargin	= IniI("Bosses", "LevelMargin", 7);
@@ -1267,6 +1284,7 @@ namespace
 		bool	boss;
 		int		level;
 		float	raceMult;	// v0.29.16: multiplicador de poise da raca (orc...)
+		int		cls;		// v0.32.0: classe do ator
 	};
 
 	// ---- v0.25.4: lista de bosses ([BossList] no INI, mesmo formato do TrueHUD: NPC=Plugin.esm:0xID, Race=..., NPCBlacklist=...)
@@ -1357,7 +1375,7 @@ namespace
 	}
 	// ---- v0.27.0: cache dos stats por ator. O que quase nao muda (massa, desarmado, vida maxima, armadura, nivel, boss) e lido
 	// do jogo uma vez e reutilizado durante 1 s; a vida atual e o estado de vida continuam a ser lidos sempre.
-	struct StatCache { DWORD at; LONG gen; float mass, unarmed, armor, hpMax; int level; bool boss; float raceMult; };
+	struct StatCache { DWORD at; LONG gen; float mass, unarmed, armor, hpMax; int level; bool boss; float raceMult; int cls; };
 	std::map<UInt32, StatCache> g_statCache;
 	volatile LONG g_statGen = 1;
 	volatile LONG g_statHits = 0, g_statMiss = 0, g_wtHits = 0, g_wtMiss = 0, g_srcHits = 0;
@@ -1384,6 +1402,23 @@ namespace
 		g_statCache.clear();
 		Unlock();
 	}
+	// v0.32.0: classe do ator pelo nome da raca (como ja se faz com o orc) e, em ultimo caso, pela massa. Sem objetos com destrutor.
+	bool NameHas(const char * low, const char * w) { return strstr(low, w) != NULL; }
+	int ClassifyRaceName(const char * rn, float mass)
+	{
+		if(!rn || !*rn) return (mass >= g_cfg.kbGiantMass) ? 4 : 0;
+		char low[64]; strncpy_s(low, sizeof(low), rn, _TRUNCATE); _strlwr_s(low, sizeof(low));
+		if(NameHas(low, "dragon")) return 5;
+		if(NameHas(low, "troll") || NameHas(low, "giant") || NameHas(low, "mammoth") || NameHas(low, "ogre") || NameHas(low, "lurker") || NameHas(low, "gigante")) return 4;
+		if(NameHas(low, "draugr") || NameHas(low, "skeleton") || NameHas(low, "ghost") || NameHas(low, "wraith") || NameHas(low, "undead") || NameHas(low, "zombie") || NameHas(low, "vampire")) return 1;
+		if(NameHas(low, "dwarven") || NameHas(low, "centurion") || NameHas(low, "sphere") || NameHas(low, "gargoyle")) return 6;
+		if(NameHas(low, "atronach") || NameHas(low, "daedr") || NameHas(low, "dremora") || NameHas(low, "seeker") || NameHas(low, "spriggan")) return 7;
+		if(NameHas(low, "spider") || NameHas(low, "skeever") || NameHas(low, "rabbit") || NameHas(low, "fox") || NameHas(low, "chicken") || NameHas(low, "mudcrab") ||
+		   NameHas(low, "hopper") || NameHas(low, "slaughterfish") || NameHas(low, "chaurus") || NameHas(low, "goat") || NameHas(low, "hare") || NameHas(low, "dog")) return 2;
+		if(NameHas(low, "wolf") || NameHas(low, "bear") || NameHas(low, "sabre") || NameHas(low, "saber") || NameHas(low, "horker") || NameHas(low, "deer") || NameHas(low, "elk") ||
+		   NameHas(low, "cow") || NameHas(low, "horse") || NameHas(low, "netch") || NameHas(low, "hagraven") || NameHas(low, "werewolf") || NameHas(low, "werebear") || NameHas(low, "hound")) return 3;
+		return (mass >= g_cfg.kbGiantMass) ? 4 : 0;
+	}
 	// Sem objetos com destrutor: pode usar __try.
 	bool ReadActorStats(Actor * a, ActorStats * out)
 	{
@@ -1400,7 +1435,7 @@ namespace
 			else
 			{
 				float mass = 1.0f, unarmed = 0.0f;
-				c.raceMult = 1.0f;
+				c.raceMult = 1.0f; c.cls = 0;
 				TESRace * race = a->race;
 				if(race && race->formType == kFormType_Race)
 				{
@@ -1412,6 +1447,7 @@ namespace
 						char low[64]; strncpy_s(low, sizeof(low), rn, _TRUNCATE); _strlwr_s(low, sizeof(low));
 						if(strstr(low, "orc") || strstr(low, "orsimer")) c.raceMult = g_cfg.orcPoiseMult;
 					}
+					c.cls = ClassifyRaceName(rn, race->data.mass);
 				}
 				c.mass = (mass > 0.0f && mass < 10000.0f) ? mass : 1.0f;
 				c.unarmed = (unarmed > 0.0f && unarmed < 10000.0f) ? unarmed : 0.0f;
@@ -1426,7 +1462,7 @@ namespace
 				if(g_cfg.statCache) { StatCachePut(out->id, c); if(g_cfg.diag) InterlockedIncrement(&g_statMiss); }
 			}
 			out->mass = c.mass; out->unarmed = c.unarmed; out->armor = c.armor; out->hpMax = c.hpMax;
-			out->boss = c.boss; out->level = c.level; out->raceMult = c.raceMult;
+			out->boss = c.boss; out->level = c.level; out->raceMult = c.raceMult; out->cls = c.cls;
 			out->hp = a->actorValueOwner.GetCurrent(24);		// 24 = Health (sempre ao vivo)
 			if(!(out->hp >= 0.0f && out->hp <= out->hpMax * 4.0f)) out->hp = out->hpMax;
 			out->alive = (Engine::LifeState(a) == 0);
@@ -1547,6 +1583,7 @@ namespace
 		}
 		if(m < g_cfg.minPoise) m = g_cfg.minPoise;
 		m *= s.isPlayer ? g_cfg.poiseMaxScalePlayer : g_cfg.poiseMaxScaleNpc;
+		if(!s.isPlayer && s.cls >= 0 && s.cls < 8) m *= g_cfg.clsPoise[s.cls];
 		if(!s.isPlayer && s.boss) m *= g_cfg.bossPoiseMult;
 		if(!s.isPlayer && s.mass >= g_cfg.kbGiantMass) m *= g_cfg.bigPoiseMult;
 		return (m < 5.0f) ? 5.0f : m;
@@ -1558,6 +1595,7 @@ namespace
 		float m = g_cfg.postureBase + s.hpMax * g_cfg.postureHealthFrac + s.armor * g_cfg.postureArmorFrac;
 		m *= s.isPlayer ? g_cfg.postureScalePlayer : g_cfg.postureScaleNpc;
 		m *= (g_cfg.postureDifficulty > 0.05f) ? g_cfg.postureDifficulty : 0.05f;	// dificuldade maior = postura maior
+		if(!s.isPlayer && s.cls >= 0 && s.cls < 8) m *= g_cfg.clsPosture[s.cls];
 		if(!s.isPlayer && s.boss) m *= g_cfg.bossPostureMult;
 		if(!s.isPlayer && s.mass >= g_cfg.kbGiantMass) m *= g_cfg.bigPostureMult;
 		return (m < 10.0f) ? 10.0f : m;
@@ -2648,6 +2686,7 @@ namespace
 		if(h.attackerIsActor && h.attacker.isPlayer && g_playerExhausted && g_cfg.exhAtkPoiseMult > 0.0f) dmg *= g_cfg.exhAtkPoiseMult;
 		if(h.attackerIsActor && h.sourceKind != 2 && !h.attacker.isPlayer)
 		{
+			if(h.attacker.cls >= 0 && h.attacker.cls < 8) dmg *= g_cfg.clsAtk[h.attacker.cls];
 			if(h.attacker.mass >= g_cfg.kbGiantMass) dmg *= g_cfg.giantDmgMult;
 			else if(h.sourceKind == 0) dmg *= g_cfg.creatureDmgMult;
 		}
@@ -2663,13 +2702,14 @@ namespace
 
 	// v0.29.19: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
 	struct MomState { float lvl; DWORD last; };
+	volatile float g_momDmgF = 1.0f, g_momLvl = 0.0f; volatile DWORD g_momDmgAt = 0;
 	std::map<UInt32, MomState> g_mom;
 	float MomentumFactor(const HitInfo & h, DWORD now)
 	{
 		if(!g_cfg.momEnabled || !h.attackerIsActor || h.sourceKind != 1 || h.projId) return 1.0f;
 		if(!h.attacker.isPlayer && !g_cfg.momNpc) return 1.0f;
 		const int t = h.weaponType;
-		const bool smallW = (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
+		const bool smallW = g_cfg.momAll || (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
 		if(!smallW) return 1.0f;
 		const bool blocked = (h.flags & TESHitEvent::kFlag_Blocked) != 0;
 		float poiseFrac = 1.0f;
@@ -2696,6 +2736,12 @@ namespace
 		}
 		Unlock();
 		const float cap = h.attacker.isPlayer ? g_cfg.momCapPlayer : g_cfg.momCapNpc;
+		if(h.attacker.isPlayer && g_cfg.momDmgPct > 0.0f && !blocked)
+		{
+			g_momDmgF = 1.0f + g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels);	// v0.32.0: o combo tambem aumenta o dano normal da arma
+			g_momDmgAt = now;
+			g_momLvl = lv;
+		}
 		if(cap <= 1.0f) return 1.0f;
 		const float f = 1.0f + (cap - 1.0f) * (lv / (float)g_cfg.momLevels);
 		static volatile LONG ml = 0;
@@ -4098,6 +4144,11 @@ namespace
 						why = "boss life (essential bleedout)";
 					}
 				}
+			}
+			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_momDmgF > 1.0f && (LONG)(now - g_momDmgAt) < 400)
+			{
+				result *= g_momDmgF;	// v0.32.0: dano extra do combo (impeto) do jogador
+				why = "momentum damage";
 			}
 			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.execLethal)
 			{
