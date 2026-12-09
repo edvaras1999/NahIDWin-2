@@ -422,7 +422,17 @@ EndFunction
 Function OnNahRepair(string eventName, string strArg, float numArg, Form sender)
 	DoRestore()
 	Debug.Notification("NAH-I-D-WIN: jogo reparado / game repaired")
+	; v0.31.0: devolve ao menu o relatorio do que foi realmente feito (o menu mostra-o numa janela)
+	string rep
+	if NahIDWinNative.GetLanguage() == 0
+		rep = "NPCs limpos (feiticos e perk retirados): " + lastStripped + ". Velocidade, regeneracao, controlos e definicoes do jogo repostos. Mod desligado: ja podes salvar e desinstalar."
+	else
+		rep = "NPCs cleaned (spells and perk removed): " + lastStripped + ". Speed, regeneration, controls and game settings restored. Mod off: you can save and uninstall now."
+	endif
+	SendModEvent("NahIDWin_RepairDone", rep, lastStripped as float)
 EndFunction
+
+int lastStripped = 0
 
 ; v0.30.0: devolve ao normal tudo o que o Papyrus do mod mexeu (velocidade, regeneracao, controlos, Game Settings). Usado ao desligar o mod e no botao de reparar.
 Function DoRestore()
@@ -451,7 +461,8 @@ Function DoRestore()
 	ctrlHeld = false
 	Game.SetGameSettingFloat("fStaminaAttackWeaponBase", 20.0)
 	Game.SetGameSettingFloat("fStaminaAttackWeaponMult", 1.0)
-	NahIDWinNative.Log("REPAIR: speed, attack speed, stamina regen, GMSTs and controls restored")
+	lastStripped = StripNpcs()
+	NahIDWinNative.Log("REPAIR: speed, attack speed, stamina regen, GMSTs and controls restored; NPCs cleaned: " + lastStripped)
 EndFunction
 
 ; ---------------- vidas extra do jogador ----------------
@@ -1309,4 +1320,66 @@ Function OnNahCombatant(string eventName, string strArg, float numArg, Form send
 	if sp && !a.HasSpell(sp)
 		a.AddSpell(sp, false)
 	endif
+	; v0.31.0: o perk de bloqueio dos NPCs (antes dado pelo SPID a todos, sempre) passa a ser dado so a quem combate e so com o mod ligado
+	Perk pk = Game.GetFormFromFile(0x00E92761, "NahIDWin.esp") as Perk
+	if pk
+		a.AddPerk(pk)
+	endif
+	NoteGiven(a)
+EndFunction
+
+; v0.31.0: lista de NPCs a quem o mod deu feiticos e perk (fica no save). Ao desligar, reparar ou desinstalar, tudo isto sai de todos eles.
+Actor[] givenNpcs
+int givenPos = 0
+
+Function NoteGiven(Actor a)
+	if !givenNpcs
+		givenNpcs = new Actor[128]
+		givenPos = 0
+	endif
+	int i = 0
+	while i < 128
+		if givenNpcs[i] == a
+			return
+		endif
+		i += 1
+	endwhile
+	givenNpcs[givenPos] = a
+	givenPos += 1
+	if givenPos >= 128
+		givenPos = 0
+	endif
+EndFunction
+
+; Devolve quantos NPCs ficaram limpos.
+int Function StripNpcs()
+	if !givenNpcs
+		return 0
+	endif
+	Spell s1 = Game.GetFormFromFile(0x00908EDF, "NahIDWin.esp") as Spell
+	Spell s2 = Game.GetFormFromFile(0x000048BF, "NahIDWin.esp") as Spell
+	Perk pk = Game.GetFormFromFile(0x00E92761, "NahIDWin.esp") as Perk
+	int n = 0
+	int i = 0
+	while i < 128
+		Actor a = givenNpcs[i]
+		if a
+			if s1
+				a.DispelSpell(s1)
+				a.RemoveSpell(s1)
+			endif
+			if s2
+				a.DispelSpell(s2)
+				a.RemoveSpell(s2)
+			endif
+			if pk
+				a.RemovePerk(pk)
+			endif
+			givenNpcs[i] = None
+			n += 1
+		endif
+		i += 1
+	endwhile
+	givenPos = 0
+	return n
 EndFunction

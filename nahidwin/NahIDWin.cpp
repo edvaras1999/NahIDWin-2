@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.30.0 (one ON/OFF, effects after load, NPC stamina by animation event, regen held by the DLL, recover watchdog, vanilla execution untouched)"
+#define PLUGIN_VERSION_STR	"0.31.0 (execution tied to posture break, execute key on Activate, NPC spells and perks removed when off)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -316,6 +316,8 @@ namespace
 		float	momCapPlayer, momCapNpc, momPowerInc, momBashInc, momPoiseLoss;
 		int		execLethalAt, fatalFlag;	// v0.29.10
 		int		execMode, npcScanMs, kokusenAnim, execLethal, inpaVanilla;								// v0.29.1
+		int		execKey;			// v0.31.0: 1 = a tecla Ativar (E) executa o alvo com a postura quebrada
+		float	execKeyRange;		// v0.31.0: alcance (unidades do jogo) da tecla de execucao
 		float	gbDmgMult, lockPostureCapPct;
 		// v0.29.16: poise por classe/raca, reducao de dano pelo poise, poise quebrado preso (hold)
 		float	classPoiseMult[4], orcPoiseMult;
@@ -746,7 +748,11 @@ namespace
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
 		// v0.29.14: modos 1/3 = caminho do Inpa (poisebreak + global zzzSekiro_killmove = 1): o dano nao e tocado, o motor decide a execucao no golpe do jogador
 		c.inpaVanilla = (c.execMode == 1 || c.execMode == 3) ? 1 : 0;
-		c.execLethal = (c.execMode == 4 && !c.kokusenAnim) ? 1 : 0;
+		// v0.31.0: Vanilla/VioLens (modos 1 e 3) ligados a POSTURA: a quebra abre a janela e o proximo golpe do jogador e letal (o motor/VioLens escolhe a animacao)
+		c.execLethal = ((c.execMode == 4 && !c.kokusenAnim) || c.execMode == 1 || c.execMode == 3) ? 1 : 0;
+		c.execKey = IniI("Execution", "KeyActivate", 1);
+		c.execKeyRange = IniF("Execution", "KeyRange", 250.0f);
+		if(c.execKeyRange < 50.0f) c.execKeyRange = 50.0f;
 		c.execLethalAt = IniI("Execution", "LethalAt", 0);	// 0 = a quebra de postura abre a janela e o PROXIMO golpe do jogador e a execucao; 1 = o proprio golpe que quebra
 		c.fatalFlag = IniI("Execution", "FatalFlag", 1);	// 1 = o golpe letal chega ao motor marcado como fatal (assim o motor escolhe a animacao vanilla/VioLens)
 		c.execEnabled = (c.execMode != 0 && c.execMode != 5) ? 1 : 0;
@@ -5620,6 +5626,89 @@ namespace
 		InterlockedExchange(&g_blockHeld, 0);
 	}
 
+	// v0.31.0: execucao por tecla. A tecla Ativar (E) executa o alvo com a postura quebrada que estiver mais perto (se o golpe seguinte nao a fez).
+	// Usa o mesmo caminho da execucao pareada (Kokusen) e, em gigantes, o script de execucao. Sem objetos com destrutor: __try nos ajudantes.
+	bool ExecKeyActorPos(UInt32 id, float * x, float * y, float * z)
+	{
+		__try
+		{
+			TESForm * f = LookupFormByID(id);
+			if(!f || f->formType != kFormType_Character) return false;
+			Actor * a = (Actor *)f;
+			*x = a->pos.x; *y = a->pos.y; *z = a->pos.z;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	TESForm * ExecKeyForm(UInt32 id)
+	{
+		__try
+		{
+			TESForm * f = LookupFormByID(id);
+			if(f && f->formType == kFormType_Character) return f;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		return NULL;
+	}
+	bool ExecKeyBoss(UInt32 id)
+	{
+		__try
+		{
+			TESForm * f = LookupFormByID(id);
+			if(!f || f->formType != kFormType_Character) return false;
+			return IsBossActor((Actor *)f);
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	void TryExecuteKey()
+	{
+		PlayerCharacter * p = Engine::Player();
+		if(!p) return;
+		const DWORD now = GetTickCount();
+		UInt32 ids[16];
+		int n = 0;
+		Lock();
+		for(StateMap::iterator it = g_states.begin(); it != g_states.end() && n < 16; ++it)
+		{
+			const PoiseState & st = it->second;
+			if(!st.isPl && it->first != 0x14 && (LONG)(st.bleedUntil - now) > 0 && now >= st.invulnUntil && (st.lastExec == 0 || now - st.lastExec > 4000)) ids[n++] = it->first;
+		}
+		Unlock();
+		UInt32 best = 0;
+		float bestD = g_cfg.execKeyRange * g_cfg.execKeyRange;
+		const float px = p->pos.x, py = p->pos.y, pz = p->pos.z;
+		for(int i = 0; i < n; i++)
+		{
+			float x = 0.0f, y = 0.0f, z = 0.0f;
+			if(!ExecKeyActorPos(ids[i], &x, &y, &z)) continue;
+			const float d2 = (x - px) * (x - px) + (y - py) * (y - py) + (z - pz) * (z - pz);
+			if(d2 > bestD) continue;
+			bestD = d2; best = ids[i];
+		}
+		if(!best) return;
+		bool big = false, bossP1 = false;
+		Lock();
+		{
+			StateMap::iterator ib = g_states.find(best);
+			if(ib != g_states.end()) { big = ib->second.big; bossP1 = (ib->second.bossUsed == 0); }
+		}
+		Unlock();
+		if(bossP1 && ExecKeyBoss(best)) return;	// o chefe so e executavel depois de gastar a 1a vida
+		TESForm * f = ExecKeyForm(best);
+		if(!f) return;
+		float hc = 0.0f, hm = 0.0f;
+		ReadAV((Actor *)f, 24, &hc, &hm);
+		Lock();
+		{
+			StateMap::iterator ie = g_states.find(best);
+			if(ie != g_states.end()) { ie->second.lastExec = now; ie->second.lethalUntil = 0; ie->second.lethalFrom = 0; }
+		}
+		Unlock();
+		g_execAtk = 0x14;
+		_MESSAGE("execute key: Activate pressed near posture-broken %08X", best);
+		SendExecuteEvent((TESObjectREFR *)f, (big && !g_cfg.execBigKill) ? "script" : "kokusen", hc, hm);
+	}
+
 	void OnInput(InputEvent * first)
 	{
 		FlushBars(GetTickCount());	// limpa as barras quando o TrueHUD deixou de as mostrar
@@ -5647,6 +5736,10 @@ namespace
 					_MESSAGE("block input: control=%s value=%.1f held=%.3f device=%d down=%d up=%d", id ? id : "(null)", value, be->timer, (int)ev->deviceType, down ? 1 : 0, up ? 1 : 0);
 				if(isBlockStart || ((isLeftAttack || isLegacyBlockControl) && down)) OnBlockDown();
 				else if(isBlockStop || ((isLeftAttack || isLegacyBlockControl) && up)) OnBlockUp();
+			}
+			else if(down && g_cfg.execKey && g_cfg.execEnabled && id && strcmp(id, "Activate") == 0 && !AnyMenuOpen())
+			{
+				TryExecuteKey();
 			}
 			else if(down && g_cfg.rageEnabled && ev->deviceType == kDeviceType_Keyboard && be->keyMask == (UInt32)g_cfg.rageKey && !AnyMenuOpen())
 			{

@@ -129,6 +129,7 @@ EndFunction
 
 Event OnGameReload()
 	parent.OnGameReload()
+	RegisterForModEvent("NahIDWin_RepairDone", "OnRepairDone")
 	ApplyIniGlobals()
 	ApplyOwner()
 	ApplyAllTabs()
@@ -144,6 +145,7 @@ Event OnInit()
 EndEvent
 
 Event OnConfigInit()
+	RegisterForModEvent("NahIDWin_RepairDone", "OnRepairDone")
 	SetupPages()
 	ApplyIniGlobals()
 	ApplyOwner()
@@ -575,10 +577,10 @@ EndFunction
 ; blocos: 1 Poise, 2 Postura, 3 Furia, 4 Exaustao, 5 Estamina (nossa), 6 Bloqueio dos NPCs, 7 Stagger e empurrao,
 ;         8 Multiplicadores por arma, 9 Armadura, 10 HUD, 11 Sistema, 12 Bloqueio normal
 Function BuildTable(int tab)
-	if count > 0 && tableRev == 26 && buildTab == tab
+	if count > 0 && tableRev == 27 && buildTab == tab
 		return
 	endif
-	tableRev = 26
+	tableRev = 27
 	buildTab = tab
 	sBlk = new int[128]
 	sType = new int[128]
@@ -737,6 +739,8 @@ Function BuildTable(int tab)
 	AddSetting(14, 2, "Execution", "Mode", "Modo de execucao", "Execution mode", "So actua quando TU acertas o alvo. Vanilla/VioLens: com a postura quebrada (ou no golpe que a quebra) o proximo golpe e letal e o jogo/VioLens escolhe a animacao, sem regra de vida; golpes normais que o jogo calcula como fatais tambem tocam a execucao deles. Animacao: so o script do Inpa com 30% de dano. Kokusen: animacao pareada. Inpa original: o Inpa decide tudo (ver os dois menus abaixo), a nossa execucao fica desligada.", "Only acts when YOU hit the target. Vanilla/VioLens: with posture broken (or on the hit that breaks it) the next hit is lethal and the game/VioLens picks the animation, no health rule; normal hits the game computes as fatal also play their killmove. Animation: Inpa script only, 30% damage. Kokusen: paired animation. Inpa original: Inpa decides everything (see the two menus below), our execution stays off.", 0.0, 5.0, 1.0, 0.0)
 	AddSetting(14, 2, "Execution", "InpaMode", "Inpa original: modalidade", "Inpa original: type", "So com o modo 'Inpa original'. Dano aumentado x5 / VioLens com dano letal / VioLens com animacao de script / so animacao de script / so dano letal (como no menu do Inpa).", "Only with the 'Inpa original' mode. Increased damage x5 / VioLens with onekill damage / VioLens with script animation / script animation only / onekill damage only (as in the Inpa menu).", 0.0, 4.0, 1.0, 1.0)
 	AddSetting(14, 2, "Execution", "SneakMode", "Inpa original: execucao furtiva", "Inpa original: sneak execution", "So com o modo 'Inpa original'. Ataque furtivo pelas costas: desligado, dano aumentado ou animacao de script.", "Only with the 'Inpa original' mode. Backstab while sneaking: off, increased damage or script animation.", 0.0, 2.0, 1.0, 0.0)
+	AddSetting(14, 1, "Execution", "KeyActivate", "Executar com a tecla Ativar (E)", "Execute with the Activate key (E)", "Ligado: com um alvo de postura quebrada ao pe de ti, premir E executa-o (animacao pareada; script em gigantes). Serve quando o golpe seguinte nao o executou. Sem alvo quebrado, o E funciona como sempre.", "On: with a posture-broken target near you, pressing E executes it (paired animation; script animation on giants). Use it when the next hit did not execute. With no broken target, E works as usual.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(14, 0, "Execution", "KeyRange", "Alcance da tecla de execucao", "Execute key reach", "Distancia maxima do alvo para a tecla E executar (70 = cerca de 1 metro).", "Maximum distance to the target for the E key to execute (70 = about 1 meter).", 50.0, 600.0, 10.0, 250.0)
 	AddSetting(14, 1, "Execution", "KillBigCreatures", "Executar gigantes/dragoes", "Execute giants/dragons", "Ligado: gigantes, chefes e dragoes tambem levam a execucao letal. Desligado: nao levam execucao letal (so o script, nos modos que o tem).", "On: giants, bosses and dragons also get the lethal execution. Off: no lethal execution for them (script only, in the modes that have it).", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(14, 1, "Execution", "MeleeOnly", "Executar so com golpe corpo a corpo", "Execute only on melee hits", "Flechas e bestas nunca executam.", "Arrows and crossbow bolts never execute.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(14, 0, "Execution", "Chance", "Chance de execucao (%)", "Execution chance (%)", "Chance de executar a cada golpe normal num alvo em bleedout.", "Chance to execute on each normal hit on a bleeding-out target.", 0.0, 100.0, 5.0, 100.0)
@@ -1293,6 +1297,38 @@ bool Function DrawMode(int tab)
 	return man
 EndFunction
 
+bool repairDone = false
+string repairReport = ""
+
+Function OnRepairDone(string eventName, string strArg, float numArg, Form sender)
+	repairReport = strArg
+	repairDone = true
+EndFunction
+
+Function DoRepairButton(int a_option)
+	bool ok = ShowMessage(Tr("Repair the game and turn the mod off? Everything the mod changed is restored: spells and perks given to NPCs, speed, stamina regeneration, game settings and controls. You can save and uninstall afterwards.", "Reparar o jogo e desligar o mod? Tudo o que o mod mudou e reposto: feiticos e perks dados aos NPCs, velocidade, regeneracao de estamina, definicoes do jogo e controlos. Depois podes salvar e desinstalar."), true, Tr("Repair", "Reparar"), Tr("Cancel", "Cancelar"))
+	if !ok
+		return
+	endif
+	SetTextOptionValue(a_option, Tr("Working...", "A processar..."))
+	repairDone = false
+	repairReport = ""
+	SetModOn(false)
+	NahIDWinNative.ModActive()
+	SendModEvent("NahIDWin_Repair", "", 0.0)
+	float waited = 0.0
+	while !repairDone && waited < 10.0
+		Utility.Wait(0.25)
+		waited += 0.25
+	endwhile
+	if repairDone
+		ShowMessage(repairReport, false, Tr("OK", "OK"))
+	else
+		ShowMessage(Tr("The mod is off, but the repair script did not answer in time. Open the menu again and press Repair once more.", "O mod ficou desligado, mas o script de reparacao nao respondeu a tempo. Abre o menu outra vez e carrega em Reparar de novo."), false, Tr("OK", "OK"))
+	endif
+	ForcePageReset()
+EndFunction
+
 Function DrawPageOff(int pg)
 	SetCursorPosition(0)
 	if pg == 0
@@ -1409,12 +1445,8 @@ Event OnOptionSelect(int a_option)
 		NahIDWinNative.IniSetF("Menu", "Language", nv)
 		ForcePageReset()
 	elseif k == 30
-		; v0.30.0: reparar = desligar o mod (a DLL para e repoe tudo) e repor o que e do Papyrus, na hora
-		SetModOn(false)
-		NahIDWinNative.ModActive()
-		SendModEvent("NahIDWin_Repair", "", 0.0)
-		Debug.Notification(Tr("Mod turned off and repaired. You can save and uninstall it now.", "Mod desligado e reparado. Ja pode salvar e desinstalar."))
-		ForcePageReset()
+		; v0.31.0: reparar = pede confirmacao, desliga o mod (a DLL para e repoe tudo), repoe o que e do Papyrus e mostra o relatorio do que foi feito
+		DoRepairButton(a_option)
 	elseif k == 10
 		float od = 0.0
 		if r == 3

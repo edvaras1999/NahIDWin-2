@@ -9,7 +9,7 @@ O que faz:
     (execucoes/killmove) e as 2 sobreposicoes de IDLE que apontavam para eles;
   * acrescenta os nossos MGEF/SPEL/QUST (staggers + ponte + MCM; FormIDs 0x800..0x805);
   * poe os globais de poise/postura do Inpa a 0 (quem gere Poise/Postura e o NahIDWin);
-  * escreve NahIDWin.seq com todas as quests "Start Game Enabled" e o ficheiro NahIDWin_DISTR.ini (SPID).
+  * escreve NahIDWin.seq com todas as quests "Start Game Enabled" (v0.31.0: sem NahIDWin_DISTR.ini; o SPID ja nao e preciso).
 """
 import os, re, struct, sys
 
@@ -201,10 +201,6 @@ for l, rl in groups:
 os.makedirs(os.path.join(OUT, 'SEQ'), exist_ok=True)
 open(os.path.join(OUT, 'NahIDWin.esp'), 'wb').write(out)
 open(os.path.join(OUT, 'SEQ', 'NahIDWin.seq'), 'wb').write(b''.join(struct.pack('<I', q) for q in sorted(quests)))
-open(os.path.join(OUT, 'NahIDWin_DISTR.ini'), 'w').write(
-    ';NahIDWin (Inpa fundido) - distribuicao pelo Spell Perk Item Distributor (SPID). Precisas dele so para o perk de bloqueio dos NPCs.\n'
-    ';Formato: Tipo = FormID - plugin | palavras-chave | formas | nivel | tracos | contagem | chance\n'
-    ';Perk de bloqueio dos NPCs (original do Inpa: 0x00E92761)\n'
-    'Perk = 0x00E92761 - NahIDWin.esp | NONE | NONE | NONE | NONE | NONE | 100\n'
-    ';Os feiticos do Inpa para NPCs/aliados NAO se distribuem aqui: o NahIDWin da-os a quem entra em combate (substitui o cloak, sem pesar).\n')
+# v0.31.0: o NahIDWin_DISTR.ini (SPID) JA NAO e escrito: o perk de bloqueio dos NPCs (0x00E92761) e dado pelo script do mod, so a quem combate e so com o mod ligado.
+# Se o teu pacote privado ainda tem um NahIDWin_DISTR.ini antigo, APAGA-O (senao o perk volta a ficar em todos os NPCs mesmo com o mod desligado).
 print('NahIDWin.esp: %d bytes, %d registos, %d grupos' % (len(out), nrec - len(groups), len(groups)))

@@ -1,6 +1,7 @@
 # NAH-I-D-WIN (NahIDWin)
 
-> **v0.30.0** - interruptor ON/OFF unico (a DLL liga/desliga tudo na hora; reparar tambem), menu so com o interruptor quando desligado, efeitos so depois de o save assentar, estamina de NPC por evento de animacao, regeneracao de criaturas/gigantes segurada pela DLL, vigia de recuperacao do bleedout, execucao vanilla/VioLens sem tocar no golpe letal. Ver LEIA-ME_0.30.0.txt.
+> **v0.31.0** - desligar/reparar/desinstalar retiram de verdade os feiticos e o perk dados aos NPCs (o SPID ja nao e preciso); janela de confirmacao e relatorio no botao Reparar; execucao Vanilla/VioLens ligada a postura quebrada; tecla E executa o alvo de postura quebrada. Ver LEIA-ME_0.31.0.txt.
+> v0.30.0 - interruptor ON/OFF unico (a DLL liga/desliga tudo na hora; reparar tambem), menu so com o interruptor quando desligado, efeitos so depois de o save assentar, estamina de NPC por evento de animacao, regeneracao de criaturas/gigantes segurada pela DLL, vigia de recuperacao do bleedout, execucao vanilla/VioLens sem tocar no golpe letal. Ver LEIA-ME_0.30.0.txt.
 
 > v0.29.19 - o menu volta a aplicar todas as abas ao carregar o save; estamina de NPC: criaturas e gigantes num grupo (25%/45%) com pausa de regeneracao, golpe forte x2.0 e bash x1.5 para NPC com arma; modo de execucao 'Inpa original' com as 5 modalidades + furtivo; impeto (momentum). Ver LEIA-ME_0.29.19.txt.
 

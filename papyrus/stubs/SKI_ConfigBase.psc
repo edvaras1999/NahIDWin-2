@@ -44,3 +44,5 @@ Function SetMenuDialogDefaultIndex(int a_value) native
 Function SetMenuOptionValue(int a_option, string a_value, bool a_noUpdate = false) native
 Function SetOptionFlags(int a_option, int a_flags, bool a_noUpdate = false) native
 int Function AddTextOption(string a_text, string a_value, int a_flags = 0) native
+bool Function ShowMessage(string a_message, bool a_withCancel = true, string a_acceptLabel = "$Accept", string a_cancelLabel = "$Cancel") native
+Function SetTextOptionValue(int a_option, string a_value, bool a_noUpdate = false) native
