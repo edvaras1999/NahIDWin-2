@@ -22,7 +22,6 @@ O QUE MUDOU
    - O evento "essencial" ja nao passa pelo Papyrus: a DLL escreve a flag directamente (antes reenviava ao Papyrus de 10 em 10 s: eram as pilhas OnNahEssential dos logs). Removido o handler OnNahEssential.
    - OnNahRegen so escreve o actor value quando o valor muda.
    - Nos 6 .pex do Inpa, o actor value inexistente NahIDWinNoRate (que gerava um Error no log a cada golpe) passou a "Variable10", um actor value livre do jogo sem efeito proprio. Se algum outro mod teu usar o Variable10, avisa.
-   - (corrigido: removida uma chamada SetGhost que o compilador do LE nao conhece)
    - Propriedades antigas do MCM no save: so aviso do jogo, inofensivo; some ao gravar de novo.
 
 FORA DO PACOTE (de proposito)

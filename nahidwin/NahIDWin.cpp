@@ -2663,8 +2663,8 @@ namespace
 		if(!g_cfg.momEnabled || !h.attackerIsActor || h.sourceKind != 1 || h.projId) return 1.0f;
 		if(!h.attacker.isPlayer && !g_cfg.momNpc) return 1.0f;
 		const int t = h.weaponType;
-		const bool small = (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
-		if(!small) return 1.0f;
+		const bool smallW = (t == 0 || t == 2) || (h.attacker.isPlayer && g_leftType >= 1 && g_leftType <= 4 && t >= 1 && t <= 4);
+		if(!smallW) return 1.0f;
 		const bool blocked = (h.flags & TESHitEvent::kFlag_Blocked) != 0;
 		float poiseFrac = 1.0f;
 		Lock();
