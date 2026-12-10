@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.32.0 (actor types, player combo momentum with weapon damage, general cleanup, NPC spells removed after combat)"
+#define PLUGIN_VERSION_STR	"0.32.1 (execution blow converted last: 1000 damage to the linked posture-broken target only)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -4150,35 +4150,6 @@ namespace
 				result *= g_momDmgF;	// v0.32.0: dano extra do combo (impeto) do jogador
 				why = "momentum damage";
 			}
-			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.execLethal)
-			{
-				// v0.29.2: golpe do jogador num alvo em postura quebrada, modo vanilla/VioLens: o golpe e letal; o jogo escolhe a animacao de execucao (VioLens ou vanilla)
-				bool lethal = false;
-				Lock();
-				{
-					StateMap::iterator il = g_states.find(id);
-					if(il != g_states.end() && LethalReady(il->second, now)) { lethal = true; il->second.lethalUntil = 0; il->second.lethalFrom = 0; }
-				}
-				Unlock();
-				float lc = 0.0f, lm = 0.0f;
-				if(lethal && ReadAV(self, 24, &lc, &lm) && lc > 0.0f && -result < lc + 1.0f)
-				{
-					result = -(lc + 1.0f);
-					why = "execution (lethal blow)";
-					// LethalAt=1 (o golpe que quebra): o motor ja passou da decisao; marca-se tambem aqui na mesma chamada, se o golpe ainda for este
-					if(g_cfg.fatalFlag && g_cfg.execLethalAt == 1 && g_curHit && g_curHitTid == GetCurrentThreadId()) LogFatal("late", id, (void *)g_curHit);
-				}
-			}
-			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.diag)
-			{
-				static volatile LONG lsLogged = 0;	// no maximo 15 linhas: golpes letais do jogador e o que o mod fez ao dano
-				float lc2 = 0.0f, lm2 = 0.0f;
-				if(lsLogged < 15 && ReadAV(self, 24, &lc2, &lm2) && lc2 + result <= 0.0f)
-				{
-					InterlockedIncrement(&lsLogged);
-					_MESSAGE("LETHAL-SEEN: victim=%08X hp=%.1f/%.1f damage engine=%.1f final=%.1f (%s) execMode=%d", id, lc2, lm2, -amount, -result, why, (int)g_cfg.execMode);
-				}
-			}
 			if(isPlayer && result < 0.0f && g_playerExhausted && g_cfg.exhaustBlockMult > 1.0f && (LONG)(now - g_lastPlayerBlockedTick) < 300 && (LONG)(now - g_lastPlayerBlockedTick) >= -50)
 			{
 				result *= g_cfg.exhaustBlockMult;	// exhausted: the block absorbs less
@@ -4249,6 +4220,36 @@ namespace
 			{
 				float ec = 0.0f, em = 0.0f;
 				if(ReadAV(self, 24, &ec, &em) && em > 0.0f && ec + amount <= 0.35f * em) { result = amount; why = "vanilla execution (left untouched)"; }
+			}
+			// v0.32.1: o golpe letal (alvo ligado pela postura quebrada) e convertido DEPOIS de todas as nossas reducoes
+			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.execLethal)
+			{
+				// v0.29.2: golpe do jogador num alvo em postura quebrada, modo vanilla/VioLens: o golpe e letal; o jogo escolhe a animacao de execucao (VioLens ou vanilla)
+				bool lethal = false;
+				Lock();
+				{
+					StateMap::iterator il = g_states.find(id);
+					if(il != g_states.end() && LethalReady(il->second, now)) { lethal = true; il->second.lethalUntil = 0; il->second.lethalFrom = 0; }
+				}
+				Unlock();
+				float lc = 0.0f, lm = 0.0f;
+				if(lethal && ReadAV(self, 24, &lc, &lm) && lc > 0.0f && -result < lc + 1000.0f)
+				{
+					result = -(lc + 1000.0f);	// v0.32.1: 1000 de dano, aplicado POR ULTIMO e so ao alvo ligado (postura quebrada). Nenhuma reducao posterior lhe mexe.
+					why = "execution (lethal blow)";
+					// LethalAt=1 (o golpe que quebra): o motor ja passou da decisao; marca-se tambem aqui na mesma chamada, se o golpe ainda for este
+					if(g_cfg.fatalFlag && g_cfg.execLethalAt == 1 && g_curHit && g_curHitTid == GetCurrentThreadId()) LogFatal("late", id, (void *)g_curHit);
+				}
+			}
+			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.diag)
+			{
+				static volatile LONG lsLogged = 0;	// no maximo 15 linhas: golpes letais do jogador e o que o mod fez ao dano
+				float lc2 = 0.0f, lm2 = 0.0f;
+				if(lsLogged < 15 && ReadAV(self, 24, &lc2, &lm2) && lc2 + result <= 0.0f)
+				{
+					InterlockedIncrement(&lsLogged);
+					_MESSAGE("LETHAL-SEEN: victim=%08X hp=%.1f/%.1f damage engine=%.1f final=%.1f (%s) execMode=%d", id, lc2, lm2, -amount, -result, why, (int)g_cfg.execMode);
+				}
 			}
 			if(isPlayer && attacker && attacker != self) NoteAttackerOfPlayer(attacker->formID, now);
 			if(isPlayer && g_cfg.livesEnabled)
