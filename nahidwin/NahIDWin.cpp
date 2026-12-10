@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.32.1 (execution blow converted last: 1000 damage to the linked posture-broken target only)"
+#define PLUGIN_VERSION_STR	"0.32.2 (execution blow converted last, with a short diagnostic of the result in the engine)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -2702,6 +2702,7 @@ namespace
 
 	// v0.29.19: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
 	struct MomState { float lvl; DWORD last; };
+	volatile UInt32 g_lethalVictim = 0; volatile float g_lethalHpBefore = 0.0f;
 	volatile float g_momDmgF = 1.0f, g_momLvl = 0.0f; volatile DWORD g_momDmgAt = 0;
 	std::map<UInt32, MomState> g_mom;
 	float MomentumFactor(const HitInfo & h, DWORD now)
@@ -4235,6 +4236,7 @@ namespace
 				float lc = 0.0f, lm = 0.0f;
 				if(lethal && ReadAV(self, 24, &lc, &lm) && lc > 0.0f && -result < lc + 1000.0f)
 				{
+					g_lethalVictim = id; g_lethalHpBefore = lc;	// v0.32.2: diagnostico do que o motor faz com o dano de 1000
 					result = -(lc + 1000.0f);	// v0.32.1: 1000 de dano, aplicado POR ULTIMO e so ao alvo ligado (postura quebrada). Nenhuma reducao posterior lhe mexe.
 					why = "execution (lethal blow)";
 					// LethalAt=1 (o golpe que quebra): o motor ja passou da decisao; marca-se tambem aqui na mesma chamada, se o golpe ainda for este
@@ -4326,17 +4328,32 @@ namespace
 		}
 	}
 
+	// v0.32.2: ate 8 linhas. Vida do alvo logo depois de o motor aplicar o golpe de 1000 (dentro do mesmo pedido).
+	void LethalAfter(Actor * self)
+	{
+		static volatile LONG n = 0;
+		if(!self || !g_lethalVictim || self->formID != g_lethalVictim || n >= 8) return;
+		float c = 0.0f, m = 0.0f;
+		if(ReadAV(self, 24, &c, &m))
+		{
+			InterlockedIncrement(&n);
+			_MESSAGE("LETHAL-AFTER: victim=%08X hp before=%.1f right after the engine applied the blow=%.1f/%.1f", self->formID, (float)g_lethalHpBefore, c, m);
+		}
+		g_lethalVictim = 0;
+	}
 	void ReviveBoss(Actor * self, UInt32 id);
 	void __fastcall HookHD_Actor(Actor * self, void *, Actor * attacker, float amount)
 	{
 		amount = AdjustHealthDamage(self, attacker, amount);
 		g_origHD[0](self, attacker, amount);
+		LethalAfter(self);
 		if(g_bossPending && self && (UInt32)g_bossPending == self->formID) ReviveBoss(self, self->formID);
 	}
 	void __fastcall HookHD_Character(Actor * self, void *, Actor * attacker, float amount)
 	{
 		amount = AdjustHealthDamage(self, attacker, amount);
 		g_origHD[1](self, attacker, amount);
+		LethalAfter(self);
 		if(g_bossPending && self && (UInt32)g_bossPending == self->formID) ReviveBoss(self, self->formID);
 	}
 	// Poe o ator em BleedOut (estado + evento para o Papyrus): usado ao gastar uma vida extra.
