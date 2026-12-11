@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.32.3 (execution: the linked posture-broken target is left at 1 hp before the blow, so the engine itself plays the execution)"
+#define PLUGIN_VERSION_STR	"0.33.0 (combat gate: stagger suppression and combat-only settings off outside combat; execute key also primes; dead targets ignored)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -315,6 +315,7 @@ namespace
 		int		momEnabled, momNpc, momWindowMs, momLevels;
 		float	momCapPlayer, momCapNpc, momPowerInc, momBashInc, momPoiseLoss;
 		int		execLethalAt, fatalFlag;	// v0.29.10
+		int		combatGate;	float combatHold;	// v0.33.0: fora de combate a DLL desliga o que so serve em combate
 		int		execMode, npcScanMs, kokusenAnim, execLethal, inpaVanilla;								// v0.29.1
 		int		execKey;			// v0.31.0: 1 = a tecla Ativar (E) executa o alvo com a postura quebrada
 		float	execKeyRange;		// v0.31.0: alcance (unidades do jogo) da tecla de execucao
@@ -746,6 +747,9 @@ namespace
 		c.execRange		= IniF("Execution", "Range", 0.0f);	// v0.29.5: 0 = sem limite de distancia (o gatilho e o golpe que acerta)
 		c.execChance	= IniF("Execution", "Chance", 100.0f);
 		c.execPowerChance = IniF("Execution", "PowerAttackChance", 100.0f);
+		c.combatGate = IniI("CombatGate", "Enabled", 1);
+		c.combatHold = IniF("CombatGate", "HoldSeconds", 8.0f);
+		if(c.combatHold < 2.0f) c.combatHold = 2.0f;
 		c.execMode = IniI("Execution", "Mode", 0);	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
 		if(c.execMode < 0 || c.execMode > 5) c.execMode = 0;	// v0.29.19: 5 = Inpa original (a DLL nao intervem na execucao)
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
@@ -3000,6 +3004,13 @@ namespace
 	// v0.28.0: no Modo 1 o interruptor unico e o global zzzSekiro_MCM_turn do save (o mesmo que o menu mostra); o [General] Enabled do INI so manda no Modo 0.
 	bool ModOn() { return g_cfg.inpaMode ? InpaTurnOn() : g_cfg.enabled != 0; }
 
+	// ---- v0.33.0: porta de combate. So ha combate quando o jogador esta em combate ou deu/levou um golpe ha menos de HoldSeconds.
+	// Fora dele: sem supressao do stagger vanilla, GMST de regeneracao em combate repostos, estados dos NPCs apagados.
+	volatile DWORD g_combatUntil = 0;
+	volatile LONG g_combatOpen = 0;
+	inline bool CombatOpen() { return !g_cfg.combatGate || g_combatOpen != 0; }
+	inline void MarkCombat(DWORD now) { g_combatUntil = now + (DWORD)(g_cfg.combatHold * 1000.0f); InterlockedExchange(&g_combatOpen, 1); }
+
 	// v0.28.0: observacao (so escreve no log, nao altera nada) do global do Inpa: cada mudanca de zzzSekiro_control com o tempo desde o botao,
 	// e um aviso quando fica a 1 depois de a janela do Inpa ter acabado (o temporizador do Papyrus do Inpa atrasou ou nao disparou).
 	void InpaCtlTick(DWORD now)
@@ -3444,6 +3455,7 @@ namespace
 			}
 		}
 		InterlockedIncrement(&g_hits);
+		if(h.victim.isPlayer || h.attacker.isPlayer) { const bool wasClosed = (g_combatOpen == 0); MarkCombat(now); if(wasClosed && g_cfg.combatGate) { ApplyStaminaGMST(); g_regenResend = 1; } }
 		if(g_cfg.suppressVanilla || g_cfg.npcGuardRules) { EnsureNotifyHook(h.victimRef); if(h.attackerActor) EnsureNotifyHook((TESObjectREFR *)h.attackerActor); }
 		NoteCombatant(h.victimRef, h.victim.id);
 		if(h.attackerIsActor && h.attackerActor) NoteCombatant((TESObjectREFR *)h.attackerActor, h.attacker.id);
@@ -4780,7 +4792,7 @@ namespace
 		__try { vtbl = *(void ***)holder; } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 		void * orig = FindNotifyOrig(vtbl);
 		if(!orig) return false;
-		if(ModOn() && ShouldBlockNotify(holder, evn)) return true;	// v0.30.0: desligado = o gancho so repassa
+		if(ModOn() && CombatOpen() && ShouldBlockNotify(holder, evn)) return true;	// v0.30.0: desligado = o gancho so repassa
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		NoteBlockResend(holder, evn);
@@ -4930,7 +4942,7 @@ namespace
 			float cur = 0.0f;
 			if(!GetGMSTFloat(names[i], &cur)) continue;
 			if(!have[i]) { orig[i] = cur; have[i] = true; }
-			const bool managed = on && (i < 7 ? g_cfg.stZeroCosts != 0 : g_cfg.stOwnRegen != 0);
+			const bool managed = on && (i < 7 ? g_cfg.stZeroCosts != 0 : (g_cfg.stOwnRegen != 0 && CombatOpen()));
 			const float target = managed ? want[i] : orig[i];
 			if(fabsf(cur - target) > 0.0001f && SetGMSTFloat(names[i], target))
 				_MESSAGE("stamina: %s %.3f -> %.3f", names[i], cur, target);
@@ -5512,9 +5524,43 @@ namespace
 		FlushBars(GetTickCount());
 		RestoreAllGMST();
 	}
+	bool PlayerInCombatNow()
+	{
+		bool c = false;
+		PlayerCharacter * pl = Engine::Player();
+		if(!pl) return false;
+		__try { c = ((Actor *)pl)->IsInCombat(); } __except(EXCEPTION_EXECUTE_HANDLER) { c = false; }
+		return c;
+	}
+	// v0.33.0: abre/fecha a porta de combate; ao fechar apaga os estados dos NPCs (postura, marca de execucao) e repoe os GMST de combate.
+	void CombatGateTick(DWORD now)
+	{
+		if(!g_cfg.combatGate) return;
+		if(PlayerInCombatNow())
+		{
+			const bool wasClosed = (g_combatOpen == 0);
+			MarkCombat(now);
+			if(wasClosed) { ApplyStaminaGMST(); g_regenResend = 1; _MESSAGE("COMBAT GATE opened (player in combat)"); }
+		}
+		if(g_combatOpen && (LONG)(now - g_combatUntil) >= 0)
+		{
+			InterlockedExchange(&g_combatOpen, 0);
+			int n = 0;
+			Lock();
+			for(StateMap::iterator it = g_states.begin(); it != g_states.end(); )
+			{
+				if(it->first != 0x14 && !it->second.isPl) { g_states.erase(it++); n++; }
+				else ++it;
+			}
+			Unlock();
+			ApplyStaminaGMST(); g_regenResend = 1;
+			_MESSAGE("COMBAT GATE closed: %d NPC states cleared, combat-only stamina settings restored, vanilla stagger no longer suppressed", n);
+		}
+	}
 	void ModSwitchTick(DWORD now)
 	{
 		if(!g_dataLoaded || !g_settleUntil || (LONG)(now - g_settleUntil) < 0) return;	// so depois de carregar um save e de ele assentar
+		CombatGateTick(now);
 		const LONG cur = ModOn() ? 1 : 0;
 		if(InterlockedExchange(&g_modLast, cur) == cur) return;
 		_MESSAGE("MOD SWITCH: %s (everything is %s now)", cur ? "ON" : "OFF", cur ? "applied" : "restored and stopped");
@@ -5787,6 +5833,12 @@ namespace
 		if(!f) return;
 		float hc = 0.0f, hm = 0.0f;
 		ReadAV((Actor *)f, 24, &hc, &hm);
+		if(hc <= 0.0f)	// v0.33.0: alvo ja morto: o E nao faz nada e o estado dele e apagado
+		{
+			Lock(); g_states.erase(best); Unlock();
+			return;
+		}
+		if(!(big && !g_cfg.execBigKill)) { PrimeLethal(f); hc = 1.0f; }	// v0.33.0: o E tambem deixa o alvo a 1 de vida (regra D cumprida: animacao letal)
 		Lock();
 		{
 			StateMap::iterator ie = g_states.find(best);
