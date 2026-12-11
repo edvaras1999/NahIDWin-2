@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.32.2 (execution blow converted last, with a short diagnostic of the result in the engine)"
+#define PLUGIN_VERSION_STR	"0.32.3 (execution: the linked posture-broken target is left at 1 hp before the blow, so the engine itself plays the execution)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -1148,6 +1148,26 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
+	// v0.32.3: o gancho de vida corre DEPOIS de o motor ja ter tirado a vida (o log 0.32.2 mostrou hp antes = hp depois e a vida a descer so o dano normal),
+	// por isso mudar o dano la nao mata. Aqui, ANTES do golpe cair, o alvo ligado (postura quebrada) fica com 1 de vida: o golpe seguinte e naturalmente
+	// letal e o proprio motor decide a execucao (vanilla/VioLens), exactamente como ja acontece quando o alvo tem pouca vida.
+	void RestoreAV(Actor * a, UInt32 av, float delta);
+	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx);
+	void PrimeLethal(void * self)
+	{
+		static volatile LONG n = 0;
+		__try
+		{
+			Actor * a = (Actor *)self;
+			float c = 0.0f, m = 0.0f;
+			if(ReadAV(a, 24, &c, &m) && c > 1.0f)
+			{
+				RestoreAV(a, 24, -(c - 1.0f));
+				if(InterlockedIncrement(&n) <= 8) _MESSAGE("LETHAL-PRIME: victim=%08X hp %.1f -> 1.0 before the blow lands (the engine decides the execution)", a->formID, c);
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
+	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
 	{
 		if(g_cfg.fatalFlag && self && hit && (LONG)(GetTickCount() - g_lethalAnyUntil) < 0)
@@ -1162,7 +1182,7 @@ namespace
 					if(it != g_states.end() && LethalReady(it->second, GetTickCount())) armed = true;
 				}
 				Unlock();
-				if(armed) LogFatal("early", victim, hit);
+				if(armed) { LogFatal("early", victim, hit); if(g_cfg.execLethal) PrimeLethal(self); }
 			}
 		}
 		g_curHit = hit; g_curHitTid = GetCurrentThreadId();
