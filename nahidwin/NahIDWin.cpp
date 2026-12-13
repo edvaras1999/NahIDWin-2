@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.33.0 (combat gate: stagger suppression and combat-only settings off outside combat; execute key also primes; dead targets ignored)"
+#define PLUGIN_VERSION_STR	"0.34.0 (momentum flow, execution style, menu reorganised; life-to-1 prime removed)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -313,6 +313,7 @@ namespace
 		int		creatureRegenPauseMs;								// v0.29.19
 		float	creatureRegenPct;									// v0.30.0: depois da pausa regenera so isto (% da estamina maxima por segundo)
 		int		momEnabled, momNpc, momWindowMs, momLevels;
+		float	momDecay, momVariety;	// v0.34.0
 		float	momCapPlayer, momCapNpc, momPowerInc, momBashInc, momPoiseLoss;
 		int		execLethalAt, fatalFlag;	// v0.29.10
 		int		combatGate;	float combatHold;	// v0.33.0: fora de combate a DLL desliga o que so serve em combate
@@ -479,6 +480,8 @@ namespace
 		IniCacheUnlock();
 	}
 
+	bool ModOn();
+	bool SetGMSTFloat(const char * name, float value);
 	void ApplyHealthGMST();
 	void ApplyResistGMST();
 	void ApplyStaminaGMST();
@@ -750,7 +753,12 @@ namespace
 		c.combatGate = IniI("CombatGate", "Enabled", 1);
 		c.combatHold = IniF("CombatGate", "HoldSeconds", 8.0f);
 		if(c.combatHold < 2.0f) c.combatHold = 2.0f;
-		c.execMode = IniI("Execution", "Mode", 0);	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
+		{	// v0.34.0: sem opcao "desligado". Style 0 vanilla/VioLens, 1 VioLens + animacao de script, 2 Kokusen, 3 Inpa original. Sem Style, le o Mode antigo (0->1, 2->3).
+			const int sty = IniI("Execution", "Style", -1);
+			static const int styMap[4] = { 1, 3, 4, 5 };
+			if(sty >= 0 && sty <= 3) c.execMode = styMap[sty];
+			else { c.execMode = IniI("Execution", "Mode", 1); if(c.execMode == 0) c.execMode = 1; else if(c.execMode == 2) c.execMode = 3; }
+		}	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
 		if(c.execMode < 0 || c.execMode > 5) c.execMode = 0;	// v0.29.19: 5 = Inpa original (a DLL nao intervem na execucao)
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
 		// v0.29.14: modos 1/3 = caminho do Inpa (poisebreak + global zzzSekiro_killmove = 1): o dano nao e tocado, o motor decide a execucao no golpe do jogador
@@ -776,8 +784,10 @@ namespace
 		c.momNpc = IniI("Momentum", "Npc", 0);
 		c.momAll = IniI("Momentum", "AllWeapons", 1);
 		c.momDmgPct = IniF("Momentum", "DamagePercent", 30.0f) / 100.0f;
-		c.momWindowMs = (int)(IniF("Momentum", "WindowSeconds", 1.2f) * 1000.0f);
+		c.momWindowMs = (int)(IniF("Momentum", "WindowSeconds", 2.0f) * 1000.0f);
 		c.momLevels = IniI("Momentum", "Levels", 5);
+		c.momDecay = IniF("Momentum", "DecayPerSecond", 1.0f); if(c.momDecay < 0.0f) c.momDecay = 0.0f;	// v0.34.0: depois da janela o nivel desce aos poucos, nao a zero
+		c.momVariety = IniF("Momentum", "VarietyBonus", 1.5f); if(c.momVariety < 1.0f) c.momVariety = 1.0f;	// v0.34.0: trocar de tipo de golpe (leve/forte/escudo) rende mais
 		if(c.momLevels < 1) c.momLevels = 1;
 		c.momCapPlayer = IniF("Momentum", "PlayerCap", 2.0f);
 		c.momCapNpc = IniF("Momentum", "NpcCap", 2.0f);
@@ -1152,26 +1162,6 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
-	// v0.32.3: o gancho de vida corre DEPOIS de o motor ja ter tirado a vida (o log 0.32.2 mostrou hp antes = hp depois e a vida a descer so o dano normal),
-	// por isso mudar o dano la nao mata. Aqui, ANTES do golpe cair, o alvo ligado (postura quebrada) fica com 1 de vida: o golpe seguinte e naturalmente
-	// letal e o proprio motor decide a execucao (vanilla/VioLens), exactamente como ja acontece quando o alvo tem pouca vida.
-	void RestoreAV(Actor * a, UInt32 av, float delta);
-	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx);
-	void PrimeLethal(void * self)
-	{
-		static volatile LONG n = 0;
-		__try
-		{
-			Actor * a = (Actor *)self;
-			float c = 0.0f, m = 0.0f;
-			if(ReadAV(a, 24, &c, &m) && c > 1.0f)
-			{
-				RestoreAV(a, 24, -(c - 1.0f));
-				if(InterlockedIncrement(&n) <= 8) _MESSAGE("LETHAL-PRIME: victim=%08X hp %.1f -> 1.0 before the blow lands (the engine decides the execution)", a->formID, c);
-			}
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
-	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
 	{
 		if(g_cfg.fatalFlag && self && hit && (LONG)(GetTickCount() - g_lethalAnyUntil) < 0)
@@ -1186,7 +1176,7 @@ namespace
 					if(it != g_states.end() && LethalReady(it->second, GetTickCount())) armed = true;
 				}
 				Unlock();
-				if(armed) { LogFatal("early", victim, hit); if(g_cfg.execLethal) PrimeLethal(self); }
+				if(armed) LogFatal("early", victim, hit);
 			}
 		}
 		g_curHit = hit; g_curHitTid = GetCurrentThreadId();
@@ -2725,10 +2715,45 @@ namespace
 	}
 
 	// v0.29.19: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
-	struct MomState { float lvl; DWORD last; };
-	volatile UInt32 g_lethalVictim = 0; volatile float g_lethalHpBefore = 0.0f;
-	volatile float g_momDmgF = 1.0f, g_momLvl = 0.0f; volatile DWORD g_momDmgAt = 0;
+	struct MomState { float lvl; DWORD last; int kind; };
 	std::map<UInt32, MomState> g_mom;
+	volatile LONG g_momGmstOn = 0; volatile float g_momBonusSet = 0.0f;
+	// v0.34.0: bonus de dano de arma do impeto SEM o gancho de vida (que corre depois de o motor ja ter tirado a vida): escala o multiplicador
+	// de dificuldade "dano dado pelo jogador" (fDiffMultHPByPC*), o mesmo que o motor aplica ao calcular o golpe. So com [Health] Enabled=1.
+	void MomentumSetDamage(float bonus)
+	{
+		if(!g_cfg.healthEnabled || !g_dataLoaded || !ModOn()) return;
+		if(bonus < 0.0f) bonus = 0.0f;
+		if(fabsf(bonus - g_momBonusSet) < 0.02f && (bonus > 0.0f) == (g_momGmstOn != 0)) return;
+		static const char * byPC[6] = { "fDiffMultHPByPCVE", "fDiffMultHPByPCE", "fDiffMultHPByPCN", "fDiffMultHPByPCH", "fDiffMultHPByPCVH", "fDiffMultHPByPCL" };
+		const float v = g_cfg.healthDealt * (1.0f + bonus);
+		for(int i = 0; i < 6; i++) SetGMSTFloat(byPC[i], v);
+		g_momBonusSet = bonus; g_momGmstOn = (bonus > 0.0f) ? 1 : 0;
+	}
+	void MomentumReset()
+	{
+		Lock(); g_mom.clear(); Unlock();
+		if(g_momGmstOn) MomentumSetDamage(0.0f);
+	}
+	// chamada pelo relogio: quando o jogador deixa de bater (janela + descida), o bonus de dano volta a zero
+	void MomentumTick(DWORD now)
+	{
+		if(!g_momGmstOn) return;
+		float lv = 0.0f;
+		Lock();
+		{
+			std::map<UInt32, MomState>::iterator it = g_mom.find(0x14);
+			if(it != g_mom.end())
+			{
+				const float over = (float)(LONG)(now - it->second.last - (DWORD)g_cfg.momWindowMs) / 1000.0f;
+				lv = it->second.lvl - (over > 0.0f ? over * g_cfg.momDecay : 0.0f);
+			}
+		}
+		Unlock();
+		if(lv <= 0.0f) MomentumSetDamage(0.0f);
+		else MomentumSetDamage(g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels));
+	}
+	// v0.29.19 / v0.34.0: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
 	float MomentumFactor(const HitInfo & h, DWORD now)
 	{
 		if(!g_cfg.momEnabled || !h.attackerIsActor || h.sourceKind != 1 || h.projId) return 1.0f;
@@ -2746,14 +2771,20 @@ namespace
 		float lv = 0.0f;
 		{
 			if(g_mom.size() > 300) g_mom.clear();
-			MomState & m = g_mom[h.attackerId];
-			if((LONG)(now - m.last) > g_cfg.momWindowMs || poiseFrac * 100.0f < g_cfg.momPoiseLoss) m.lvl = 0.0f;	// passou o tempo ou levou stagger (poise baixo)
+			std::map<UInt32, MomState>::iterator fi = g_mom.find(h.attackerId);
+			if(fi == g_mom.end()) { MomState z; z.lvl = 0.0f; z.last = now; z.kind = -1; fi = g_mom.insert(std::make_pair(h.attackerId, z)).first; }
+			MomState & m = fi->second;
+			const float over = (float)(LONG)(now - m.last - (DWORD)g_cfg.momWindowMs) / 1000.0f;
+			if(over > 0.0f) { m.lvl -= over * g_cfg.momDecay; if(m.lvl < 0.0f) m.lvl = 0.0f; }	// passou a janela: desce aos poucos
+			if(poiseFrac * 100.0f < g_cfg.momPoiseLoss) m.lvl = 0.0f;	// levou stagger (poise baixo): perde tudo
 			lv = m.lvl;
 			if(!blocked)
 			{
-				float inc = 1.0f;
-				if(h.flags & TESHitEvent::kFlag_PowerAttack) inc = g_cfg.momPowerInc;
-				else if(h.flags & TESHitEvent::kFlag_Bash) inc = g_cfg.momBashInc;
+				int kind = 0; float inc = 1.0f;
+				if(h.flags & TESHitEvent::kFlag_PowerAttack) { inc = g_cfg.momPowerInc; kind = 1; }
+				else if(h.flags & TESHitEvent::kFlag_Bash) { inc = g_cfg.momBashInc; kind = 2; }
+				if(m.kind >= 0 && kind != m.kind) inc *= g_cfg.momVariety;	// variedade de golpes
+				m.kind = kind;
 				m.lvl += inc;
 				if(m.lvl > (float)g_cfg.momLevels) m.lvl = (float)g_cfg.momLevels;
 				m.last = now;
@@ -2761,12 +2792,7 @@ namespace
 		}
 		Unlock();
 		const float cap = h.attacker.isPlayer ? g_cfg.momCapPlayer : g_cfg.momCapNpc;
-		if(h.attacker.isPlayer && g_cfg.momDmgPct > 0.0f && !blocked)
-		{
-			g_momDmgF = 1.0f + g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels);	// v0.32.0: o combo tambem aumenta o dano normal da arma
-			g_momDmgAt = now;
-			g_momLvl = lv;
-		}
+		if(h.attacker.isPlayer && g_cfg.momDmgPct > 0.0f && !blocked) MomentumSetDamage(g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels));
 		if(cap <= 1.0f) return 1.0f;
 		const float f = 1.0f + (cap - 1.0f) * (lv / (float)g_cfg.momLevels);
 		static volatile LONG ml = 0;
@@ -4178,11 +4204,6 @@ namespace
 					}
 				}
 			}
-			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_momDmgF > 1.0f && (LONG)(now - g_momDmgAt) < 400)
-			{
-				result *= g_momDmgF;	// v0.32.0: dano extra do combo (impeto) do jogador
-				why = "momentum damage";
-			}
 			if(isPlayer && result < 0.0f && g_playerExhausted && g_cfg.exhaustBlockMult > 1.0f && (LONG)(now - g_lastPlayerBlockedTick) < 300 && (LONG)(now - g_lastPlayerBlockedTick) >= -50)
 			{
 				result *= g_cfg.exhaustBlockMult;	// exhausted: the block absorbs less
@@ -4268,7 +4289,6 @@ namespace
 				float lc = 0.0f, lm = 0.0f;
 				if(lethal && ReadAV(self, 24, &lc, &lm) && lc > 0.0f && -result < lc + 1000.0f)
 				{
-					g_lethalVictim = id; g_lethalHpBefore = lc;	// v0.32.2: diagnostico do que o motor faz com o dano de 1000
 					result = -(lc + 1000.0f);	// v0.32.1: 1000 de dano, aplicado POR ULTIMO e so ao alvo ligado (postura quebrada). Nenhuma reducao posterior lhe mexe.
 					why = "execution (lethal blow)";
 					// LethalAt=1 (o golpe que quebra): o motor ja passou da decisao; marca-se tambem aqui na mesma chamada, se o golpe ainda for este
@@ -4360,32 +4380,17 @@ namespace
 		}
 	}
 
-	// v0.32.2: ate 8 linhas. Vida do alvo logo depois de o motor aplicar o golpe de 1000 (dentro do mesmo pedido).
-	void LethalAfter(Actor * self)
-	{
-		static volatile LONG n = 0;
-		if(!self || !g_lethalVictim || self->formID != g_lethalVictim || n >= 8) return;
-		float c = 0.0f, m = 0.0f;
-		if(ReadAV(self, 24, &c, &m))
-		{
-			InterlockedIncrement(&n);
-			_MESSAGE("LETHAL-AFTER: victim=%08X hp before=%.1f right after the engine applied the blow=%.1f/%.1f", self->formID, (float)g_lethalHpBefore, c, m);
-		}
-		g_lethalVictim = 0;
-	}
 	void ReviveBoss(Actor * self, UInt32 id);
 	void __fastcall HookHD_Actor(Actor * self, void *, Actor * attacker, float amount)
 	{
 		amount = AdjustHealthDamage(self, attacker, amount);
 		g_origHD[0](self, attacker, amount);
-		LethalAfter(self);
 		if(g_bossPending && self && (UInt32)g_bossPending == self->formID) ReviveBoss(self, self->formID);
 	}
 	void __fastcall HookHD_Character(Actor * self, void *, Actor * attacker, float amount)
 	{
 		amount = AdjustHealthDamage(self, attacker, amount);
 		g_origHD[1](self, attacker, amount);
-		LethalAfter(self);
 		if(g_bossPending && self && (UInt32)g_bossPending == self->formID) ReviveBoss(self, self->formID);
 	}
 	// Poe o ator em BleedOut (estado + evento para o Papyrus): usado ao gastar uma vida extra.
@@ -5535,6 +5540,7 @@ namespace
 	// v0.33.0: abre/fecha a porta de combate; ao fechar apaga os estados dos NPCs (postura, marca de execucao) e repoe os GMST de combate.
 	void CombatGateTick(DWORD now)
 	{
+		MomentumTick(now);
 		if(!g_cfg.combatGate) return;
 		if(PlayerInCombatNow())
 		{
@@ -5553,6 +5559,7 @@ namespace
 				else ++it;
 			}
 			Unlock();
+			MomentumReset();
 			ApplyStaminaGMST(); g_regenResend = 1;
 			_MESSAGE("COMBAT GATE closed: %d NPC states cleared, combat-only stamina settings restored, vanilla stagger no longer suppressed", n);
 		}
@@ -5838,7 +5845,6 @@ namespace
 			Lock(); g_states.erase(best); Unlock();
 			return;
 		}
-		if(!(big && !g_cfg.execBigKill)) { PrimeLethal(f); hc = 1.0f; }	// v0.33.0: o E tambem deixa o alvo a 1 de vida (regra D cumprida: animacao letal)
 		Lock();
 		{
 			StateMap::iterator ie = g_states.find(best);

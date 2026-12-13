@@ -519,7 +519,7 @@ Function OwnExecution()
 	endif
 	; v0.29.19: modo 5 = Inpa original: o interruptor furtivo segue o menu; nos outros modos fica sempre a 0
 	float sneakWant = 0.0
-	int xm = NahIDWinNative.IniGetF("Execution", "Mode", 0.0) as int
+	int xm = ExecModeNow()
 	if xm == 5
 		sneakWant = NahIDWinNative.IniGetF("Execution", "SneakMode", 0.0)
 	endif
@@ -533,8 +533,31 @@ EndFunction
 ; do motor com esse global entre 1 e 2 E com o efeito poisebreak no alvo; a 0 o jogo nunca as escolhia (era isso que bloqueava a execucao vanilla).
 ; Com 1 o Inpa trata o golpe como "VioLens + dano de morte": o poisebreak imobiliza o alvo e o perk dele da o golpe letal no proximo golpe do jogador.
 ; Modos 1 (vanilla/VioLens) e 3 (ambos): 1. Os outros: 0.
+; v0.34.0: estilo de execucao do menu (0 vanilla/VioLens, 1 + animacao de script, 2 Kokusen, 3 Inpa original) -> modo interno 1/3/4/5 (o mesmo da DLL)
+int Function ExecModeNow()
+	float st = NahIDWinNative.IniGetF("Execution", "Style", -1.0)
+	if st >= -0.5
+		int si = st as int
+		if si <= 0
+			return 1
+		elseif si == 1
+			return 3
+		elseif si == 2
+			return 4
+		endif
+		return 5
+	endif
+	int m = NahIDWinNative.IniGetF("Execution", "Mode", 1.0) as int
+	if m <= 0
+		return 1
+	elseif m == 2
+		return 3
+	endif
+	return m
+EndFunction
+
 float Function BaseKillmove()
-	int m = NahIDWinNative.IniGetF("Execution", "Mode", 0.0) as int
+	int m = ExecModeNow()
 	if m == 5
 		return NahIDWinNative.IniGetF("Execution", "InpaMode", 1.0)
 	endif
