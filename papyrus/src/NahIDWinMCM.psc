@@ -93,7 +93,7 @@ int sFlag = 0
 ; 31 player_difficulty_on 32 player_taken 33 npc_difficulty_on 34 npc_taken
 
 int Function GetVersion()
-	return 37
+	return 38
 EndFunction
 
 ; Bloquear flechas/magia e resistir veneno vem do .ini ([Inpa] BlockArrow, BlockMagic, ResistPoison); ligados por omissao.
@@ -737,9 +737,7 @@ Function BuildTable(int tab)
 	AddSetting(20, 1, "Safety", "ControlsWatchdog", "Vigia de controles (log)", "Controls watchdog (log)", "Regista no log quando algum controle do jogador (menu, movimento, etc.) fica bloqueado. Ajuda a achar o mod que impede de salvar.", "Logs when a player control (menu, movement, etc.) gets blocked. Helps find the mod that stops saving.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(20, 1, "Safety", "AutoFix", "Reativar controles presos (automatico)", "Auto re-enable stuck controls", "Se os controles ficarem bloqueados depois do combate (e fora de menus), o mod tenta reativa-los. Pode interferir em cenas de missoes.", "If controls stay blocked after combat (outside menus) the mod tries to re-enable them. May interfere with quest scenes.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(20, 0, "Performance", "Mode", "Modo de desempenho (0 normal, 1 leve, 2 minimo)", "Performance mode (0 normal, 1 light, 2 minimal)", "Leve: sem log de depuracao, ciclos mais lentos. Minimo: tambem sem as nossas barras no HUD. Reinicie o jogo para aplicar tudo.", "Light: no debug log, slower loops. Minimal: also no own HUD bars. Restart the game to apply everything.", 0.0, 2.0, 1.0, 0.0)
-	AddSetting(25, 2, "Execution", "Style", "Estilo de execucao", "Execution style", "Base: Vanilla/VioLens (o jogo escolhe a execucao pela vida do alvo). Vanilla/VioLens + animacao de script: VioLens com a animacao pareada de script, feita pela DLL. Kokusen: animacao pareada propria. Inpa original: o Inpa decide tudo (ver os menus abaixo) e a nossa execucao fica desligada. A tecla E funciona em todos.", "Base: Vanilla/VioLens (the game picks the execution from the target's health). Vanilla/VioLens + script animation: VioLens with the paired script animation, done by the DLL. Kokusen: our own paired animation. Original Inpa: Inpa decides everything (see the menus below) and our execution is off. The E key works in all of them.", 0.0, 3.0, 1.0, 0.0)
-	AddSetting(25, 2, "Execution", "InpaMode", "Inpa original: modalidade", "Inpa original: type", "So com o modo 'Inpa original'. Dano aumentado x5 / VioLens com dano letal / VioLens com animacao de script / so animacao de script / so dano letal (como no menu do Inpa).", "Only with the 'Inpa original' mode. Increased damage x5 / VioLens with onekill damage / VioLens with script animation / script animation only / onekill damage only (as in the Inpa menu).", 0.0, 4.0, 1.0, 1.0)
-	AddSetting(25, 2, "Execution", "SneakMode", "Inpa original: execucao furtiva", "Inpa original: sneak execution", "So com o modo 'Inpa original'. Ataque furtivo pelas costas: desligado, dano aumentado ou animacao de script.", "Only with the 'Inpa original' mode. Backstab while sneaking: off, increased damage or script animation.", 0.0, 2.0, 1.0, 0.0)
+	AddSetting(25, 2, "Execution", "Style", "Estilo de execucao", "Execution style", "Vanilla/VioLens: o jogo e o VioLens decidem a execucao pela vida do alvo, sem nenhum efeito nem som do mod. Vanilla/VioLens + animacao de script: o mesmo, com a animacao pareada de script feita pela DLL. Kokusen: animacao pareada propria. A tecla E funciona em todos.", "Vanilla/VioLens: the game and VioLens decide the execution from the target's health, with no effect or sound from the mod. Vanilla/VioLens + script animation: the same, with the paired script animation done by the DLL. Kokusen: our own paired animation. The E key works in all of them.", 0.0, 2.0, 1.0, 0.0)
 	AddSetting(25, 1, "Execution", "KeyActivate", "Executar com a tecla Ativar (E)", "Execute with the Activate key (E)", "Ligado: com um alvo de postura quebrada ao pe de ti, premir E executa-o (animacao pareada; script em gigantes). Serve quando o golpe seguinte nao o executou. Sem alvo quebrado, o E funciona como sempre.", "On: with a posture-broken target near you, pressing E executes it (paired animation; script animation on giants). Use it when the next hit did not execute. With no broken target, E works as usual.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(25, 0, "Execution", "KeyRange", "Alcance da tecla de execucao", "Execute key reach", "Distancia maxima do alvo para a tecla E executar (70 = cerca de 1 metro).", "Maximum distance to the target for the E key to execute (70 = about 1 meter).", 50.0, 600.0, 10.0, 250.0)
 	AddSetting(25, 1, "Execution", "KillBigCreatures", "Executar gigantes/dragoes", "Execute giants/dragons", "Ligado: gigantes, chefes e dragoes tambem levam a execucao letal. Desligado: nao levam execucao letal (so o script, nos modos que o tem).", "On: giants, bosses and dragons also get the lethal execution. Off: no lethal execution for them (script only, in the modes that have it).", 0.0, 1.0, 1.0, 0.0)
@@ -796,10 +794,10 @@ Function BuildTable(int tab)
 	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
 	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
-	AddSetting(22, 1, "Momentum", "Enabled", "Zona Kokusen (combo do jogador)", "Kokusen Zone (player combo)", "Cada golpe que acerta dentro da janela sobe um nivel do combo: quanto mais alto, mais dano de poise, de postura e de arma, ate um teto. Perde-se com o tempo ou ao levar stagger.", "Each hit that lands inside the window raises the combo one level: the higher it is, the more poise, posture and weapon damage, up to a cap. Lost with time or when staggered.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(22, 1, "Momentum", "Enabled", "Kocho (combo do jogador)", "Kocho (player combo)", "Cada golpe que acerta dentro da janela sobe um nivel do combo: quanto mais alto, mais dano de poise, de postura e de arma, ate um teto. Perde-se com o tempo ou ao levar stagger.", "Each hit that lands inside the window raises the combo one level: the higher it is, the more poise, posture and weapon damage, up to a cap. Lost with time or when staggered.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(22, 1, "Momentum", "AllWeapons", "Impeto com todas as armas", "Momentum with all weapons", "Ligado: qualquer arma ganha combo. Desligado: so armas pequenas e punhos.", "On: every weapon gains combo. Off: small weapons and fists only.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(22, 0, "Momentum", "PlayerCap", "Teto do combo - poise e postura (x)", "Combo cap - poise and posture (x)", "Multiplicador maximo do dano de poise/postura no nivel mais alto.", "Maximum poise/posture damage multiplier at the top level.", 1.0, 4.0, 0.1, 2.0)
-	AddSetting(22, 0, "Momentum", "DamagePercent", "Teto do combo - dano da arma (+%)", "Combo cap - weapon damage (+%)", "Dano normal extra no nivel mais alto do combo. 0 = so poise e postura.", "Extra normal damage at the top combo level. 0 = poise and posture only.", 0.0, 100.0, 5.0, 30.0)
+	AddSetting(22, 0, "Momentum", "DamagePercent", "Teto do combo - dano da arma (+%)", "Combo cap - weapon damage (+%)", "Dano extra do golpe no nivel mais alto do combo, aplicado no proprio golpe (so nos golpes do jogador que acertam, sem bloqueio). 0 = so poise e postura.", "Extra hit damage at the top combo level, applied to the hit itself (only the player's hits that land, not blocked). 0 = poise and posture only.", 0.0, 100.0, 5.0, 30.0)
 	AddSetting(23, 0, "ActorClass", "UndeadPoise", "Poise: Mortos-vivos (draugr, esqueletos) (x)", "Poise: Undead (draugr, skeletons) (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.0)
 	AddSetting(23, 0, "ActorClass", "SmallBeastPoise", "Poise: Animais pequenos (aranhas, skeevers) (x)", "Poise: Small animals (spiders, skeevers) (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 0.6)
 	AddSetting(23, 0, "ActorClass", "BeastPoise", "Poise: Animais (lobos, ursos, sabre-cats) (x)", "Poise: Animals (wolves, bears, sabre cats) (x)", "Multiplicador do poise maximo deste tipo de ator. Humanos = 1.0 (referencia). Gigantes e trolls: ver Bosses, gigantes.", "Max poise multiplier for this actor type. Humans = 1.0 (reference). Giants and trolls: see Bosses, giants.", 0.2, 4.0, 0.05, 1.0)
@@ -818,9 +816,9 @@ Function BuildTable(int tab)
 	AddSetting(24, 0, "ActorClass", "DaedraAttack", "Dano de poise/postura: Daedra e espiritos (x)", "Poise/posture damage: Daedra and spirits (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
 	AddSetting(24, 0, "ActorClass", "DragonPosture", "Postura: Dragoes (x)", "Posture: Dragons (x)", "Multiplicador da postura maxima deste tipo.", "Max posture multiplier for this type.", 0.2, 4.0, 0.05, 1.0)
 	AddSetting(24, 0, "ActorClass", "DragonAttack", "Dano de poise/postura: Dragoes (x)", "Poise/posture damage: Dragons (x)", "Multiplicador do dano de poise e postura que este tipo causa.", "Multiplier of the poise and posture damage this type deals.", 0.2, 3.0, 0.05, 1.0)
-	AddSetting(22, 0, "Momentum", "WindowSeconds", "Janela entre golpes (s)", "Window between hits (s)", "Sem acertar durante este tempo a Zona comeca a descer (ver a descida abaixo).", "Without landing a hit for this long the Zone starts to fall (see the fall rate below).", 0.4, 4.0, 0.1, 2.0)
-	AddSetting(22, 0, "Momentum", "DecayPerSecond", "Descida depois da janela (niveis/s)", "Fall after the window (levels/s)", "Passada a janela, a Zona perde este numero de niveis por segundo, em vez de cair a zero de repente. 0 = nunca desce (so ao sair do combate).", "After the window the Zone loses this many levels per second instead of dropping to zero at once. 0 = never falls (only when combat ends).", 0.0, 5.0, 0.25, 1.0)
-	AddSetting(22, 0, "Momentum", "VarietyBonus", "Bonus por variar golpes (x)", "Variety bonus (x)", "Trocar de tipo de golpe (leve, forte, bash) sobe a Zona mais depressa: o nivel ganho e multiplicado por este valor.", "Switching attack type (light, power, bash) raises the Zone faster: the level gained is multiplied by this value.", 1.0, 3.0, 0.1, 1.5)
+	AddSetting(22, 0, "Momentum", "WindowSeconds", "Janela entre golpes (s)", "Window between hits (s)", "Sem acertar durante este tempo o Kocho comeca a descer (ver a descida abaixo).", "Without landing a hit for this long Kocho starts to fall (see the fall rate below).", 0.4, 4.0, 0.1, 2.0)
+	AddSetting(22, 0, "Momentum", "DecayPerSecond", "Descida depois da janela (niveis/s)", "Fall after the window (levels/s)", "Passada a janela, o Kocho perde este numero de niveis por segundo, em vez de cair a zero de repente. 0 = nunca desce (so ao sair do combate).", "After the window Kocho loses this many levels per second instead of dropping to zero at once. 0 = never falls (only when combat ends).", 0.0, 5.0, 0.25, 1.0)
+	AddSetting(22, 0, "Momentum", "VarietyBonus", "Bonus por variar golpes (x)", "Variety bonus (x)", "Trocar de tipo de golpe (leve, forte, bash) sobe o Kocho mais depressa: o nivel ganho e multiplicado por este valor.", "Switching attack type (light, power, bash) raises Kocho faster: the level gained is multiplied by this value.", 1.0, 3.0, 0.1, 1.5)
 	AddSetting(22, 0, "Momentum", "Levels", "Niveis ate ao teto", "Levels to the cap", "Quantos niveis para chegar ao teto. Golpe forte conta 1.5 e bash 1.2.", "How many levels to reach the cap. A power attack counts 1.5 and a bash 1.2.", 2.0, 10.0, 1.0, 5.0)
 	AddSetting(22, 0, "Momentum", "LosePoisePercent", "Perde o impeto com poise abaixo de (%)", "Lose momentum with poise below (%)", "Se o poise de quem ataca cair abaixo disto, o impeto perde-se.", "If the attacker's poise falls below this, the momentum is lost.", 0.0, 100.0, 5.0, 50.0)
 	AddSetting(17, 1, "PoiseHold", "Enabled", "Poise quebrado prende o alvo", "Broken poise holds the target", "Poise quebrado: stagger do tamanho do ataque (leve = medio, forte = grande, gigante = maximo). Durante o tempo o NPC nao ataca nem levanta a guarda. Depois o poise enche.", "Broken poise: stagger sized by the attack (light = medium, power = large, giant = largest). During the time the NPC cannot attack or raise its guard. Then poise refills.", 0.0, 1.0, 1.0, 1.0)
@@ -1142,7 +1140,7 @@ int Function IniChoiceCount(string key)
 		return 2
 	endif
 	if key == "Style"
-		return 4
+		return 3
 	endif
 	if key == "InpaMode"
 		return 5
@@ -1156,10 +1154,8 @@ string Function IniChoiceName(string key, int v)
 			return Tr("Vanilla / VioLens", "Vanilla / VioLens")
 		elseif v == 1
 			return Tr("Vanilla / VioLens + Script animation", "Vanilla / VioLens + animacao de script")
-		elseif v == 2
-			return "Kokusen"
 		endif
-		return Tr("Inpa original (modes below)", "Inpa original (modos abaixo)")
+		return "Kokusen"
 	endif
 	if key == "InpaMode"
 		if v <= 0
@@ -1324,6 +1320,7 @@ Function DoRepairButton(int a_option)
 	SetTextOptionValue(a_option, Tr("Working...", "A processar..."))
 	repairDone = false
 	repairReport = ""
+	NahIDWinNative.RequestSwitch(false)
 	SetModOn(false)
 	NahIDWinNative.ModActive()
 	SendModEvent("NahIDWin_Repair", "", 0.0)
@@ -1421,7 +1418,7 @@ Function DrawPage5()
 	SetCursorPosition(0)
 	DrawBlock(25, "Execution", "Execucao")
 	DrawBlock(14, "Extra Lives", "Vidas extra")
-	DrawBlock(22, "Kokusen Zone (combo momentum)", "Zona Kokusen (impeto de combo)")
+	DrawBlock(22, "Kocho (combo momentum)", "Kocho (impeto de combo)")
 	SetCursorPosition(1)
 	DrawBlock(3, "Rage", "Furia")
 	DrawBlock(15, "Supreme Rage (fire aura)", "Supremo Rage (aura de fogo)")
@@ -1446,6 +1443,7 @@ Event OnOptionSelect(int a_option)
 	if k == 1
 		bool turnOn = !ModOn()
 		SetToggleOptionValue(a_option, turnOn)
+		NahIDWinNative.RequestSwitch(turnOn)	; v0.35.0: a DLL escreve o interruptor e regista o pedido no log
 		SetModOn(turnOn)
 		NahIDWinNative.ModActive()	; v0.30.0: a DLL liga ou desliga tudo agora (nao espera pelo proximo ciclo)
 		ForcePageReset()

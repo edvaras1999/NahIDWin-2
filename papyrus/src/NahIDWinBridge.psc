@@ -533,7 +533,7 @@ EndFunction
 ; do motor com esse global entre 1 e 2 E com o efeito poisebreak no alvo; a 0 o jogo nunca as escolhia (era isso que bloqueava a execucao vanilla).
 ; Com 1 o Inpa trata o golpe como "VioLens + dano de morte": o poisebreak imobiliza o alvo e o perk dele da o golpe letal no proximo golpe do jogador.
 ; Modos 1 (vanilla/VioLens) e 3 (ambos): 1. Os outros: 0.
-; v0.34.0: estilo de execucao do menu (0 vanilla/VioLens, 1 + animacao de script, 2 Kokusen, 3 Inpa original) -> modo interno 1/3/4/5 (o mesmo da DLL)
+; v0.35.0: estilo de execucao do menu (0 vanilla/VioLens, 1 + animacao de script, 2 Kokusen) -> modo interno 1/3/4 (o mesmo da DLL)
 int Function ExecModeNow()
 	float st = NahIDWinNative.IniGetF("Execution", "Style", -1.0)
 	if st >= -0.5
@@ -545,13 +545,15 @@ int Function ExecModeNow()
 		elseif si == 2
 			return 4
 		endif
-		return 5
+		return 1
 	endif
 	int m = NahIDWinNative.IniGetF("Execution", "Mode", 1.0) as int
 	if m <= 0
 		return 1
 	elseif m == 2
 		return 3
+	elseif m >= 5
+		return 1
 	endif
 	return m
 EndFunction

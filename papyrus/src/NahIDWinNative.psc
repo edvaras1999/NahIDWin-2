@@ -30,6 +30,8 @@ float Function GetRegenPercent() global native
 float Function GetCombatRegen(bool inCombat) global native
 ; v0.28.0: estado real do mod (interruptor unico, o mesmo do menu). Falso = o mod nao mexe em nada.
 bool Function ModActive() global native
+; v0.35.0: o clique do menu: a DLL escreve o interruptor e regista o pedido no log
+bool Function RequestSwitch(bool a_on) global native
 ; v0.29.9: o plugin (por exemplo VioLens.esp) esta carregado?
 bool Function ModLoaded(string name) global native
 ; v0.29.9: uma chamada por ciclo enquanto exausto: 0 = continua, 1 = terminou (a DLL ja deu a estamina de recuperacao)

@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.34.0 (momentum flow, execution style, menu reorganised; life-to-1 prime removed)"
+#define PLUGIN_VERSION_STR	"0.35.0 (kocho damage in the hit, menu switch by the DLL, Inpa execution style removed)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -481,6 +481,7 @@ namespace
 	}
 
 	bool ModOn();
+	float MomentumHitBonus(DWORD now);
 	bool SetGMSTFloat(const char * name, float value);
 	void ApplyHealthGMST();
 	void ApplyResistGMST();
@@ -755,9 +756,10 @@ namespace
 		if(c.combatHold < 2.0f) c.combatHold = 2.0f;
 		{	// v0.34.0: sem opcao "desligado". Style 0 vanilla/VioLens, 1 VioLens + animacao de script, 2 Kokusen, 3 Inpa original. Sem Style, le o Mode antigo (0->1, 2->3).
 			const int sty = IniI("Execution", "Style", -1);
-			static const int styMap[4] = { 1, 3, 4, 5 };
-			if(sty >= 0 && sty <= 3) c.execMode = styMap[sty];
-			else { c.execMode = IniI("Execution", "Mode", 1); if(c.execMode == 0) c.execMode = 1; else if(c.execMode == 2) c.execMode = 3; }
+			static const int styMap[3] = { 1, 3, 4 };
+			if(sty >= 0 && sty <= 2) c.execMode = styMap[sty];
+			else if(sty > 2) c.execMode = 1;	// v0.35.0: "Inpa original" saiu; quem o tinha fica no Vanilla/VioLens
+			else { c.execMode = IniI("Execution", "Mode", 1); if(c.execMode == 0 || c.execMode == 5) c.execMode = 1; else if(c.execMode == 2) c.execMode = 3; }
 		}	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
 		if(c.execMode < 0 || c.execMode > 5) c.execMode = 0;	// v0.29.19: 5 = Inpa original (a DLL nao intervem na execucao)
 		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
@@ -1162,8 +1164,39 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
+	// v0.35.0: multiplica o dano fisico (+38) e o total (+3C) do golpe ANTES de o motor o aplicar (o mesmo que o Valhalla faz). Devolve o total antes/depois.
+	volatile UInt32 g_kochoVictim = 0; volatile float g_kochoTotal = 0.0f; volatile float g_kochoScale = 1.0f; volatile DWORD g_kochoAt = 0;
+	bool ScaleHitDamage(void * hit, float mult, float * before, float * after)
+	{
+		__try
+		{
+			float * phys = (float *)((UInt8 *)hit + 0x38);
+			float * tot = (float *)((UInt8 *)hit + 0x3C);
+			const float t = *tot;
+			if(!(t >= 0.0f) || !(t < 100000.0f) || !(*phys >= 0.0f) || !(*phys < 100000.0f)) return false;
+			*before = t;
+			if(mult != 1.0f) { *phys *= mult; *tot *= mult; }
+			*after = *tot;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
 	{
+		if(self && hit && (g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f)))
+		{
+			UInt32 victim = 0, aggressor = 0, flags = 0;
+			if(ReadHitHeader(self, hit, &victim, &aggressor, &flags) && aggressor == 0x00100000 && !(flags & 0x1) && victim != 0x14)
+			{
+				const DWORD now = GetTickCount();
+				const float bonus = MomentumHitBonus(now);
+				float b = 0.0f, a = 0.0f;
+				if(ScaleHitDamage(hit, 1.0f + bonus, &b, &a))
+				{
+					g_kochoVictim = victim; g_kochoTotal = a; g_kochoScale = 1.0f + bonus; g_kochoAt = now;
+				}
+			}
+		}
 		if(g_cfg.fatalFlag && self && hit && (LONG)(GetTickCount() - g_lethalAnyUntil) < 0)
 		{
 			UInt32 victim = 0, aggressor = 0, flags = 0;
@@ -1186,7 +1219,7 @@ namespace
 	void InstallHitHook()
 	{
 		static bool done = false;
-		if(done || !g_cfg.fatalFlag) return;
+		if(done || !(g_cfg.fatalFlag || g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f))) return;
 		static const UInt8 expect[11] = { 0x81, 0xEC, 0x5C, 0x02, 0x00, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF1 };
 		UInt8 * target = (UInt8 *)kHitFuncAddr;
 		unsigned char have[11];
@@ -2717,28 +2750,10 @@ namespace
 	// v0.29.19: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
 	struct MomState { float lvl; DWORD last; int kind; };
 	std::map<UInt32, MomState> g_mom;
-	volatile LONG g_momGmstOn = 0; volatile float g_momBonusSet = 0.0f;
-	// v0.34.0: bonus de dano de arma do impeto SEM o gancho de vida (que corre depois de o motor ja ter tirado a vida): escala o multiplicador
-	// de dificuldade "dano dado pelo jogador" (fDiffMultHPByPC*), o mesmo que o motor aplica ao calcular o golpe. So com [Health] Enabled=1.
-	void MomentumSetDamage(float bonus)
+	// v0.35.0 (Kocho): o bonus de dano da arma e aplicado NO PROPRIO GOLPE (HitHook, antes de o motor tirar a vida), nao por GMST.
+	float MomentumHitBonus(DWORD now)
 	{
-		if(!g_cfg.healthEnabled || !g_dataLoaded || !ModOn()) return;
-		if(bonus < 0.0f) bonus = 0.0f;
-		if(fabsf(bonus - g_momBonusSet) < 0.02f && (bonus > 0.0f) == (g_momGmstOn != 0)) return;
-		static const char * byPC[6] = { "fDiffMultHPByPCVE", "fDiffMultHPByPCE", "fDiffMultHPByPCN", "fDiffMultHPByPCH", "fDiffMultHPByPCVH", "fDiffMultHPByPCL" };
-		const float v = g_cfg.healthDealt * (1.0f + bonus);
-		for(int i = 0; i < 6; i++) SetGMSTFloat(byPC[i], v);
-		g_momBonusSet = bonus; g_momGmstOn = (bonus > 0.0f) ? 1 : 0;
-	}
-	void MomentumReset()
-	{
-		Lock(); g_mom.clear(); Unlock();
-		if(g_momGmstOn) MomentumSetDamage(0.0f);
-	}
-	// chamada pelo relogio: quando o jogador deixa de bater (janela + descida), o bonus de dano volta a zero
-	void MomentumTick(DWORD now)
-	{
-		if(!g_momGmstOn) return;
+		if(!g_cfg.momEnabled || g_cfg.momDmgPct <= 0.0f || !ModOn()) return 0.0f;
 		float lv = 0.0f;
 		Lock();
 		{
@@ -2750,8 +2765,13 @@ namespace
 			}
 		}
 		Unlock();
-		if(lv <= 0.0f) MomentumSetDamage(0.0f);
-		else MomentumSetDamage(g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels));
+		if(lv <= 0.0f) return 0.0f;
+		if(lv > (float)g_cfg.momLevels) lv = (float)g_cfg.momLevels;
+		return g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels);
+	}
+	void MomentumReset()
+	{
+		Lock(); g_mom.clear(); Unlock();
 	}
 	// v0.29.19 / v0.34.0: impeto. Devolve o multiplicador do dano de poise/postura deste golpe e depois sobe o nivel do atacante.
 	float MomentumFactor(const HitInfo & h, DWORD now)
@@ -2792,7 +2812,6 @@ namespace
 		}
 		Unlock();
 		const float cap = h.attacker.isPlayer ? g_cfg.momCapPlayer : g_cfg.momCapNpc;
-		if(h.attacker.isPlayer && g_cfg.momDmgPct > 0.0f && !blocked) MomentumSetDamage(g_cfg.momDmgPct * (lv / (float)g_cfg.momLevels));
 		if(cap <= 1.0f) return 1.0f;
 		const float f = 1.0f + (cap - 1.0f) * (lv / (float)g_cfg.momLevels);
 		static volatile LONG ml = 0;
@@ -4295,6 +4314,13 @@ namespace
 					if(g_cfg.fatalFlag && g_cfg.execLethalAt == 1 && g_curHit && g_curHitTid == GetCurrentThreadId()) LogFatal("late", id, (void *)g_curHit);
 				}
 			}
+			if(!isPlayer && amount < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.diag && g_kochoVictim == id && (LONG)(now - g_kochoAt) < 400)
+			{
+				static volatile LONG kcLogged = 0;	// no maximo 12 linhas: prova se o dano do golpe (+3C) e o que o motor aplica
+				if(InterlockedIncrement(&kcLogged) <= 12)
+					_MESSAGE("KOCHO-CHECK: victim=%08X hit total=%.1f (scale x%.2f) engine health damage=%.1f ratio %.2f", id, g_kochoTotal, g_kochoScale, -amount, g_kochoTotal > 0.01f ? -amount / g_kochoTotal : 0.0f);
+				g_kochoVictim = 0;
+			}
 			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.diag)
 			{
 				static volatile LONG lsLogged = 0;	// no maximo 15 linhas: golpes letais do jogador e o que o mod fez ao dano
@@ -5086,7 +5112,8 @@ namespace
 		}
 		Unlock();
 		if(!go) return;
-		SendStaggerEvent((TESObjectREFR *)a, 0x14, 7);
+		// v0.35.0: o stagger de exaustao do NPC toca direto pelo grafo (antes ia pelo Papyrus e demorava 0,2 a 1 s); o Papyrus fica so de reserva
+		if(!(g_cfg.staggerMode == 1 && g_cfg.behavior && NativeStaggerSize((TESObjectREFR *)a, g_cfg.exhaustAnim, NULL))) SendStaggerEvent((TESObjectREFR *)a, 0x14, 7);
 		float c = 0.0f, m = 0.0f;
 		if(g_cfg.npcExhaustRecoverPct > 0.0f && ReadAV(a, 26, &c, &m))
 		{
@@ -5540,7 +5567,6 @@ namespace
 	// v0.33.0: abre/fecha a porta de combate; ao fechar apaga os estados dos NPCs (postura, marca de execucao) e repoe os GMST de combate.
 	void CombatGateTick(DWORD now)
 	{
-		MomentumTick(now);
 		if(!g_cfg.combatGate) return;
 		if(PlayerInCombatNow())
 		{
@@ -5879,7 +5905,7 @@ namespace
 			const bool isLegacyBlockControl = id && strcmp(id, "Left Attack/Block") == 0;
 			if(isBlockStart || isBlockStop || isLeftAttack || isLegacyBlockControl)
 			{
-				if(g_cfg.diag && InterlockedIncrement(&g_blockInputLogCount) <= 80)
+				if(g_cfg.diag && (down || up) && InterlockedIncrement(&g_blockInputLogCount) <= 40)
 					_MESSAGE("block input: control=%s value=%.1f held=%.3f device=%d down=%d up=%d", id ? id : "(null)", value, be->timer, (int)ev->deviceType, down ? 1 : 0, up ? 1 : 0);
 				if(isBlockStart || ((isLeftAttack || isLegacyBlockControl) && down)) OnBlockDown();
 				else if(isBlockStop || ((isLeftAttack || isLegacyBlockControl) && up)) OnBlockUp();
@@ -6192,6 +6218,29 @@ namespace
 		return base;
 	}
 	bool N_ModActive(StaticFunctionTag *) { ModSwitchTick(GetTickCount()); return ModOn(); }
+	// v0.35.0: o clique do menu passa primeiro por aqui. A DLL escreve ela propria o interruptor (o global do save) e regista o pedido no log,
+	// por isso o clique funciona mesmo que a propriedade do script do menu falhe, e o log mostra se o pedido chegou.
+	bool WriteSwitchGlobal(float v)
+	{
+		__try
+		{
+			if(!g_inpaTurn) return false;
+			*(volatile float *)((UInt8 *)g_inpaTurn + 0x20) = v;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	bool N_RequestSwitch(StaticFunctionTag *, bool on)
+	{
+		if(!g_dataLoaded) { _MESSAGE("MCM REQUEST: switch -> %s ignored (game data not loaded yet)", on ? "ON" : "OFF"); return false; }
+		InpaTurnOn();	// procura o global se ainda nao foi procurado
+		bool wrote = false;
+		if(g_cfg.inpaMode) wrote = WriteSwitchGlobal(on ? 1.0f : 0.0f);
+		else { WritePrivateProfileStringA("General", "Enabled", on ? "1" : "0", g_iniPath); g_cfg.enabled = on ? 1 : 0; wrote = true; }
+		_MESSAGE("MCM REQUEST: switch -> %s (%s)", on ? "ON" : "OFF", wrote ? (g_cfg.inpaMode ? "global written by the DLL" : "ini written by the DLL") : "FAILED: switch global not found");
+		ModSwitchTick(GetTickCount());
+		return wrote;
+	}
 	// v0.29.9: o plugin (esp/esm) esta na lista de carregados? (o MCM mostra se o VioLens foi detectado)
 	bool N_ModLoaded(StaticFunctionTag *, BSFixedString name)
 	{
@@ -6431,6 +6480,7 @@ namespace
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, float>("GetBleedSeconds", "NahIDWinNative", N_GetBleedSeconds, registry));
 		registry->RegisterFunction(new NativeFunction3 <StaticFunctionTag, float, SInt32, SInt32, float>("GetSwingCost", "NahIDWinNative", N_GetSwingCost, registry));
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, bool>("ModActive", "NahIDWinNative", N_ModActive, registry));
+		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, bool, bool>("RequestSwitch", "NahIDWinNative", N_RequestSwitch, registry));
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, SInt32>("ExhaustTick", "NahIDWinNative", N_ExhaustTick, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, bool, BSFixedString>("ModLoaded", "NahIDWinNative", N_ModLoaded, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, SInt32>("SwingEvent", "NahIDWinNative", N_SwingEvent, registry));
