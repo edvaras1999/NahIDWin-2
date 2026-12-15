@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.35.0 (kocho damage in the hit, menu switch by the DLL, Inpa execution style removed)"
+#define PLUGIN_VERSION_STR	"0.36.0 (mod cycle moved out of the HUD into the player update, bars off by default)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -6772,12 +6772,12 @@ namespace
 		SendRegenEvent(r, ex);
 	}
 
-	void FillHudData(GFxValue * o)
+	// v0.36.0: o ciclo do mod corre no PlayerCharacter::Update (todas as frames), nao no HUD.
+	// Antes, TickRegen/fim da exaustao/bloqueio/etc. so corriam se o widget do HUD carregasse: sem barras o mod ficava parado.
+	void PlayerFrame(DWORD now)
 	{
-		const DWORD now = GetTickCount();
 		ModSwitchTick(now);
-		const bool ready = ModOn() && g_cfg.wEnabled && g_dataLoaded && Engine::Player() && !AnyMenuOpen() && (LONG)(now - g_settleUntil) >= 0;
-		PutBool(o, "ready", ready);
+		const bool ready = ModOn() && g_dataLoaded && Engine::Player() && !AnyMenuOpen() && (LONG)(now - g_settleUntil) >= 0;
 		if(!ready) return;
 		MaybeReloadConfig(now);	// v0.26.2: o MCM grava o .ini sem recarregar; aqui a DLL repara e recarrega uma vez
 		static DWORD lastTicks = 0;
@@ -6832,6 +6832,59 @@ namespace
 			}
 		}
 		SyncEssential();
+	}
+
+	typedef void (__thiscall * PlayerUpdateFn)(PlayerCharacter *, float);
+	PlayerUpdateFn	g_origPlayerUpdate = NULL;
+	volatile LONG	g_frameBusy = 0;
+	volatile DWORD	g_frameLast = 0;
+	volatile LONG	g_frameHooked = 0;
+
+	void __fastcall HookPlayerUpdate(PlayerCharacter * self, void *, float dt)
+	{
+		g_origPlayerUpdate(self, dt);
+		const DWORD now = GetTickCount();
+		if(now - g_frameLast < 30) return;	// ~30 ciclos por segundo chegam; a frame do jogo pode ser 60 ou mais
+		if(InterlockedExchange(&g_frameBusy, 1) != 0) return;
+		g_frameLast = now;
+		PlayerFrame(now);
+		InterlockedExchange(&g_frameBusy, 0);
+	}
+
+	// Slot 172 da vtable do PlayerCharacter (0x010D201C) = Update(float). Verificado no TESV.exe 1.9.32: a funcao original e a 0x0074EF80.
+	void InstallFrameHook()
+	{
+		if(g_frameHooked) return;
+		void ** slot = (void **)(0x010D201C + 172 * 4);
+		static const unsigned char expect[12] = { 0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0x84,0x00,0x00,0x00 };
+		unsigned char have[12];
+		if(!ReadBytes((void *)0x0074EF80, have, 12) || memcmp(have, expect, 12) != 0)
+		{
+			_MESSAGE("frame hook: the game function at 0074EF80 does not match - NOT installed (the mod cycle will NOT run)");
+			return;
+		}
+		DWORD protection = 0, ignored = 0;
+		if(!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &protection)) { _MESSAGE("frame hook: could not unprotect the slot - NOT installed (the mod cycle will NOT run)"); return; }
+		void * previous = NULL;
+		bool ok = false;
+		for(int tries = 0; tries < 8; tries++)
+		{
+			previous = *slot;
+			if(!IsExecutableAddr(previous)) break;
+			g_origPlayerUpdate = (PlayerUpdateFn)previous;
+			if(InterlockedCompareExchangePointer(slot, (void *)&HookPlayerUpdate, previous) == previous) { ok = true; break; }
+		}
+		VirtualProtect(slot, sizeof(void *), protection, &ignored);
+		if(ok) { g_frameHooked = 1; _MESSAGE("frame hook: player update slot %08X chained to %p (the mod cycle runs here, independent of the HUD)", (unsigned)(UInt32)slot, previous); }
+		else { g_origPlayerUpdate = NULL; _MESSAGE("frame hook: could not install - the mod cycle will NOT run"); }
+	}
+
+	void FillHudData(GFxValue * o)
+	{
+		const DWORD now = GetTickCount();
+		const bool ready = ModOn() && g_cfg.wEnabled && g_dataLoaded && Engine::Player() && !AnyMenuOpen() && (LONG)(now - g_settleUntil) >= 0;
+		PutBool(o, "ready", ready);
+		if(!ready) return;
 
 		BarInfo pi = { 1.0f, 0, 1.0f, false, 0.0f };
 		bool pOn = false;
@@ -6937,6 +6990,7 @@ namespace
 					const bool ok = InvokeLoadHud(v);
 					_MESSAGE("hud widget: NahIDWinHUD.swf load requested (%s)", ok ? "ok" : "FAILED");
 				}
+				else _MESSAGE("hud widget: HUD Menu opened but its view is not available - own bars not loaded (the mod cycle does not depend on them)");
 			}
 			return kEvent_Continue;
 		}
@@ -6975,6 +7029,7 @@ namespace
 				InstallHudSink();
 				InstallHealthHook();
 				InstallHitHook();
+				InstallFrameHook();
 				TryHud();	// v0.30.0: os Game Settings so se aplicam depois de carregar um save (e so com o mod ligado)
 				break;
 
