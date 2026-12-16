@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.37.0 (exhausted: attack button gated at the input handler, NPC exhaustion no longer staggers)"
+#define PLUGIN_VERSION_STR	"0.38.0 (parry damage zeroed in the hit, attack held after a self poise break, NPC exhaustion stagger level 2)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -557,9 +557,9 @@ namespace
 		c.animTier[4]	= IniI("Behavior", "PostureBreakAnim", 4);
 		c.animTier[5]	= IniI("Behavior", "ParryAnim", 2);
 		c.knockAnim		= IniI("Behavior", "KnockbackAnim", 3);	// v0.29.3: nivel Maxsu (1 pequeno .. 4 enorme) do stagger pesado de golpe forte/gigante
-		c.exhaustAnim	= IniI("Behavior", "ExhaustAnim", 3);	// v0.29.3: nivel Maxsu do stagger de um NPC sem estamina
+		c.exhaustAnim	= IniI("Behavior", "ExhaustAnim", 2);	// v0.29.3: nivel Maxsu do stagger de um NPC sem estamina
 		if(c.knockAnim < 1 || c.knockAnim > 4) c.knockAnim = 3;
-		if(c.exhaustAnim < 1 || c.exhaustAnim > 4) c.exhaustAnim = 3;
+		if(c.exhaustAnim < 1 || c.exhaustAnim > 4) c.exhaustAnim = 2;
 		for(int q = 1; q <= 5; q++) if(c.animTier[q] < 1 || c.animTier[q] > 4) c.animTier[q] = (q > 4) ? 2 : q;
 		c.suppressVanilla = IniI("Stagger", "SuppressVanilla", 1);	// v0.29.12: 1 = o stagger do jogo no jogador so passa se a postura/poise o permitir; nunca e engolido com o bloqueio premido
 		c.npcGuardRules	= 0;	// v0.24.2: NPC guard rules (block suppression) removed; NPC AI stays vanilla
@@ -1065,6 +1065,7 @@ namespace
 	DWORD g_fleeTick = 0;
 	extern volatile DWORD g_exhaustBlockUntil;
 	extern volatile LONG g_playerExhausted;
+	extern volatile DWORD g_selfLockUntil;
 	volatile LONG	g_plWeaponType = -1;	// v0.26.4: type of the last weapon the player hit with (picks the parry sound)
 	volatile LONG	g_leftType = 0;			// tipo do item da mao esquerda (Papyrus GetEquippedItemType: 10 = escudo)
 	volatile LONG	g_deflectOn = 0;		// parry numa magia: enquanto segurar o bloqueio, a magia e devolvida
@@ -1182,8 +1183,35 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
+	bool ParryWindowActive(DWORD now);
+	bool DeflectBlocks(UInt32 attackerId, DWORD now);
+	bool InFront(Actor * self, Actor * attacker);
+	Actor * ActorFromHandle(UInt32 h);
+	// v0.38.0 (Modo 0): o golpe aparado nao causa dano de vida. Zerado AQUI, antes de o motor o aplicar (no gancho de dano da vida ja era tarde:
+	// o motor deixava ~1 de dano mesmo com o parry). Mesma condicao que o gancho de dano: janela do parry + atacante a frente.
+	void ParryZeroHit(void * hit, UInt32 aggressorHandle)
+	{
+		const DWORD now = GetTickCount();
+		if(!ParryWindowActive(now)) return;
+		Actor * attacker = ActorFromHandle(aggressorHandle);
+		Actor * pl = (Actor *)Engine::Player();
+		if(!attacker || !pl || attacker == pl) return;
+		if(DeflectBlocks(attacker->formID, now)) return;
+		if(!InFront(pl, attacker)) return;
+		float b = 0.0f, a = 0.0f;
+		if(ScaleHitDamage(hit, 0.0f, &b, &a))
+		{
+			static volatile LONG logged = 0;
+			if(InterlockedIncrement(&logged) <= 12) _MESSAGE("PARRY: hit damage %.1f zeroed before the engine applied it (attacker %08X)", b, attacker->formID);
+		}
+	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
 	{
+		if(self && hit && g_cfg.parryNoDamage && !g_cfg.inpaMode && ModOn())
+		{
+			UInt32 pv = 0, pa = 0, pf = 0;
+			if(ReadHitHeader(self, hit, &pv, &pa, &pf) && pv == 0x14) ParryZeroHit(hit, pa);
+		}
 		if(self && hit && (g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f)))
 		{
 			UInt32 victim = 0, aggressor = 0, flags = 0;
@@ -1220,7 +1248,7 @@ namespace
 	void InstallHitHook()
 	{
 		static bool done = false;
-		if(done || !(g_cfg.fatalFlag || g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f))) return;
+		if(done || !(g_cfg.fatalFlag || g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f) || (g_cfg.parryNoDamage && !g_cfg.inpaMode))) return;
 		static const UInt8 expect[11] = { 0x81, 0xEC, 0x5C, 0x02, 0x00, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF1 };
 		UInt8 * target = (UInt8 *)kHitFuncAddr;
 		unsigned char have[11];
@@ -3973,12 +4001,7 @@ namespace
 				kind, h.attackerId, h.flags, blocked ? 1 : 0, sc, sm, after, mx, pAfter, mp, ((Actor *)h.victimRef)->actorState.IsWeaponDrawn() ? 1 : 0);
 		}
 
-		if(kind == 7 && !h.victim.isPlayer)
-		{
-			// v0.37.0: o NPC exausto nao leva stagger (atirava-o ao chao); so fica sem atacar e recupera estamina
-			_MESSAGE("EXHAUSTION: victim=%08X ran out of stamina (no attacks for %.1f s)", h.victim.id, g_cfg.npcExhaustSeconds);
-		}
-		else if(kind)
+		if(kind)
 		{
 			if(kind == 7) _MESSAGE("EXHAUSTION: victim=%08X%s ran out of stamina", h.victim.id, h.victim.isPlayer ? "(player)" : "");
 			if(kind >= 3 && kind <= 5 && (poiseBroke || postureBroke || bossStagger || holdTierNow == 0)) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (kind == 5 ? "POISE BREAK -> heavy stagger + KNOCKBACK" : (holdTierNow ? "POISE BREAK -> held stagger" : "POISE BREAK -> heavy stagger")), h.victim.id, h.attackerId, g_cfg.staggerMode);
@@ -5119,7 +5142,8 @@ namespace
 		}
 		Unlock();
 		if(!go) return;
-		// v0.37.0: sem stagger. O NPC exausto fica sem atacar durante NpcSeconds (eventos de ataque engolidos, como o poise quebrado)
+		// v0.38.0: stagger de nivel 2 (como o jogador) e, depois, sem atacar durante NpcSeconds (eventos de ataque engolidos, como o poise quebrado)
+		if(!(g_cfg.staggerMode == 1 && g_cfg.behavior && NativeStaggerSize((TESObjectREFR *)a, g_cfg.exhaustAnim, NULL))) SendStaggerEvent((TESObjectREFR *)a, 0x14, 7);
 		float c = 0.0f, m = 0.0f;
 		if(g_cfg.npcExhaustRecoverPct > 0.0f && ReadAV(a, 26, &c, &m))
 		{
@@ -6199,6 +6223,7 @@ namespace
 	// Regeneracao de estamina do jogador (% para StaminaRateMult, -1 = nao mexer), com combate:
 	// exausto = 0; ha pouco bateu = 0 (tem de parar); a segurar o bloqueio = mais lenta; em combate = mais rapida.
 	volatile LONG g_playerExhausted = 0;
+	volatile DWORD g_selfLockUntil = 0;	// v0.38.0: o self poise break prende o ataque ate aqui
 	volatile DWORD g_exhStartTick = 0;
 	volatile DWORD g_lastExhSwing = 0;	// ultimo golpe dado exausto (v0.25.5)
 	float N_GetCombatRegen(StaticFunctionTag *, bool inCombat)
@@ -6364,7 +6389,7 @@ namespace
 			{
 				st.cur -= st.max * pct / 100.0f;
 				st.lastHit = now;
-				if(st.cur <= 0.0f) { st.cur = 0.0f; st.lockUntil = now + (DWORD)(g_cfg.lockSecondsPlayer * 1000.0f); broke = true; }
+				if(st.cur <= 0.0f) { st.cur = 0.0f; st.lockUntil = now + (DWORD)(g_cfg.lockSecondsPlayer * 1000.0f); g_selfLockUntil = st.lockUntil; broke = true; }
 			}
 		}
 		Unlock();
@@ -6857,7 +6882,8 @@ namespace
 		InterlockedExchange(&g_frameBusy, 0);
 	}
 
-	// v0.37.0: jogador exausto nao ataca. O botao de ataque (mao direita, normal e forte) e travado no handler de entrada do jogo
+	// v0.38.0: a exaustao tem as suas penalidades mas nao prende o controlo; insistir em bater exausto causa o self poise break e ENTAO o ataque fica preso.
+	// O botao de ataque (mao direita, normal e forte) e travado no handler de entrada do jogo
 	// (AttackBlockHandler::ProcessButton, slot 4 da vtable 0x010D451C, funcao 0x00774CB0 verificada no TESV.exe 1.9.32), antes de haver animacao ou custo.
 	// O bloqueio (botao esquerdo) e a soltura do botao passam sempre; com a guarda levantada o ataque passa (bash).
 	typedef void (__thiscall * AttackBlockPBFn)(void *, ButtonEvent *, void *);
@@ -6866,7 +6892,7 @@ namespace
 
 	bool AttackInputGated(ButtonEvent * be)
 	{
-		if(!be || !g_cfg.exhaustBlockInput || !g_playerExhausted || !ModOn()) return false;
+		if(!be || !g_cfg.exhaustBlockInput || !g_selfLockUntil || (LONG)(GetTickCount() - g_selfLockUntil) >= 0 || !ModOn()) return false;
 		__try
 		{
 			if(be->eventType != InputEvent::kEventType_Button) return false;
