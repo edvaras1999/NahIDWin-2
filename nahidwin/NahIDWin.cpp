@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.36.0 (mod cycle moved out of the HUD into the player update, bars off by default)"
+#define PLUGIN_VERSION_STR	"0.37.0 (exhausted: attack button gated at the input handler, NPC exhaustion no longer staggers)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -184,7 +184,7 @@ namespace
 		float	exhaustMaxSeconds, exhaustTargetPct, exhaustRegenFactor, npcSwingRange, exhRecoverStam;
 		float	npcBlockedMult, npcPostureBlockedMult, npcSwingPct, npcBlockPct;
 		float	levelPoise, atkLevelDmg, playerStaggerFloor, creatureDmgMult, giantDmgMult, exhaustBlockMult;
-		int		exhaustBlockActions, behavior, model, noFallMax;
+		int		exhaustBlockActions, exhaustBlockInput, behavior, model, noFallMax;
 		float	exhAtkDmgMult, exhAtkPoiseMult, selfPoiseLight, selfPoiseHeavy, brokenSeconds, brokenDmgMult;
 		int		legacyStagger;
 		int		suppressVanilla, npcGuardRules, staggerGuardMs, npcBlockDelayMs, lockRepeatMs, lockRetryMs, lockMaxRetries;
@@ -596,6 +596,7 @@ namespace
 		c.giantDmgMult	= IniF("Damage", "GiantDamageMult", 0.40f);
 		c.exhaustBlockMult = IniF("Exhaustion", "BlockedDamageMult", 1.8f);
 		c.exhaustBlockActions = IniI("Exhaustion", "BlockActions", 0);
+		c.exhaustBlockInput = IniI("Exhaustion", "BlockAttackInput", 1);	// v0.37.0: exausto = o botao de ataque (mao direita e golpe forte) nem chega ao jogo
 		c.exhAtkDmgMult	= IniF("Exhaustion", "AttackDamageMult", 0.4f);
 		c.exhAtkPoiseMult = IniF("Exhaustion", "AttackPoiseMult", 0.5f);
 		c.selfPoiseLight = IniF("Exhaustion", "SelfPoiseLightPercent", 25.0f);
@@ -3972,7 +3973,12 @@ namespace
 				kind, h.attackerId, h.flags, blocked ? 1 : 0, sc, sm, after, mx, pAfter, mp, ((Actor *)h.victimRef)->actorState.IsWeaponDrawn() ? 1 : 0);
 		}
 
-		if(kind)
+		if(kind == 7 && !h.victim.isPlayer)
+		{
+			// v0.37.0: o NPC exausto nao leva stagger (atirava-o ao chao); so fica sem atacar e recupera estamina
+			_MESSAGE("EXHAUSTION: victim=%08X ran out of stamina (no attacks for %.1f s)", h.victim.id, g_cfg.npcExhaustSeconds);
+		}
+		else if(kind)
 		{
 			if(kind == 7) _MESSAGE("EXHAUSTION: victim=%08X%s ran out of stamina", h.victim.id, h.victim.isPlayer ? "(player)" : "");
 			if(kind >= 3 && kind <= 5 && (poiseBroke || postureBroke || bossStagger || holdTierNow == 0)) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (kind == 5 ? "POISE BREAK -> heavy stagger + KNOCKBACK" : (holdTierNow ? "POISE BREAK -> held stagger" : "POISE BREAK -> heavy stagger")), h.victim.id, h.attackerId, g_cfg.staggerMode);
@@ -4702,6 +4708,7 @@ namespace
 				}
 			}
 			// v0.29.18: um NPC com poise/postura quebrados nao ataca nem levanta a guarda ate o tempo acabar (sem parar o movimento nem Papyrus)
+			// v0.37.0: o mesmo vale para o NPC exausto (antes recebia um stagger que o atirava ao chao)
 			if(!g_ownNotify && evn && evn->data && holder && (_strnicmp(evn->data, "attackStart", 11) == 0 || _strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0 || _strnicmp(evn->data, "blockStart", 10) == 0))
 			{
 				const UInt32 hid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
@@ -4710,7 +4717,7 @@ namespace
 					bool held = false;
 					const DWORD hn = GetTickCount();
 					Lock();
-					{ StateMap::iterator hs = g_states.find(hid); if(hs != g_states.end()) held = ((LONG)(hn - hs->second.lockUntil) < 0) || ((LONG)(hn - hs->second.bleedUntil) < 0); }
+					{ StateMap::iterator hs = g_states.find(hid); if(hs != g_states.end()) held = ((LONG)(hn - hs->second.lockUntil) < 0) || ((LONG)(hn - hs->second.bleedUntil) < 0) || (hs->second.exhaustUntil && (LONG)(hn - hs->second.exhaustUntil) < 0 && _strnicmp(evn->data, "blockStart", 10) != 0); }
 					Unlock();
 					if(held)
 					{
@@ -5112,8 +5119,7 @@ namespace
 		}
 		Unlock();
 		if(!go) return;
-		// v0.35.0: o stagger de exaustao do NPC toca direto pelo grafo (antes ia pelo Papyrus e demorava 0,2 a 1 s); o Papyrus fica so de reserva
-		if(!(g_cfg.staggerMode == 1 && g_cfg.behavior && NativeStaggerSize((TESObjectREFR *)a, g_cfg.exhaustAnim, NULL))) SendStaggerEvent((TESObjectREFR *)a, 0x14, 7);
+		// v0.37.0: sem stagger. O NPC exausto fica sem atacar durante NpcSeconds (eventos de ataque engolidos, como o poise quebrado)
 		float c = 0.0f, m = 0.0f;
 		if(g_cfg.npcExhaustRecoverPct > 0.0f && ReadAV(a, 26, &c, &m))
 		{
@@ -6851,6 +6857,63 @@ namespace
 		InterlockedExchange(&g_frameBusy, 0);
 	}
 
+	// v0.37.0: jogador exausto nao ataca. O botao de ataque (mao direita, normal e forte) e travado no handler de entrada do jogo
+	// (AttackBlockHandler::ProcessButton, slot 4 da vtable 0x010D451C, funcao 0x00774CB0 verificada no TESV.exe 1.9.32), antes de haver animacao ou custo.
+	// O bloqueio (botao esquerdo) e a soltura do botao passam sempre; com a guarda levantada o ataque passa (bash).
+	typedef void (__thiscall * AttackBlockPBFn)(void *, ButtonEvent *, void *);
+	AttackBlockPBFn	g_origAttackBlockPB = NULL;
+	volatile LONG	g_atkInputHooked = 0;
+
+	bool AttackInputGated(ButtonEvent * be)
+	{
+		if(!be || !g_cfg.exhaustBlockInput || !g_playerExhausted || !ModOn()) return false;
+		__try
+		{
+			if(be->eventType != InputEvent::kEventType_Button) return false;
+			const BSFixedString * control = be->GetControlID();
+			if(!control || !control->data || strcmp(control->data, "Right Attack/Block") != 0) return false;
+			float value = 0.0f;
+			memcpy(&value, &be->flags, sizeof(value));
+			if(value == 0.0f) return false;	// soltar o botao passa sempre
+			if(g_blockHeld) return false;	// guarda levantada: bash
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	void __fastcall HookAttackBlockPB(void * self, void *, ButtonEvent * be, void * data)
+	{
+		if(AttackInputGated(be)) return;
+		g_origAttackBlockPB(self, be, data);
+	}
+
+	void InstallAttackInputHook()
+	{
+		if(g_atkInputHooked) return;
+		void ** slot = (void **)(0x010D451C + 4 * 4);
+		static const unsigned char expect[14] = { 0x83,0xEC,0x20,0x53,0x56,0x8B,0xF1,0x33,0xDB,0x38,0x5E,0x24,0x74,0x47 };
+		unsigned char have[14];
+		if(!ReadBytes((void *)0x00774CB0, have, 14) || memcmp(have, expect, 14) != 0)
+		{
+			_MESSAGE("attack input hook: the game function at 00774CB0 does not match - NOT installed (the exhausted player can keep attacking)");
+			return;
+		}
+		DWORD protection = 0, ignored = 0;
+		if(!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &protection)) { _MESSAGE("attack input hook: could not unprotect the slot - NOT installed"); return; }
+		void * previous = NULL;
+		bool ok = false;
+		for(int tries = 0; tries < 8; tries++)
+		{
+			previous = *slot;
+			if(!IsExecutableAddr(previous)) break;
+			g_origAttackBlockPB = (AttackBlockPBFn)previous;
+			if(InterlockedCompareExchangePointer(slot, (void *)&HookAttackBlockPB, previous) == previous) { ok = true; break; }
+		}
+		VirtualProtect(slot, sizeof(void *), protection, &ignored);
+		if(ok) { g_atkInputHooked = 1; _MESSAGE("attack input hook: slot %08X chained to %p (exhausted player: the right attack button is held back)", (unsigned)(UInt32)slot, previous); }
+		else { g_origAttackBlockPB = NULL; _MESSAGE("attack input hook: could not install"); }
+	}
+
 	// Slot 172 da vtable do PlayerCharacter (0x010D201C) = Update(float). Verificado no TESV.exe 1.9.32: a funcao original e a 0x0074EF80.
 	void InstallFrameHook()
 	{
@@ -7030,6 +7093,7 @@ namespace
 				InstallHealthHook();
 				InstallHitHook();
 				InstallFrameHook();
+				InstallAttackInputHook();
 				TryHud();	// v0.30.0: os Game Settings so se aplicam depois de carregar um save (e so com o mod ligado)
 				break;
 
