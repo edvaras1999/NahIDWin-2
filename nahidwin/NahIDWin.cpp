@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.45.4 (KHA OS RenderFrame hwnd/device order fix)"
+#define PLUGIN_VERSION_STR	"0.46.0 (KHA OS interactive menu, Player/NPC diff 1-500%, Stamina tab)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -314,8 +314,8 @@ namespace
 		int		livesEssential;	// 1 = metodo do SkyTweak: jogador essencial enquanto ha vidas (bleedout verdadeiro do jogo)
 		int		bossEnabled, bossLevelMargin;
 		int		magicDotMs, deflectEnabled;
-		int		diffManage;
-		float	diffPlayerMult, diffNpcMult;
+		int		diffManagePlayer, diffManageNpc;
+		int		diffPlayerPct, diffNpcPct;
 		int		perilEnabled, perilChance, perilWindowMs;
 		float	perilCooldown, perilDmgMult, perilParryPosture, perilRange;
 		float	magicDotMult;
@@ -771,9 +771,12 @@ namespace
 		c.deflectEnabled = IniI("Interruptores", "Deflect", 1);
 		c.deflectRequireParry = IniI("Magic", "DeflectRequireParry", 0);
 		c.deflectRecast	= IniI("Magic", "DeflectRecast", 1);
-		c.diffManage	= IniI("Difficulty", "ManageDamage", 0);
-		c.diffPlayerMult = IniF("Difficulty", "PlayerDamageMult", 1.0f);
-		c.diffNpcMult	= IniF("Difficulty", "NpcDamageMult", 1.0f);
+		c.diffManagePlayer = IniI("Difficulty", "ManagePlayerDamage", 0);
+		c.diffManageNpc    = IniI("Difficulty", "ManageNpcDamage", 0);
+		c.diffPlayerPct    = IniI("Difficulty", "PlayerDamagePercent", 100);
+		c.diffNpcPct       = IniI("Difficulty", "NpcDamagePercent", 100);
+		if(c.diffPlayerPct < 1) c.diffPlayerPct = 1; if(c.diffPlayerPct > 500) c.diffPlayerPct = 500;
+		if(c.diffNpcPct < 1) c.diffNpcPct = 1; if(c.diffNpcPct > 500) c.diffNpcPct = 500;
 		c.deflectCostWeapon = IniF("Magic", "DeflectCostWeapon", 0.6f);
 		c.deflectCostShield = IniF("Magic", "DeflectCostShield", 0.4f);
 		c.deflectRetWeapon = IniF("Magic", "DeflectReturnWeapon", 0.7f);
@@ -3719,11 +3722,10 @@ namespace
 				}
 				if(isPlayer && attacker && attacker != self && PerilousActive(attacker->formID, now)) { mult *= g_cfg.perilDmgMult; if(why[0] == 0) why = "perilous"; }
 				Unlock();
-				if(g_cfg.diffManage)
-				{
-					if(isPlayer && attacker && attacker != self) mult *= g_cfg.diffNpcMult;
-					else if(!isPlayer && attacker && attacker->formID == 0x14) mult *= g_cfg.diffPlayerMult;
-				}
+				if(isPlayer && attacker && attacker != self && g_cfg.diffManagePlayer)
+					mult *= (float)g_cfg.diffPlayerPct * 0.01f;
+				else if(!isPlayer && attacker && attacker->formID == 0x14 && g_cfg.diffManageNpc)
+					mult *= (float)g_cfg.diffNpcPct * 0.01f;
 				result = amount * mult;
 			}
 			if(!isPlayer && result < 0.0f && ModOn())
@@ -5298,7 +5300,7 @@ namespace
 		{
 			__try
 			{
-				if(evn && *evn) OnInput(*evn);
+				if(evn && *evn && !KhaosHost::IsMenuOpen()) OnInput(*evn);
 			}
 			__except(EXCEPTION_EXECUTE_HANDLER)
 			{
@@ -6054,6 +6056,7 @@ namespace
 
 	bool AttackInputGated(ButtonEvent * be)
 	{
+		if(KhaosHost::IsMenuOpen()) return true;
 		if(!be || !g_cfg.exhaustBlockInput || !g_selfLockUntil || (LONG)(GetTickCount() - g_selfLockUntil) >= 0 || !ModOn()) return false;
 		__try
 		{
@@ -6217,22 +6220,22 @@ static void KhaosOnApplyProfile(int profile)
 	if(profile == 0) // Easy
 	{
 		KhaosHost::WriteIniF("Posture", "Difficulty", 0.70f);
-		KhaosHost::WriteIniF("Difficulty", "PlayerDamageMult", 1.25f);
-		KhaosHost::WriteIniF("Difficulty", "NpcDamageMult", 0.75f);
+		KhaosHost::WriteIniI("Difficulty", "PlayerDamagePercent", 75);
+		KhaosHost::WriteIniI("Difficulty", "NpcDamagePercent", 125);
 		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.0f);
 	}
 	else if(profile == 2) // Hard
 	{
 		KhaosHost::WriteIniF("Posture", "Difficulty", 1.35f);
-		KhaosHost::WriteIniF("Difficulty", "PlayerDamageMult", 0.85f);
-		KhaosHost::WriteIniF("Difficulty", "NpcDamageMult", 1.30f);
+		KhaosHost::WriteIniI("Difficulty", "PlayerDamagePercent", 130);
+		KhaosHost::WriteIniI("Difficulty", "NpcDamagePercent", 85);
 		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.35f);
 	}
 	else // Normal
 	{
 		KhaosHost::WriteIniF("Posture", "Difficulty", 1.0f);
-		KhaosHost::WriteIniF("Difficulty", "PlayerDamageMult", 1.0f);
-		KhaosHost::WriteIniF("Difficulty", "NpcDamageMult", 1.0f);
+		KhaosHost::WriteIniI("Difficulty", "PlayerDamagePercent", 100);
+		KhaosHost::WriteIniI("Difficulty", "NpcDamagePercent", 100);
 		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.1f);
 	}
 	LoadConfig();
