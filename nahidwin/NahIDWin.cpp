@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.40.0 (Phase 1: ParryCore player-only/NPC-ready, HitHook latch, KHA-OS API exports, tickMs fix)"
+#define PLUGIN_VERSION_STR	"0.41.0 (Phase 1.2: MaxsuBlockOverhaul double-trigger fix, ParryFX ModEvent hook, real SNDR)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -1828,7 +1828,7 @@ namespace
 	RecentAtk		g_recentAtk[4];
 	volatile LONG	g_ownNotify = 0;		// 1 = chamada vinda do proprio mod (nunca filtrar)
 	void EnsureNotifyHook(TESObjectREFR * ref);
-	void PlayerBlockReact(const char * why, bool isPerfect);
+	void PlayerBlockReact(const char * why, bool isPerfect, bool sendAnimEvent);
 	bool CallNotify(void * holder, void * fn, const BSFixedString * name, bool * result)
 	{
 		__try
@@ -3348,7 +3348,7 @@ namespace
 		}
 
 		if(h.victim.isPlayer && (blocked || parry) && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
-			PlayerBlockReact(parry ? "parry" : "block", parryPerfect);
+			PlayerBlockReact(parry ? "parry" : "block", parryPerfect, !blocked);
 
 		// bloqueio normal (sem parry): o atacante gasta estamina (e nada mais)
 		if(blocked && !parry && !immune && g_cfg.blockDrain && g_cfg.blockDrainBase > 0.0f && h.victim.isPlayer && h.attackerActor && h.attackerIsActor &&
@@ -4709,14 +4709,28 @@ namespace
 		if(g_cfg.diag && InterlockedIncrement(&rl) <= 80) _MESSAGE("BLOCK-REACT: '%s' on the player (%s): %s, graph returned %d", ev, why, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
 	}
-	void PlayerBlockReact(const char * why, bool isPerfect)
+	void PlayerBlockReact(const char * why, bool isPerfect, bool sendAnimEvent)
 	{
-		if(g_cfg.blockReact)
+		const bool isParry = (why[0] == 'p');
+		// Only inject synthetic blockHitStart/Stop when the game did not already block the hit (early parries).
+		// When blocked==true, Skyrim + MaxsuBlockOverhaul already emit blockHitStart (own=0), avoiding double triggers.
+		if(g_cfg.blockReact && sendAnimEvent)
 		{
 			SendPlayerAnimEvent(g_cfg.blockHitEvent, why);
 			g_blockReactStopAt = GetTickCount() + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
 		}
-		PlayBlockSound(why[0] == 'p', isPerfect);
+		PlayBlockSound(isParry, isPerfect);
+		if(g_messaging)
+		{
+			EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+			if(d)
+			{
+				const char * tag = isParry ? (isPerfect ? "perfect" : "normal") : "block";
+				const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
+				PoiseModEvent evn("NahIDWin_ParryFX", tag, explId, (TESForm *)Engine::Player());
+				SafeSend(d, &evn);
+			}
+		}
 	}
 	void TickBlockReact(DWORD now)
 	{
