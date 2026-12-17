@@ -2138,6 +2138,20 @@ namespace
 	// Combatentes que ja receberam os feitiços do Inpa (substitui o "cloak" dele e a distribuicao geral por SPID):
 	// so quem entra em combate leva os scripts. O script ponte da os feitiços ao receber o evento.
 
+	// Atores em combate que o ciclo vigia (ataque perigoso, estado de ataque).
+	std::set<UInt32> g_combatants;
+
+	void NoteCombatant(TESObjectREFR * ref, UInt32 id)
+	{
+		if(!ref || id == 0 || id == 0x14) return;
+		Lock();
+		{
+			if(g_combatants.size() > 4000) g_combatants.clear();
+			g_combatants.insert(id);
+		}
+		Unlock();
+	}
+
 	// Furia de um NPC: avisa a ponte (sender = o NPC, numArg = duracao em segundos) para mostrar o brilho/simbolo.
 	void SendLifeEvent(TESObjectREFR * ref, int used)
 	{
@@ -2962,6 +2976,8 @@ namespace
 		InterlockedIncrement(&g_hits);
 		if(h.victim.isPlayer || h.attacker.isPlayer) { const bool wasClosed = (g_combatOpen == 0); MarkCombat(now); if(wasClosed && g_cfg.combatGate) { ApplyStaminaGMST(); g_regenResend = 1; } }
 		if(g_cfg.suppressVanilla || g_cfg.npcGuardRules) { EnsureNotifyHook(h.victimRef); if(h.attackerActor) EnsureNotifyHook((TESObjectREFR *)h.attackerActor); }
+		NoteCombatant(h.victimRef, h.victim.id);
+		if(h.attackerIsActor && h.attackerActor) NoteCombatant((TESObjectREFR *)h.attackerActor, h.attacker.id);
 		if(h.attackerIsActor && !h.attacker.isPlayer && h.sourceKind == 1)
 		{
 			CacheNpcWeapon(h.attackerId, h.weaponWeight, h.weaponType);

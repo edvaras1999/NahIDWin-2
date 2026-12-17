@@ -1103,7 +1103,6 @@ Function OnNahStagger(string eventName, string strArg, float numArg, Form sender
 			else
 				sp.Cast(victim, victim)
 			endif
-			endif
 		endif
 	endif
 	NahIDWinNative.Ack(packed)
