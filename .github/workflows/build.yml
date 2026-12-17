@@ -18,7 +18,7 @@ jobs:
           $ws = $env:GITHUB_WORKSPACE
           $map = [ordered]@{
             'NahIDWin.cpp' = 'nahidwin'; 'NahIDWin.vcxproj' = 'nahidwin'; 'NahIDWin.rc' = 'nahidwin'
-            'Engine.h' = 'nahidwin'; 'Log.h' = 'nahidwin'; 'exports.def' = 'nahidwin'; 'LICENSE' = 'nahidwin'
+            'Engine.h' = 'nahidwin'; 'Log.h' = 'nahidwin'; 'ParryCore.h' = 'nahidwin'; 'KhaosAPI.h' = 'nahidwin'; 'KhaosHost.h' = 'nahidwin'; 'exports.def' = 'nahidwin'; 'LICENSE' = 'nahidwin'
             'NahIDWinBridge.psc' = 'papyrus\src'; 'NahIDWinNative.psc' = 'papyrus\src'; 'NahIDWinMCM.psc' = 'papyrus\src'
             'Actor.psc' = 'papyrus\stubs'; 'Form.psc' = 'papyrus\stubs'; 'Game.psc' = 'papyrus\stubs'
             'ObjectReference.psc' = 'papyrus\stubs'; 'Quest.psc' = 'papyrus\stubs'; 'Spell.psc' = 'papyrus\stubs'; 'Debug.psc' = 'papyrus\stubs'; 'Explosion.psc' = 'papyrus\stubs'; 'Sound.psc' = 'papyrus\stubs'; 'SKI_ConfigBase.psc' = 'papyrus\stubs'; 'SKI_QuestBase.psc' = 'papyrus\stubs'; 'GlobalVariable.psc' = 'papyrus\stubs'; 'Utility.psc' = 'papyrus\stubs'; 'Idle.psc' = 'papyrus\stubs'; 'Keyword.psc' = 'papyrus\stubs'
@@ -296,7 +296,7 @@ jobs:
           $ws = $env:GITHUB_WORKSPACE
           $map = [ordered]@{
             'NahIDWin.cpp' = 'nahidwin'; 'NahIDWin.vcxproj' = 'nahidwin'; 'NahIDWin.rc' = 'nahidwin'
-            'Engine.h' = 'nahidwin'; 'Log.h' = 'nahidwin'; 'exports.def' = 'nahidwin'; 'LICENSE' = 'nahidwin'
+            'Engine.h' = 'nahidwin'; 'Log.h' = 'nahidwin'; 'ParryCore.h' = 'nahidwin'; 'KhaosAPI.h' = 'nahidwin'; 'KhaosHost.h' = 'nahidwin'; 'exports.def' = 'nahidwin'; 'LICENSE' = 'nahidwin'
             'NahIDWinBridge.psc' = 'papyrus\src'; 'NahIDWinNative.psc' = 'papyrus\src'; 'NahIDWinMCM.psc' = 'papyrus\src'
             'Actor.psc' = 'papyrus\stubs'; 'Form.psc' = 'papyrus\stubs'; 'Game.psc' = 'papyrus\stubs'
             'ObjectReference.psc' = 'papyrus\stubs'; 'Quest.psc' = 'papyrus\stubs'; 'Spell.psc' = 'papyrus\stubs'; 'Debug.psc' = 'papyrus\stubs'; 'Explosion.psc' = 'papyrus\stubs'; 'Sound.psc' = 'papyrus\stubs'; 'SKI_ConfigBase.psc' = 'papyrus\stubs'; 'SKI_QuestBase.psc' = 'papyrus\stubs'; 'GlobalVariable.psc' = 'papyrus\stubs'; 'Utility.psc' = 'papyrus\stubs'; 'Idle.psc' = 'papyrus\stubs'; 'Keyword.psc' = 'papyrus\stubs'
@@ -421,7 +421,7 @@ jobs:
           $ws = $env:GITHUB_WORKSPACE
           $map = [ordered]@{
             'NahIDWin.cpp' = 'nahidwin'; 'NahIDWin.vcxproj' = 'nahidwin'; 'NahIDWin.rc' = 'nahidwin'
-            'Engine.h' = 'nahidwin'; 'Log.h' = 'nahidwin'; 'exports.def' = 'nahidwin'; 'LICENSE' = 'nahidwin'
+            'Engine.h' = 'nahidwin'; 'Log.h' = 'nahidwin'; 'ParryCore.h' = 'nahidwin'; 'KhaosAPI.h' = 'nahidwin'; 'KhaosHost.h' = 'nahidwin'; 'exports.def' = 'nahidwin'; 'LICENSE' = 'nahidwin'
             'NahIDWinBridge.psc' = 'papyrus\src'; 'NahIDWinNative.psc' = 'papyrus\src'; 'NahIDWinMCM.psc' = 'papyrus\src'
             'Actor.psc' = 'papyrus\stubs'; 'Form.psc' = 'papyrus\stubs'; 'Game.psc' = 'papyrus\stubs'
             'ObjectReference.psc' = 'papyrus\stubs'; 'Quest.psc' = 'papyrus\stubs'; 'Spell.psc' = 'papyrus\stubs'; 'Debug.psc' = 'papyrus\stubs'; 'Explosion.psc' = 'papyrus\stubs'; 'Sound.psc' = 'papyrus\stubs'; 'SKI_ConfigBase.psc' = 'papyrus\stubs'; 'SKI_QuestBase.psc' = 'papyrus\stubs'; 'GlobalVariable.psc' = 'papyrus\stubs'; 'Utility.psc' = 'papyrus\stubs'; 'Idle.psc' = 'papyrus\stubs'; 'Keyword.psc' = 'papyrus\stubs'
