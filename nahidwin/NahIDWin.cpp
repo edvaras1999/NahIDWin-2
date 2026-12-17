@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.45.2 (NPC block-stuck fix, KHA OS D3D9 fix + quiet Query)"
+#define PLUGIN_VERSION_STR	"0.45.3 (KHA OS BeginScene/EndScene fix)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;

@@ -618,8 +618,25 @@ namespace KhaosHost
 		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
 		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
 		dev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+		dev->SetTexture(1, nullptr);
+		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
 		dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
 		dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+		dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+		dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+		dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+		dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+		dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+		dev->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
+		dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+		dev->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+
+		const HRESULT hrBegin = dev->BeginScene();
+		const bool began = SUCCEEDED(hrBegin);
+		static volatile LONG s_beginLogged = 0;
+		if(InterlockedCompareExchange(&s_beginLogged, 1, 0) == 0)
+		{ char bbuf[96]; sprintf_s(bbuf, "KHA-OS: BeginScene hr=0x%08X (began=%d)", (unsigned)hrBegin, (int)began); Log(bbuf); }
 
 		MenuState & st = St();
 		const float pw = 620.0f;
@@ -683,6 +700,7 @@ namespace KhaosHost
 				"W/S: mover  A/D: ajustar  Q/R: aba  E/Espaco: acao  PgUp/Dn: scroll  TAB/ESC: sair");
 		}
 
+		if(began) dev->EndScene();
 		sb->Apply();
 		sb->Release();
 	}
@@ -702,6 +720,17 @@ namespace KhaosHost
 			return true;
 		}
 
+		if(msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_SYSKEYDOWN)
+		{
+			switch((UINT)wParam)
+			{
+				case VK_ESCAPE: case VK_TAB: case 'W': case 'S': case 'A': case 'D':
+				case 'Q': case 'R': case 'E': case VK_SPACE: case VK_RETURN:
+				case VK_UP: case VK_DOWN: case VK_LEFT: case VK_RIGHT: case VK_PRIOR: case VK_NEXT:
+					return true;
+			}
+			return false;
+		}
 		if(msg != WM_KEYDOWN) return false;
 
 		switch((UINT)wParam)
