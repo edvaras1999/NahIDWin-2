@@ -135,6 +135,9 @@
   <ItemGroup>
     <ClInclude Include="Log.h" />
     <ClInclude Include="Engine.h" />
+    <ClInclude Include="ParryCore.h" />
+    <ClInclude Include="KhaosAPI.h" />
+    <ClInclude Include="KhaosHost.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="NahIDWin.rc" />

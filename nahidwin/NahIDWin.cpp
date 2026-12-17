@@ -46,6 +46,8 @@
 #include "skse/PapyrusNativeFunctions.h"
 #include "Log.h"
 #include "Engine.h"
+#include "ParryCore.h"
+#include "KhaosHost.h"
 
 #include <shlobj.h>
 #include <ctype.h>
@@ -62,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.39.0 (Inpa mode, Rage, Supreme, own HUD and knockback removed; Interruptores section; TrueHUD posture or poise)"
+#define PLUGIN_VERSION_STR	"0.40.0 (Phase 1: ParryCore player-only/NPC-ready, HitHook latch, KHA-OS API exports, tickMs fix)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -273,6 +275,9 @@ namespace
 		float	blockDrainBase;
 		float	blockDrainPower;
 		int		parryCooldownMs;		// minimo entre duas janelas de parry (evita carregar sem parar)
+		int		parryPerfectMs;		// Fase 1: sub-janela inicial de parry perfeito (ms)
+		int		parryNpcEnabled;		// Fase 1: 0 = apenas jogador; 1 = pronto para NPCs na Fase 2
+		int		parryCheckUnblockable;	// Fase 1: 1 = respeita isUnblockableHit no atacante
 
 		// furia: imunidade temporaria em troca de vida ou estamina
 		// vidas extra do jogador
@@ -652,6 +657,9 @@ namespace
 		c.parryFx			= IniI("Parry", "Effects", 1);
 		c.parryNoDamage		= IniI("Parry", "NoDamage", 1);
 		c.parryCooldownMs	= IniI("Parry", "CooldownMs", 200);
+		c.parryPerfectMs	= IniI("Parry", "PerfectWindowMs", 120);
+		c.parryNpcEnabled	= IniI("Parry", "NpcEnabled", 0);
+		c.parryCheckUnblockable = IniI("Parry", "CheckUnblockable", 1);
 		c.parryRequireHeld	= IniI("Parry", "RequireHeld", 1);
 		c.parryDefStaminaRecover = IniF("Parry", "DefenderStaminaRecoverFraction", 0.30f);
 		c.parryCapMs = IniI("Parry", "StaminaCapMs", 1500);
@@ -1050,17 +1058,23 @@ namespace
 	void ParryZeroHit(void * hit, UInt32 aggressorHandle)
 	{
 		const DWORD now = GetTickCount();
-		if(!ParryWindowActive(now)) return;
 		Actor * attacker = ActorFromHandle(aggressorHandle);
 		Actor * pl = (Actor *)Engine::Player();
 		if(!attacker || !pl || attacker == pl) return;
 		if(DeflectBlocks(attacker->formID, now)) return;
-		if(!InFront(pl, attacker)) return;
+		ParryCore::ParryTier tier = ParryTierActive(0x14, now);
+		if(tier == ParryCore::kNone || !InFront(pl, attacker))
+		{
+			ParryCore::LatchHitResult(0x14, attacker->formID, ParryCore::kNone, now);
+			return;
+		}
+		ParryCore::LatchHitResult(0x14, attacker->formID, tier, now);
 		float b = 0.0f, a = 0.0f;
 		if(ScaleHitDamage(hit, 0.0f, &b, &a))
 		{
 			static volatile LONG logged = 0;
-			if(InterlockedIncrement(&logged) <= 12) _MESSAGE("PARRY: hit damage %.1f zeroed before the engine applied it (attacker %08X)", b, attacker->formID);
+			if(InterlockedIncrement(&logged) <= 12)
+				_MESSAGE("PARRY [%s]: hit damage %.1f zeroed before engine applied it (attacker %08X)", ParryCore::TierName(tier), b, attacker->formID);
 		}
 	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
@@ -2534,12 +2548,26 @@ namespace
 		return false;
 	}
 
-	// A janela do parry: so o tempo decide (nao depende de o jogo marcar o golpe como bloqueado).
+	ParryCore::Config BuildParryConfig()
+	{
+		ParryCore::Config pc;
+		pc.enabled          = g_cfg.parryEnabled;
+		pc.npcEnabled       = g_cfg.parryNpcEnabled;
+		pc.normalWindowMs   = g_cfg.parryWindowMs;
+		pc.perfectWindowMs  = g_cfg.parryPerfectMs;
+		pc.cooldownMs       = g_cfg.parryCooldownMs;
+		pc.requireHeld      = g_cfg.parryRequireHeld;
+		pc.checkUnblockable = g_cfg.parryCheckUnblockable;
+		return pc;
+	}
+	// A janela do parry (agora respeitando RequireHeld e CooldownMs atraves do ParryCore).
+	ParryCore::ParryTier ParryTierActive(UInt32 defenderId, DWORD now)
+	{
+		return ParryCore::Evaluate(defenderId, now, BuildParryConfig());
+	}
 	bool ParryWindowActive(DWORD now)
 	{
-		if(!g_cfg.parryEnabled) return false;
-		if(g_blockHeld == 0 || !g_blockDownTick) return false;
-		return (DWORD)(now - g_blockDownTick) <= (DWORD)g_cfg.parryWindowMs;
+		return ParryTierActive(0x14, now) != ParryCore::kNone;
 	}
 
 	bool ModOn() { return g_cfg.enabled != 0; }
@@ -3013,14 +3041,17 @@ namespace
 		}
 		else if(h.victim.isPlayer && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
 		{
-			// Parry da DLL (como no Sekiro): o golpe chega ate WindowMs depois de carregares no bloqueio. Soltar e carregar de novo reabre a janela.
-			const bool inWin = ParryWindowActive(now);
+			// Fase 1: usa primeiro o veredicto gravado pelo HitHook (fonte unica de verdade) para evitar dessincronia.
+			ParryCore::ParryTier latched = ParryCore::kNone;
+			const bool hasLatch = ParryCore::PeekHitLatch(0x14, h.attackerId, now, 250, &latched);
+			const ParryCore::ParryTier tier = hasLatch ? latched : ParryTierActive(0x14, now);
+			const bool inWin = (tier != ParryCore::kNone);
 			if(g_cfg.diag && g_parryLogged < 150 && (blocked || inWin))
 			{
 				InterlockedIncrement(&g_parryLogged);
-				_MESSAGE("parry check: hit %u ms after block press (window %d ms, held=%d, game blocked=%d) -> %s", (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0), g_cfg.parryWindowMs, (int)g_blockHeld, blocked ? 1 : 0, (inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) ? "PARRY" : "normal block");
+				_MESSAGE("parry check (%s): hit %u ms after press (normal %d ms, perfect %d ms, held=%d, game blocked=%d) -> %s", hasLatch ? "latch" : "fallback", (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0), g_cfg.parryWindowMs, g_cfg.parryPerfectMs, (int)g_blockHeld, blocked ? 1 : 0, (inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) ? ParryCore::TierName(tier) : "normal block");
 			}
-			if(inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; }
+			if(inWin && (hasLatch || blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; }
 		}
 
 		if(parry)
@@ -4982,14 +5013,18 @@ namespace
 
 	void OnBlockDown()
 	{
+		const DWORD now = GetTickCount();
+		ParryCore::OnBlockPressed(0x14, now, BuildParryConfig());
 		if(InterlockedExchange(&g_blockHeld, 1) != 0) return;
 		g_blockUpTick = 0;
-		g_blockDownTick = GetTickCount();	// novo clique = nova janela de parry
+		g_blockDownTick = now;	// novo clique = nova janela de parry
 	}
 
 	void OnBlockUp()
 	{
-		g_blockUpTick = GetTickCount();
+		const DWORD now = GetTickCount();
+		ParryCore::OnBlockReleased(0x14, now);
+		g_blockUpTick = now;
 		InterlockedExchange(&g_blockHeld, 0);
 	}
 
@@ -5860,7 +5895,8 @@ namespace
 	{
 		g_origPlayerUpdate(self, dt);
 		const DWORD now = GetTickCount();
-		if(now - g_frameLast < 30) return;	// ~30 ciclos por segundo chegam; a frame do jogo pode ser 60 ou mais
+		const DWORD interval = (g_cfg.tickMs >= 16 && g_cfg.tickMs <= 250) ? (DWORD)g_cfg.tickMs : 30u;
+		if(now - g_frameLast < interval) return;	// respeita [Performance] Mode
 		if(InterlockedExchange(&g_frameBusy, 1) != 0) return;
 		g_frameLast = now;
 		PlayerFrame(now);
@@ -5982,6 +6018,7 @@ namespace
 
 			case SKSEMessagingInterface::kMessage_NewGame:
 			case SKSEMessagingInterface::kMessage_PostLoadGame:
+				ParryCore::ClearAll();
 				ClearStates(message->type == SKSEMessagingInterface::kMessage_NewGame ? "new game" : "load game");
 				g_settleUntil = GetTickCount() + 3000;	// v0.30.0: durante 3 s depois de carregar o mod nao faz nada
 				InterlockedExchange(&g_modLast, -1);		// e o estado ligado/desligado do save novo volta a ser avaliado
@@ -6042,5 +6079,13 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 	_MESSAGE("running");
 	return true;
 }
+
+// ---- KHA-OS API v2 exports (Fase 1)
+bool KHAOS_Query(KHAOS_PluginInfo * out) { return KhaosHost::Query(out); }
+void KHAOS_SetHosted(bool hosted) { KhaosHost::SetHosted(hosted); }
+void KHAOS_ToggleMenu() { KhaosHost::ToggleMenu(); }
+bool KHAOS_IsMenuOpen() { return KhaosHost::IsMenuOpen(); }
+void KHAOS_RenderFrame(void * device, void * hwnd, int width, int height) { KhaosHost::RenderFrame(device, hwnd, width, height); }
+bool KHAOS_ProcessWndProc(void * hwnd, unsigned int msg, uintptr_t wParam, intptr_t lParam) { return KhaosHost::ProcessWndProc(hwnd, msg, wParam, lParam); }
 
 };
