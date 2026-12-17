@@ -249,10 +249,34 @@ namespace KhaosHost
 		ActionId     action;
 	};
 
+	inline int Lang()
+	{
+		int l = ReadIniI("Menu", "Language", 0);
+		if(l < 0 || l > 2) l = 0;
+		return l;
+	}
+
+	inline const char * Tr(const char * eng, const char * ptbr, const char * es)
+	{
+		const int l = Lang();
+		if(l == 1) return ptbr;
+		if(l == 2) return es;
+		return eng;
+	}
+
+	inline const char * const * ChoicesLanguage()
+	{
+		static const char * c[] = { "English", "PT-BR", "Espanol" };
+		return c;
+	}
+
 	inline const char * const * ChoicesProfile()
 	{
-		static const char * c[] = { "Easy", "Normal", "Hard" };
-		return c;
+		static const char * cEn[] = { "Easy", "Normal", "Hard" };
+		static const char * cPt[] = { "Facil", "Normal", "Dificil" };
+		static const char * cEs[] = { "Facil", "Normal", "Dificil" };
+		const int l = Lang();
+		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
 	}
 
 	inline const char * const * ChoicesExecStyle()
@@ -263,8 +287,11 @@ namespace KhaosHost
 
 	inline const char * const * ChoicesStaggerMode()
 	{
-		static const char * c[] = { "Script (Papyrus)", "Nativo (DLL)" };
-		return c;
+		static const char * cEn[] = { "Script (Papyrus)", "Native (DLL)" };
+		static const char * cPt[] = { "Script (Papyrus)", "Nativo (DLL)" };
+		static const char * cEs[] = { "Script (Papyrus)", "Nativo (DLL)" };
+		const int l = Lang();
+		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
 	}
 
 	inline int TabCount() { return 5; }
@@ -272,11 +299,11 @@ namespace KhaosHost
 	{
 		switch(tab)
 		{
-			case 0: return "Geral";
+			case 0: return Tr("General",       "Geral",         "General");
 			case 1: return "Parry/Block";
-			case 2: return "Poise/Postura";
-			case 3: return "Estamina";
-			case 4: return "Avancado";
+			case 2: return Tr("Poise/Posture", "Poise/Postura", "Poise/Postura");
+			case 3: return Tr("Stamina",       "Estamina",      "Estamina");
+			case 4: return Tr("Advanced",      "Avancado",      "Avanzado");
 		}
 		return "";
 	}
@@ -284,56 +311,66 @@ namespace KhaosHost
 	inline const std::vector<MenuItem> & Items()
 	{
 		static std::vector<MenuItem> list;
-		if(!list.empty()) return list;
+		static int builtLang = -1;
+		const int curLang = Lang();
+		if(!list.empty() && builtLang == curLang) return list;
+		list.clear();
+		builtLang = curLang;
 
-		// Aba 0: Geral
-		list.push_back({ 0, kToggle, "Mod ativo",                 "Interruptores", "Mod",                 0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 0, kChoice, "Perfil de dificuldade",     "Difficulty",    "Profile",             0, 2, 1, 1, nullptr, ChoicesProfile(), 3, kActProfile });
-		list.push_back({ 0, kToggle, "Dificuldade: Player",       "Difficulty",    "ManagePlayerDamage",  0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 0, kInt,    "Dano recebido (Player)",    "Difficulty",    "PlayerDamagePercent", 1, 500, 5, 100, "%d%%", nullptr, 0, kActNone });
-		list.push_back({ 0, kToggle, "Dificuldade: NPC",          "Difficulty",    "ManageNpcDamage",     0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 0, kInt,    "Dano recebido (NPC)",       "Difficulty",    "NpcDamagePercent",    1, 500, 5, 100, "%d%%", nullptr, 0, kActNone });
-		list.push_back({ 0, kChoice, "Execucoes (modalidade)",    "Execution",     "Style",               0, 2, 1, 0, nullptr, ChoicesExecStyle(), 3, kActNone });
-		list.push_back({ 0, kToggle, "Executar com tecla E",      "Interruptores", "ExecuteKey",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 0, kAction, "Recuperar / restaurar jogo","",              "",                    0, 0, 0, 0, nullptr, nullptr, 0, kActRecover });
+		// Tab 0: General
+		list.push_back({ 0, kChoice, Tr("Language",                  "Idioma",                    "Idioma"),                  "Menu",          "Language",            0, 2, 1, 0, nullptr, ChoicesLanguage(), 3, kActNone });
+		list.push_back({ 0, kToggle, Tr("Mod enabled",               "Mod ativo",                 "Mod activo"),              "Interruptores", "Mod",                 0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 0, kChoice, Tr("Difficulty profile",        "Perfil de dificuldade",     "Perfil de dificultad"),    "Difficulty",    "Profile",             0, 2, 1, 1, nullptr, ChoicesProfile(), 3, kActProfile });
+		list.push_back({ 0, kToggle, Tr("Difficulty: Player",        "Dificuldade: Player",       "Dificultad: Player"),      "Difficulty",    "ManagePlayerDamage",  0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 0, kInt,    Tr("Player dmg taken",          "Dano recebido (Player)",    "Dano recibido (Player)"),  "Difficulty",    "PlayerDamagePercent", 1, 500, 5, 100, "%d%%", nullptr, 0, kActNone });
+		list.push_back({ 0, kToggle, Tr("Difficulty: NPC",           "Dificuldade: NPC",          "Dificultad: NPC"),         "Difficulty",    "ManageNpcDamage",     0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 0, kInt,    Tr("NPC dmg taken",             "Dano recebido (NPC)",       "Dano recibido (NPC)"),     "Difficulty",    "NpcDamagePercent",    1, 500, 5, 100, "%d%%", nullptr, 0, kActNone });
+		list.push_back({ 0, kChoice, Tr("Execution mode",            "Execucoes (modalidade)",    "Ejecuciones (modo)"),      "Execution",     "Style",               0, 2, 1, 0, nullptr, ChoicesExecStyle(), 3, kActNone });
+		list.push_back({ 0, kToggle, Tr("Execute with E key",        "Executar com tecla E",      "Ejecutar con tecla E"),    "Interruptores", "ExecuteKey",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 0, kAction, Tr("Recover / restore game",    "Recuperar / restaurar jogo","Recuperar / restaurar"),   "",              "",                    0, 0, 0, 0, nullptr, nullptr, 0, kActRecover });
 
-		// Aba 1: Parry & Bloqueio
-		list.push_back({ 1, kToggle, "Parry ativo",               "Interruptores", "Parry",                          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 1, kInt,    "Janela de parry",           "Parry",         "WindowMs",                       1000, 2000, 50, 1000, "%d ms", nullptr, 0, kActNone });
-		list.push_back({ 1, kToggle, "Stagger niv.1 atacante",    "Parry",         "AttackerStagger",                0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 1, kToggle, "Deflect continuo (magia)",  "Interruptores", "Deflect",                        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 1, kToggle, "Relancar magia (recast)",   "Magic",         "DeflectRecast",                  0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 1, kFloat,  "Estamina recup. no parry",  "Parry",         "DefenderStaminaRecoverFraction", 0.0f, 1.0f, 0.05f, 0.30f, "%.0f%%", nullptr, 0, kActNone });
-		list.push_back({ 1, kToggle, "Sons nativos",              "Parry",         "NativeSound",                    0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 1, kToggle, "Faiscas (so no parry)",     "Parry",         "Effects",                        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		// Tab 1: Parry & Block
+		list.push_back({ 1, kToggle, Tr("Parry enabled",             "Parry ativo",               "Parry activo"),            "Interruptores", "Parry",                          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 1, kInt,    Tr("Parry window",              "Janela de parry",           "Ventana de parry"),        "Parry",         "WindowMs",                       1000, 2000, 50, 1000, "%d ms", nullptr, 0, kActNone });
+		list.push_back({ 1, kToggle, Tr("Attacker stagger lv.1",     "Stagger niv.1 atacante",    "Stagger niv.1 atacante"),  "Parry",         "AttackerStagger",                0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 1, kToggle, Tr("Continuous deflect (magic)","Deflect continuo (magia)",  "Deflect continuo (magia)"),"Interruptores", "Deflect",                        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 1, kToggle, Tr("Recast deflected spell",    "Relancar magia (recast)",   "Relanzar magia (recast)"), "Magic",         "DeflectRecast",                  0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 1, kFloat,  Tr("Stamina recovered on parry","Estamina recup. no parry",  "Estamina recup. en parry"),"Parry",         "DefenderStaminaRecoverFraction", 0.0f, 1.0f, 0.05f, 0.30f, "%.0f%%", nullptr, 0, kActNone });
+		list.push_back({ 1, kToggle, Tr("Native sounds",             "Sons nativos",              "Sonidos nativos"),         "Parry",         "NativeSound",                    0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 1, kToggle, Tr("Sparks (parry only)",       "Faiscas (so no parry)",     "Chispas (solo parry)"),    "Parry",         "Effects",                        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 
-		// Aba 2: Poise & Postura
-		list.push_back({ 2, kToggle, "Poise no jogador",          "Interruptores", "Player",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 2, kToggle, "Poise nos NPCs",            "Interruptores", "NPCs",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 2, kToggle, "Postura ativa",             "Interruptores", "Posture",         0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  "Dificuldade de postura",    "Posture",       "Difficulty",      0.25f, 3.0f, 0.05f, 1.0f, "x%.2f", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  "Dano de guard break",       "GuardBreak",    "DamageMult",      1.0f, 3.0f, 0.05f, 1.1f, "x%.2f", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  "Bleedout / exaustao",       "Posture",       "BleedOutSeconds", 1.0f, 10.0f, 0.5f, 4.0f, "%.1f s", nullptr, 0, kActNone });
+		// Tab 2: Poise & Posture
+		list.push_back({ 2, kToggle, Tr("Player poise",              "Poise no jogador",          "Poise en jugador"),        "Interruptores", "Player",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 2, kToggle, Tr("NPC poise",                 "Poise nos NPCs",            "Poise en NPCs"),           "Interruptores", "NPCs",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 2, kToggle, Tr("Posture enabled",           "Postura ativa",             "Postura activa"),          "Interruptores", "Posture",         0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Posture difficulty",        "Dificuldade de postura",    "Dificultad de postura"),   "Posture",       "Difficulty",      0.25f, 3.0f, 0.05f, 1.0f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Guard break damage",        "Dano de guard break",       "Dano de guard break"),     "GuardBreak",    "DamageMult",      1.0f, 3.0f, 0.05f, 1.1f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Bleedout / break time",     "Bleedout / exaustao",       "Bleedout / agotamiento"),  "Posture",       "BleedOutSeconds", 1.0f, 10.0f, 0.5f, 4.0f, "%.1f s", nullptr, 0, kActNone });
 
-		// Aba 3: Estamina & Exaustao
-		list.push_back({ 3, kToggle, "Sistema de estamina",       "Interruptores", "Stamina",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 3, kToggle, "Regeneracao propria",       "Stamina",       "OwnRegen",         0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 3, kFloat,  "Taxa regen jogador",        "Stamina",       "PlayerStaminaRate",0.5f, 20.0f, 0.5f, 5.0f, "%.1f/s", nullptr, 0, kActNone });
-		list.push_back({ 3, kToggle, "Custo por peso da arma",    "Stamina",       "WeightCost",       0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 3, kFloat,  "Custo base por golpe",      "Stamina",       "SwingBase",        0.0f, 30.0f, 0.5f, 5.0f, "%.1f", nullptr, 0, kActNone });
-		list.push_back({ 3, kFloat,  "Custo por peso",            "Stamina",       "SwingPerWeight",   0.0f, 3.0f, 0.05f, 0.75f, "%.2f", nullptr, 0, kActNone });
-		list.push_back({ 3, kFloat,  "Mult. ataque forte",        "Stamina",       "PowerMult",        1.0f, 3.0f, 0.05f, 1.40f, "x%.2f", nullptr, 0, kActNone });
-		list.push_back({ 3, kFloat,  "Mult. bash",                "Stamina",       "BashWeightMult",   0.5f, 3.0f, 0.05f, 1.35f, "x%.2f", nullptr, 0, kActNone });
-		list.push_back({ 3, kToggle, "Cobrar golpes de NPC",      "Stamina",       "NpcSwingCharge",   0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 3, kToggle, "Zerar custos vanilla",      "Stamina",       "ZeroVanillaCosts", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		// Tab 3: Stamina & Bow Charge
+		list.push_back({ 3, kToggle, Tr("Stamina system",            "Sistema de estamina",       "Sistema de estamina"),     "Interruptores", "Stamina",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 3, kToggle, Tr("Own regen",                 "Regeneracao propria",       "Regeneracion propia"),     "Stamina",       "OwnRegen",         0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Player regen rate",         "Taxa regen jogador",        "Tasa regen jugador"),      "Stamina",       "PlayerStaminaRate",0.5f, 20.0f, 0.5f, 5.0f, "%.1f/s", nullptr, 0, kActNone });
+		list.push_back({ 3, kToggle, Tr("Weapon weight cost",        "Custo por peso da arma",    "Costo por peso arma"),     "Stamina",       "WeightCost",       0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Base swing cost",           "Custo base por golpe",      "Costo base por golpe"),    "Stamina",       "SwingBase",        0.0f, 30.0f, 0.5f, 5.0f, "%.1f", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Cost per weight",           "Custo por peso",            "Costo por peso"),          "Stamina",       "SwingPerWeight",   0.0f, 3.0f, 0.05f, 0.75f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Power attack mult",         "Mult. ataque forte",        "Mult. ataque fuerte"),     "Stamina",       "PowerMult",        1.0f, 3.0f, 0.05f, 1.40f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Bash stamina mult",         "Mult. bash",                "Mult. bash"),              "Stamina",       "BashWeightMult",   0.5f, 3.0f, 0.05f, 1.35f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 3, kToggle, Tr("Bow charge stamina",        "Charge bow (estamina)",     "Charge bow (estamina)"),   "Stamina",       "BowEnabled",       0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Bow draw cost",             "Custo puxar arco",          "Costo tensar arco"),       "Stamina",       "BowDrawCost",      0.0f, 50.0f, 1.0f, 15.0f, "%.0f", nullptr, 0, kActNone });
+		list.push_back({ 3, kInt,    Tr("Bow charge delay",          "Atraso charge arco",        "Retraso carga arco"),      "Stamina",       "BowChargeDelayMs", 0, 2000, 100, 600, "%d ms", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Bow drain / sec",           "Dreno arco / seg",          "Drenaje arco / seg"),      "Stamina",       "BowDrainPerSec",   1.0f, 40.0f, 1.0f, 10.0f, "%.0f/s", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Bow max dmg mult",          "Mult. dano max arco",       "Mult. dano max arco"),     "Stamina",       "BowMaxDmgMult",    1.0f, 3.0f, 0.05f, 1.60f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 3, kToggle, Tr("Charge NPC swings",         "Cobrar golpes de NPC",      "Cobrar golpes NPC"),       "Stamina",       "NpcSwingCharge",   0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 3, kToggle, Tr("Zero vanilla costs",        "Zerar custos vanilla",      "Anular costos vanilla"),   "Stamina",       "ZeroVanillaCosts", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 
-		// Aba 4: Avancado
-		list.push_back({ 4, kChoice, "Modo de stagger",           "Stagger",       "StaggerMode",         0, 1, 1, 0, nullptr, ChoicesStaggerMode(), 2, kActNone });
-		list.push_back({ 4, kToggle, "Maxsu/DBH eventos",         "Parry",         "BlockReactEvents",    0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 4, kToggle, "Zerar dano pre-motor",      "Parry",         "NoDamage",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 4, kToggle, "Deflect exige parry antes", "Magic",         "DeflectRequireParry", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 4, kToggle, "Diagnostico no log",        "Diagnostics",   "Enabled",             0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
-		list.push_back({ 4, kAction, "Repor padroes do INI",      "",              "",                    0, 0, 0, 0, nullptr, nullptr, 0, kActReset });
+		// Tab 4: Advanced
+		list.push_back({ 4, kChoice, Tr("Stagger mode",              "Modo de stagger",           "Modo de stagger"),         "Stagger",       "StaggerMode",         0, 1, 1, 0, nullptr, ChoicesStaggerMode(), 2, kActNone });
+		list.push_back({ 4, kToggle, Tr("Maxsu/DBH events",          "Maxsu/DBH eventos",         "Eventos Maxsu/DBH"),       "Parry",         "BlockReactEvents",    0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 4, kToggle, Tr("Zero damage pre-engine",    "Zerar dano pre-motor",      "Anular dano pre-motor"),   "Parry",         "NoDamage",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 4, kToggle, Tr("Deflect needs prior parry", "Deflect exige parry antes", "Deflect exige parry"),     "Magic",         "DeflectRequireParry", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 4, kToggle, Tr("Diagnostic logging",        "Diagnostico no log",        "Diagnostico en log"),      "Diagnostics",   "Enabled",             0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 4, kAction, Tr("Reset INI defaults",        "Repor padroes do INI",      "Restablecer INI"),         "",              "",                    0, 0, 0, 0, nullptr, nullptr, 0, kActReset });
 
 		return list;
 	}
@@ -524,7 +561,7 @@ namespace KhaosHost
 		}
 		else
 		{
-			sprintf_s(out, outSz, "Executar");
+			sprintf_s(out, outSz, "%s", Tr("Run", "Executar", "Ejecutar"));
 		}
 	}
 
@@ -1173,10 +1210,10 @@ namespace KhaosHost
 		// Rodape com Repor, Status e Guardar
 		AddRect(px, py + ph - 48.0f, pw, 48.0f, t.header);
 		AddRect(px + 16.0f, py + ph - 40.0f, 126.0f, 30.0f, t.btn);
-		AddText(px + 34.0f, py + ph - 34.0f, t.text, "Repor INI", 14.0f);
+		AddText(px + 34.0f, py + ph - 34.0f, t.text, Tr("Reset INI", "Repor INI", "Restablecer"), 14.0f);
 
 		AddRect(px + pw - 134.0f, py + ph - 40.0f, 118.0f, 30.0f, t.onBg);
-		AddText(px + pw - 107.0f, py + ph - 34.0f, 0xFFFFFFFFu, st.savedFlash ? "Guardado!" : "Guardar", 14.0f);
+		AddText(px + pw - 107.0f, py + ph - 34.0f, 0xFFFFFFFFu, st.savedFlash ? Tr("Saved!", "Guardado!", "Guardado!") : Tr("Save", "Guardar", "Guardar"), 14.0f);
 
 		if(st.status[0] && GetTickCount() < st.statusUntil)
 		{
@@ -1184,7 +1221,7 @@ namespace KhaosHost
 		}
 		else
 		{
-			AddText(px + 158.0f, py + ph - 34.0f, t.muted, "WASD / Rato  |  Q/R: Abas  |  F5: Guardar  |  Esc/Tab: Fechar", 12.0f);
+			AddText(px + 158.0f, py + ph - 34.0f, t.muted, Tr("WASD / Mouse  |  Q/R: Tabs  |  F5: Save  |  Esc/Tab: Close", "WASD / Rato  |  Q/R: Abas  |  F5: Guardar  |  Esc/Tab: Fechar", "WASD / Raton  |  Q/R: Pestanas  |  F5: Guardar  |  Esc/Tab: Cerrar"), 12.0f);
 		}
 
 		// Grip de redimensionamento no canto inferior direito

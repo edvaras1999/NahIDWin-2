@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.46.1 (KHA OS interactive menu, Player/NPC diff 1-500 pct, Stamina tab)"
+#define PLUGIN_VERSION_STR	"0.47.0 (GMST difficulty, Bash+Bow charge stamina, 3 Exec modes, KHA OS i18n, block resend fix)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -316,6 +316,9 @@ namespace
 		int		magicDotMs, deflectEnabled;
 		int		diffManagePlayer, diffManageNpc;
 		int		diffPlayerPct, diffNpcPct;
+		int		bowEnabled, bowChargeDelayMs;
+		float	bowDrawCost, bowDrainPerSec, bowMaxChargeSec, bowMaxDmgMult;
+		float	kokusenCritMult, kokusenLethalHpFrac;
 		int		perilEnabled, perilChance, perilWindowMs;
 		float	perilCooldown, perilDmgMult, perilParryPosture, perilRange;
 		float	magicDotMult;
@@ -480,6 +483,15 @@ namespace
 		c.swingPerWeight = IniF("Stamina", "SwingPerWeight", 0.9f);
 		c.powerMult2	= IniF("Stamina", "PowerMult", 1.40f);
 		c.bashMult2		= IniF("Stamina", "BashWeightMult", 1.5f);
+		c.bowEnabled	= IniI("Stamina", "BowEnabled", 1);
+		c.bowDrawCost	= IniF("Stamina", "BowDrawCost", 15.0f);
+		c.bowChargeDelayMs = IniI("Stamina", "BowChargeDelayMs", 600);
+		c.bowDrainPerSec = IniF("Stamina", "BowDrainPerSec", 10.0f);
+		c.bowMaxChargeSec = IniF("Stamina", "BowMaxChargeSec", 2.5f);
+		c.bowMaxDmgMult	= IniF("Stamina", "BowMaxDmgMult", 1.60f);
+		if(c.bowChargeDelayMs < 0) c.bowChargeDelayMs = 0;
+		if(c.bowMaxChargeSec < 0.2f) c.bowMaxChargeSec = 0.2f;
+		if(c.bowMaxDmgMult < 1.0f) c.bowMaxDmgMult = 1.0f;
 		c.npcSwingCharge = IniI("Stamina", "NpcSwingCharge", 1);
 		c.npcSwingRange	= IniF("Stamina", "NpcSwingRange", 3000.0f);
 		c.zeroVanilla	= IniI("Stamina", "ZeroVanillaCosts", 1);
@@ -689,25 +701,31 @@ namespace
 		c.combatGate = IniI("Interruptores", "CombatGate", 1);
 		c.combatHold = IniF("CombatGate", "HoldSeconds", 8.0f);
 		if(c.combatHold < 2.0f) c.combatHold = 2.0f;
-		{	// v0.34.0: sem opcao "desligado". Style 0 vanilla/VioLens, 1 VioLens + animacao de script, 2 Kokusen, 3 Inpa original. Sem Style, le o Mode antigo (0->1, 2->3).
+		{	// v0.47.0: 3 modos exatos: Style 0 = Vanilla/VioLens (nao mexemos), 1 = Vanilla/VioLens + Script (acionado por quebra de postura), 2 = Kokusen (HP > 30% crit 3x via script; HP <= 30% letal via VioLens/script)
 			const int sty = IniI("Execution", "Style", -1);
 			static const int styMap[3] = { 1, 3, 4 };
 			if(sty >= 0 && sty <= 2) c.execMode = styMap[sty];
-			else if(sty > 2) c.execMode = 1;	// v0.35.0: "Inpa original" saiu; quem o tinha fica no Vanilla/VioLens
+			else if(sty > 2) c.execMode = 1;
 			else { c.execMode = IniI("Execution", "Mode", 1); if(c.execMode == 0 || c.execMode == 5) c.execMode = 1; else if(c.execMode == 2) c.execMode = 3; }
-		}	// 0 desligado (padrao), 1 vanilla/VioLens (golpe letal), 2 so animacao (Inpa), 3 ambos, 4 Kokusen (v0.29.3)
-		if(c.execMode < 0 || c.execMode > 5) c.execMode = 0;	// v0.29.19: 5 = Inpa original (a DLL nao intervem na execucao)
-		c.kokusenAnim = IniI("Kokusen", "Animation", 1);	// v0.29.3: 1 = animacao pareada (Papyrus); 0 = golpe letal sem animacao propria (o jogo escolhe)
-		// v0.29.14: modos 1/3 = caminho do Inpa (poisebreak + global zzzSekiro_killmove = 1): o dano nao e tocado, o motor decide a execucao no golpe do jogador
-		c.inpaVanilla = (c.execMode == 1 || c.execMode == 3) ? 1 : 0;
-		// v0.31.0: Vanilla/VioLens (modos 1 e 3) ligados a POSTURA: a quebra abre a janela e o proximo golpe do jogador e letal (o motor/VioLens escolhe a animacao)
-		c.execLethal = ((c.execMode == 4 && !c.kokusenAnim) || c.execMode == 1 || c.execMode == 3) ? 1 : 0;
+		}
+		if(c.execMode < 0 || c.execMode > 5) c.execMode = 1;
+		c.kokusenAnim = IniI("Kokusen", "Animation", 1);
+		c.kokusenCritMult = IniF("Kokusen", "CritDamageMult", 3.0f);
+		if(c.kokusenCritMult < 1.0f) c.kokusenCritMult = 1.0f;
+		c.kokusenLethalHpFrac = IniF("Kokusen", "LethalHpPercent", 30.0f) * 0.01f;
+		if(c.kokusenLethalHpFrac < 0.01f) c.kokusenLethalHpFrac = 0.01f;
+		if(c.kokusenLethalHpFrac > 1.0f) c.kokusenLethalHpFrac = 1.0f;
+		// Modo 1 (Vanilla/VioLens): nao mexemos em nada!
+		// Modo 3 (Vanilla/VioLens + Script): manipulamos pela quebra de postura (armamos golpe letal + script)
+		// Modo 4 (Kokusen): HP > 30% = critico 3x por script; HP <= 30% = execucao letal (VioLens ou script)
+		c.inpaVanilla = (c.execMode == 3) ? 1 : 0;
+		c.execLethal = (c.execMode == 3) ? 1 : 0;
 		c.execKey = IniI("Interruptores", "ExecuteKey", 1);
 		c.execKeyRange = IniF("Execution", "KeyRange", 250.0f);
 		if(c.execKeyRange < 50.0f) c.execKeyRange = 50.0f;
-		c.execLethalAt = IniI("Execution", "LethalAt", 0);	// 0 = a quebra de postura abre a janela e o PROXIMO golpe do jogador e a execucao; 1 = o proprio golpe que quebra
-		c.fatalFlag = IniI("Execution", "FatalFlag", 1);	// 1 = o golpe letal chega ao motor marcado como fatal (assim o motor escolhe a animacao vanilla/VioLens)
-		c.execEnabled = (c.execMode != 0 && c.execMode != 5) ? 1 : 0;
+		c.execLethalAt = IniI("Execution", "LethalAt", 0);
+		c.fatalFlag = IniI("Execution", "FatalFlag", 1);
+		c.execEnabled = (c.execMode == 3 || c.execMode == 4) ? 1 : 0;
 		c.creatureSwingPct = IniF("NpcStamina", "CreatureSwingPercent", 25.0f);	// v0.29.2: ataques de criaturas sem arma
 		c.creaturePowerPct = IniF("NpcStamina", "CreaturePowerPercent", 45.0f);
 		c.npcPowerMult = IniF("NpcStamina", "PowerMult", 2.0f);		// v0.29.19: golpe forte de NPC com arma = x2.0 do golpe normal; bash x1.5
@@ -894,7 +912,8 @@ namespace
 		DWORD	staggerUntil;	// NPC em stagger do mod: sem guarda ate aqui
 		DWORD	lockUntil;		// staggerlock: poise a zero ate aqui; no fim o poise enche
 		DWORD	lethalFrom;		// v0.29.10: a janela letal so vale a partir daqui (0 = logo)
-		DWORD	lethalUntil;		// v0.29.2: modo de execucao 1/3: o proximo golpe do jogador a este alvo e letal (o jogo escolhe a animacao vanilla/VioLens)
+		DWORD	lethalUntil;		// v0.29.2: modo de execucao 3/4: o proximo golpe do jogador a este alvo e letal (o jogo escolhe a animacao vanilla/VioLens)
+		DWORD	kokusenCritUntil;	// v0.47.0: Kokusen com HP > 30%: proximo golpe de execucao da 3x critico (sem hitkill)
 		DWORD	protUntil;		// v0.29.1: depois do lock o poise enche e fica protegido (sem nova quebra) ate aqui
 		float	pCur;			// postura atual (SOBE com os golpes; ao chegar a pMax: BleedOut)
 		float	pMax;
@@ -3343,7 +3362,17 @@ namespace
 					now >= st.invulnUntil && (st.lastExec == 0 || now - st.lastExec > 4000))
 				{
 					const char * whyK = "";
-					if(ExecEligible(h, whyK)) { st.lastExec = now; doExec = true; kokusenEarly = true; ExecPlan(h, execLethalOK); if(g_cfg.execLethal && execLethalOK) ArmLethal(st, now); }
+					if(ExecEligible(h, whyK))
+					{
+						st.lastExec = now; doExec = true; kokusenEarly = true; ExecPlan(h, execLethalOK);
+						if(g_cfg.execMode == 4)
+						{
+							const float hpFrac = (h.victim.hpMax > 0.0f) ? (h.victim.hp / h.victim.hpMax) : 1.0f;
+							if(hpFrac <= g_cfg.kokusenLethalHpFrac) { execLethalOK = true; ArmLethal(st, now); }
+							else { execLethalOK = false; st.kokusenCritUntil = now + 5000; }
+						}
+						else if(g_cfg.execLethal && execLethalOK) ArmLethal(st, now);
+					}
 					else { static volatile LONG kl = 0; if(g_cfg.diag && InterlockedIncrement(&kl) <= 40) _MESSAGE("Kokusen (early) not requested on %08X: %s", h.victim.id, whyK); }
 				}
 				// que stagger? (a postura quebrada vence tudo; depois o poise quebrado; depois leve/medio)
@@ -3423,11 +3452,21 @@ namespace
 
 		if(doExec)
 		{
-			// v0.29.9: golpe letal (sem regra dos 30%) pelo caminho do modo; o script (30% de dano) so nos modos 2 e 3
 			g_execAtk = h.attackerId;
-			if(execLethalOK && g_cfg.execMode == 4 && g_cfg.kokusenAnim) SendExecuteEvent(h.victimRef, "kokusen", h.victim.hp, h.victim.hpMax);
-			else if(execLethalOK && (g_cfg.execLethal || g_cfg.inpaVanilla)) g_execTick = GetTickCount();
-			else if(g_cfg.execMode == 2 || g_cfg.execMode == 3) SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);	// v0.29.9: o script so existe nos modos 2 e 3
+			if(g_cfg.execMode == 4)
+			{
+				if(execLethalOK)
+				{
+					if(g_cfg.kokusenAnim) SendExecuteEvent(h.victimRef, "kokusen", h.victim.hp, h.victim.hpMax);
+					else g_execTick = GetTickCount();
+				}
+				else SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);
+			}
+			else if(g_cfg.execMode == 3)
+			{
+				g_execTick = GetTickCount();
+				SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);
+			}
 		}
 
 		// aviso: o poise desceu abaixo do limite (o jogador sabe que esta perto do stagger pesado)
@@ -3722,10 +3761,14 @@ namespace
 				}
 				if(isPlayer && attacker && attacker != self && PerilousActive(attacker->formID, now)) { mult *= g_cfg.perilDmgMult; if(why[0] == 0) why = "perilous"; }
 				Unlock();
-				if(isPlayer && attacker && attacker != self && g_cfg.diffManagePlayer)
-					mult *= (float)g_cfg.diffPlayerPct * 0.01f;
-				else if(!isPlayer && attacker && attacker->formID == 0x14 && g_cfg.diffManageNpc)
-					mult *= (float)g_cfg.diffNpcPct * 0.01f;
+				// v0.47.0: dificuldade e controlada EXCLUSIVAMENTE pelos GMSTs fDiffMultHPToPC*/ByPC* em ApplyHealthGMST()
+				if(!isPlayer && attacker && attacker->formID == 0x14 && g_bowShotMult > 1.01f && (LONG)(now - g_bowShotUntil) < 0)
+				{
+					mult *= g_bowShotMult;
+					g_bowShotMult = 1.0f;
+					g_bowShotUntil = 0;
+					if(why[0] == 0) why = "charged bow";
+				}
 				result = amount * mult;
 			}
 			if(!isPlayer && result < 0.0f && ModOn())
@@ -3835,8 +3878,21 @@ namespace
 				float ec = 0.0f, em = 0.0f;
 				if(ReadAV(self, 24, &ec, &em) && em > 0.0f && ec + amount <= 0.35f * em) { result = amount; why = "vanilla execution (left untouched)"; }
 			}
-			// v0.32.1: o golpe letal (alvo ligado pela postura quebrada) e convertido DEPOIS de todas as nossas reducoes
-			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.execLethal)
+			// v0.47.0: Kokusen com HP > 30% -> golpe critico 3x (sem hitkill)
+			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && g_cfg.execMode == 4)
+			{
+				bool kCrit = false;
+				Lock();
+				{
+					StateMap::iterator ik = g_states.find(id);
+					if(ik != g_states.end() && ik->second.kokusenCritUntil && (LONG)(now - ik->second.kokusenCritUntil) < 0)
+					{ kCrit = true; ik->second.kokusenCritUntil = 0; }
+				}
+				Unlock();
+				if(kCrit) { result *= g_cfg.kokusenCritMult; why = "kokusen crit (3x)"; }
+			}
+			// v0.32.1/v0.47.0: golpe letal (alvo ligado pela postura quebrada nos modos 3 e 4 com HP <= 30%)
+			if(!isPlayer && result < 0.0f && attacker && attacker->formID == 0x14 && (g_cfg.execLethal || g_cfg.execMode == 4))
 			{
 				// v0.29.2: golpe do jogador num alvo em postura quebrada, modo vanilla/VioLens: o golpe e letal; o jogo escolhe a animacao de execucao (VioLens ou vanilla)
 				bool lethal = false;
@@ -4343,7 +4399,7 @@ namespace
 			const char * n = evn->data;
 			if(_stricmp(n, "staggerStart") == 0 || (_strnicmp(n, "poise_", 6) == 0 && strstr(n, "start")) || _strnicmp(n, "recoilLarge", 11) == 0 || _strnicmp(n, "bleedout", 8) == 0) { g_blockResendAt = 0; return; }	// outra reacao a comecar: cancela
 			if(g_ownNotify || !g_cfg.blockResend || !g_blockHeld) return;
-			if(_stricmp(n, "staggerStop") == 0 || _stricmp(n, "recoilStop") == 0 || _stricmp(n, "poise_stop") == 0) g_blockResendAt = GetTickCount() + 120;
+			if(_stricmp(n, "staggerStop") == 0 || _stricmp(n, "staggerExit") == 0 || _stricmp(n, "recoilStop") == 0 || _stricmp(n, "recoilEnd") == 0 || _stricmp(n, "poise_stop") == 0 || _stricmp(n, "getupEnd") == 0 || _stricmp(n, "blockHitStop") == 0 || _stricmp(n, "blockHitEnd") == 0) g_blockResendAt = GetTickCount() + 80;
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
@@ -4359,12 +4415,47 @@ namespace
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		NoteBlockResend(holder, evn);
-		// v0.28.0 (Etapa C): o golpe do jogador e cobrado aqui, quando o grafo aceita o inicio do ataque (sem Papyrus)
-		if(r && g_cfg.nativeSwing == 1 && evn && evn->data && !g_ownNotify)
+		// v0.28.0/v0.47.0: ataques do jogador (Bash SEMPRE nativo com debounce; Bow draw/release para Charge Bow)
+		if(r && evn && evn->data && !g_ownNotify)
 		{
 			__try
 			{
-				if(*(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14) NativePlayerSwing(evn->data);
+				if(*(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14)
+				{
+					const char * ename = evn->data;
+					const bool isBash = (_stricmp(ename, "bashStart") == 0 || _stricmp(ename, "bashPowerStart") == 0);
+					if(isBash || g_cfg.nativeSwing == 1) NativePlayerSwing(ename);
+					if(g_cfg.bowEnabled && g_cfg.stamEnabled)
+					{
+						if(_stricmp(ename, "bowDraw") == 0 || _stricmp(ename, "bowDrawStart") == 0)
+						{
+							const DWORD bn = GetTickCount();
+							if(bn - g_lastBowDrawChargeTick > 250)
+							{
+								g_lastBowDrawChargeTick = bn;
+								g_bowDrawing = 1;
+								g_bowDrawTick = bn;
+								g_bowDrainTick = bn;
+								g_bowChargeDmgMult = 1.0f;
+								PlayerCharacter * bpl = Engine::Player();
+								if(bpl && g_cfg.bowDrawCost > 0.0f) RestoreAV((Actor *)bpl, 26, -g_cfg.bowDrawCost);
+							}
+						}
+						else if(_stricmp(ename, "arrowRelease") == 0 || _stricmp(ename, "bowReset") == 0 || _stricmp(ename, "arrowDetach") == 0 || _stricmp(ename, "bowEnd") == 0)
+						{
+							if(g_bowDrawing)
+							{
+								if(_stricmp(ename, "arrowRelease") == 0 && g_bowChargeDmgMult > 1.01f)
+								{
+									g_bowShotMult = g_bowChargeDmgMult;
+									g_bowShotUntil = GetTickCount() + 3500;
+								}
+								g_bowDrawing = 0;
+								g_bowChargeDmgMult = 1.0f;
+							}
+						}
+					}
+				}
 			}
 			__except(EXCEPTION_EXECUTE_HANDLER) { }
 		}
@@ -4420,16 +4511,36 @@ namespace
 
 	void ApplyHealthGMST()
 	{
-		if(!g_cfg.healthEnabled || !g_dataLoaded || !ModOn()) return;
+		if(!g_dataLoaded || !ModOn()) return;
 		static const char * toPC[6] = { "fDiffMultHPToPCVE", "fDiffMultHPToPCE", "fDiffMultHPToPCN", "fDiffMultHPToPCH", "fDiffMultHPToPCVH", "fDiffMultHPToPCL" };
 		static const char * byPC[6] = { "fDiffMultHPByPCVE", "fDiffMultHPByPCE", "fDiffMultHPByPCN", "fDiffMultHPByPCH", "fDiffMultHPByPCVH", "fDiffMultHPByPCL" };
-		int ok = 0;
+		int okP = 0, okN = 0;
+		const float multP = (float)g_cfg.diffPlayerPct * 0.01f;
+		const float multN = (float)g_cfg.diffNpcPct * 0.01f;
 		for(int i = 0; i < 6; i++)
 		{
-			if(SetGMSTFloat(toPC[i], g_cfg.healthTaken)) ok++;
-			if(SetGMSTFloat(byPC[i], g_cfg.healthDealt)) ok++;
+			if(g_cfg.diffManagePlayer)
+			{
+				if(SetGMSTFloat(toPC[i], multP)) okP++;
+			}
+			else
+			{
+				std::map<std::string, float>::iterator it = g_gmstOrig.find(toPC[i]);
+				if(it != g_gmstOrig.end() && WriteGMSTRaw(toPC[i], it->second)) okP++;
+			}
+			if(g_cfg.diffManageNpc)
+			{
+				if(SetGMSTFloat(byPC[i], multN)) okN++;
+			}
+			else
+			{
+				std::map<std::string, float>::iterator it = g_gmstOrig.find(byPC[i]);
+				if(it != g_gmstOrig.end() && WriteGMSTRaw(byPC[i], it->second)) okN++;
+			}
 		}
-		_MESSAGE("health: set %d/12 difficulty multipliers (damage taken x%.2f, damage dealt x%.2f - the game difficulty no longer changes health damage)", ok, g_cfg.healthTaken, g_cfg.healthDealt);
+		_MESSAGE("difficulty GMST: Player=%s (%d pct, %d/6) NPC=%s (%d pct, %d/6)",
+			g_cfg.diffManagePlayer ? "ON" : "game", g_cfg.diffPlayerPct, okP,
+			g_cfg.diffManageNpc ? "ON" : "game", g_cfg.diffNpcPct, okN);
 	}
 
 	// v0.29.9: resistencias e bloqueio (antes so o Papyrus mexia nestes game settings, e so ao mexer no menu). Agora a DLL aplica-os ao carregar o jogo e
@@ -5117,15 +5228,53 @@ namespace
 		}
 	}
 
+	// v0.47.0: Charge Bow (custo ao puxar + dreno continuo + bonus de dano) e Bash nativo com debounce.
+	volatile LONG g_bowDrawing = 0;
+	volatile DWORD g_bowDrawTick = 0;
+	volatile DWORD g_bowDrainTick = 0;
+	volatile float g_bowChargeDmgMult = 1.0f;
+	volatile float g_bowShotMult = 1.0f;
+	volatile DWORD g_bowShotUntil = 0;
+	volatile DWORD g_lastBowDrawChargeTick = 0;
+	volatile DWORD g_lastBashChargeTick = 0;
+	volatile LONG g_wasBlockSuppressed = 0;
+	void TickBowCharge(DWORD now);
 	// v0.29.16 (M2): reenvia o blockStart quando um stagger do jogador acabou e o botao do bloqueio continua premido.
 	bool AnyMenuOpen();
+	void TickBowCharge(DWORD now)
+	{
+		if(!g_bowDrawing || !g_cfg.bowEnabled || !g_cfg.stamEnabled || !ModOn() || AnyMenuOpen()) return;
+		PlayerCharacter * p = Engine::Player();
+		if(!p || Engine::LifeState((Actor *)p) != 0) { g_bowDrawing = 0; g_bowChargeDmgMult = 1.0f; return; }
+		const DWORD elapsed = now - g_bowDrawTick;
+		if(elapsed < (DWORD)g_cfg.bowChargeDelayMs) { g_bowDrainTick = now; return; }
+		const DWORD dtMs = now - g_bowDrainTick;
+		if(dtMs < 50) return;
+		g_bowDrainTick = now;
+		float cur = 0.0f, mx = 0.0f;
+		if(ReadAV((Actor *)p, 26, &cur, &mx) && cur > 0.0f)
+		{
+			const float drain = g_cfg.bowDrainPerSec * (float)dtMs * 0.001f;
+			RestoreAV((Actor *)p, 26, -drain);
+			float frac = (float)(elapsed - (DWORD)g_cfg.bowChargeDelayMs) / (g_cfg.bowMaxChargeSec * 1000.0f);
+			if(frac < 0.0f) frac = 0.0f;
+			if(frac > 1.0f) frac = 1.0f;
+			g_bowChargeDmgMult = 1.0f + frac * (g_cfg.bowMaxDmgMult - 1.0f);
+			if(cur - drain <= 0.0f && !g_playerExhausted && N_TryExhaust(NULL)) SendExhaustEvent();
+		}
+	}
+
 	void TickBlockResend(DWORD now)
 	{
+		const bool suppressed = (g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0) ||
+			(g_cfg.exhaustBlockActions && g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
+		if(suppressed) { g_wasBlockSuppressed = 1; return; }
+		if(InterlockedExchange(&g_wasBlockSuppressed, 0) != 0 && g_blockHeld)
+			g_blockResendAt = now + 40;
 		const DWORD at = g_blockResendAt;
 		if(!at || (LONG)(now - at) < 0) return;
 		g_blockResendAt = 0;
 		if(!g_cfg.blockResend || !g_blockHeld || !ModOn() || AnyMenuOpen()) return;
-		if(g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0) return;	// postura quebrada: sem bloqueio
 		PlayerCharacter * p = Engine::Player();
 		if(!p || Engine::LifeState((Actor *)p) != 0 || !((Actor *)p)->actorState.IsWeaponDrawn()) return;
 		BSFixedString name("blockStart");
@@ -5474,12 +5623,19 @@ namespace
 		if(!pl) return;
 		float w, wR; int ty, tyR;
 		ReadPlayerHand(1, &wR, &tyR);
-		if(mode == 2) { int tl; ReadPlayerHand(0, &w, &tl); ty = tyR; }
+		const DWORD now = GetTickCount();
+		if(mode == 2)
+		{
+			if(now - g_lastBashChargeTick < 250) return;
+			g_lastBashChargeTick = now;
+			int tl; ReadPlayerHand(0, &w, &tl);
+			if(w <= 0.0f) w = wR;
+			ty = tyR;
+		}
 		else if(left) ReadPlayerHand(0, &w, &ty);
 		else { w = wR; ty = tyR; }
 		static DWORD lastTick = 0;
 		static float lastPaid = 0.0f;
-		const DWORD now = GetTickCount();
 		if(mode == 1) g_powerIntent = 0;
 		float cost = N_GetSwingCost(NULL, mode, ty, w);
 		if(cost > 0.0f && mode == 1 && lastTick && now - lastTick < 400)
@@ -5984,6 +6140,7 @@ namespace
 			TickRegen(now);
 			TickLockJobs(now);
 			TickBlockResend(now);
+			TickBowCharge(now);
 			TickNpcSwings(now);
 			TickNpcSwingEvents(now);
 			TickRegenHold(now);
@@ -6211,6 +6368,9 @@ static void KhaosOnRecoverGame()
 	g_exhaustBlockUntil = 0;
 	g_deflectOn = 0;
 	g_blockHeld = 0;
+	g_bowDrawing = 0;
+	g_bowChargeDmgMult = 1.0f;
+	g_bowShotMult = 1.0f;
 	Unlock();
 	ParryCore::ClearAll();
 	_MESSAGE("KHA-OS: jogo recuperado / estados limpos");
