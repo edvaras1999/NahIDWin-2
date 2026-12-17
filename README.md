@@ -72,11 +72,11 @@ Presets (Hard = strictest):
 | Setting | Easy | Normal | Hard |
 |---|---|---|---|
 | Swing base + per weight | 4 + 0.6 | 5 + 0.75 | 6 + 0.9 |
-| Power attack cost | x1.8 | x2.0 | x2.2 |
+| Power attack cost | x1.3 | x1.5 | x2.2 |
 | Shield bash cost | x1.2 | x1.35 | x1.5 |
 | Block cost factor | 0.20 | 0.28 | 0.35 |
 | Guard break posture | +15% | +20% | +25% |
-| Exhaustion min / max / target | 1.5 s / 6 s / 30% | 2 s / 7 s / 35% | 2 s / 8 s / 40% |
+| Exhaustion min / max / target | 2 s / 6 s / 30% | 3 s / 7 s / 35% | 4 s / 8 s / 40% |
 | Regen during exhaustion | x0.8 | x0.7 | x0.6 |
 | Parry returns stamina | 50% | 30% | 15% |
 | Armor class regen penalty | -5% | -8% | -10% |
