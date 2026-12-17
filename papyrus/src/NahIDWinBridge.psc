@@ -16,8 +16,6 @@ Spell sp3
 Event OnInit()
 	RegisterForModEvent("NahIDWin_Stagger", "OnNahStagger")
 	RegisterForModEvent("NahIDWin_Load", "OnNahLoad")
-	RegisterForModEvent("NahIDWin_Combatant", "OnNahCombatant")
-	RegisterForModEvent("NahIDWin_Rage", "OnNahRage")
 	RegisterForModEvent("NahIDWin_Life", "OnNahLife")
 	RegisterForModEvent("NahIDWin_BossLife", "OnNahBossLife")
 	RegisterForModEvent("NahIDWin_Execute", "OnNahExecute")
@@ -51,13 +49,10 @@ EndFunction
 ; A DLL avisa quando um save e carregado: os registos de animacao perdem-se, entao registamos de novo.
 Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	; saves antigos nao tem os registos novos (OnInit so corre em jogos novos): registamos sempre
-	rageBusy = 0
 	exNotified = false
 	deepIdle = false
 	idleSince = Utility.GetCurrentRealTime()
 	RegisterForModEvent("NahIDWin_Stagger", "OnNahStagger")
-	RegisterForModEvent("NahIDWin_Combatant", "OnNahCombatant")
-	RegisterForModEvent("NahIDWin_Rage", "OnNahRage")
 	RegisterForModEvent("NahIDWin_Life", "OnNahLife")
 	RegisterForModEvent("NahIDWin_BossLife", "OnNahBossLife")
 	RegisterForModEvent("NahIDWin_Execute", "OnNahExecute")
@@ -120,7 +115,7 @@ Function ZeroVanillaCosts()
 		return
 	endif
 	OwnExecution()
-	if NahIDWinNative.IniGetF("Stamina", "Enabled", 1.0) < 0.5
+	if NahIDWinNative.IniGetF("Interruptores", "Stamina", 1.0) < 0.5
 		return
 	endif
 	; v0.29.12: os Game Settings de custo e de regeneracao de estamina sao aplicados e repostos pela DLL
@@ -354,7 +349,6 @@ EndFunction
 
 float idleSince = 0.0
 bool deepIdle = false
-int rageBusy = 0
 
 Function WakeLoop()
 	if deepIdle
@@ -824,77 +818,6 @@ Event OnSleepStop(bool abInterrupted)
 	sleptInBed = false
 EndEvent
 
-; Furia (jogador e NPC): brilho e/ou simbolo vermelho.
-; [Rage] StaggerImmune: 1 = ligado. [Rage] NPCVisual / PlayerVisual: 0 nada, 1 brilho, 2 simbolo, 3 os dois.
-Function OnNahRage(string eventName, string strArg, float numArg, Form sender)
-	Actor a = sender as Actor
-	if !a
-		return
-	endif
-	; v0.29.11: no maximo 3 brilhos de furia de NPC ao mesmo tempo (cada um segura uma pilha durante a espera); so efeito visual
-	if a != Game.GetPlayer() && rageBusy >= 3
-		return
-	endif
-	int mode = NahIDWinNative.IniGetF("Rage", "NPCVisual", 1.0) as int
-	if a == Game.GetPlayer()
-		mode = NahIDWinNative.IniGetF("Rage", "PlayerVisual", 1.0) as int
-	endif
-	if strArg == "supreme"
-		mode = 3
-	endif
-	Spell glow = None
-	Spell symbol = None
-	if mode == 1 || mode == 3
-		glow = Game.GetFormFromFile(0x00000841, "NahIDWin.esp") as Spell
-	endif
-	if mode == 2 || mode == 3
-		symbol = Game.GetFormFromFile(0x00000843, "NahIDWin.esp") as Spell
-	endif
-	Spell fire = None
-	if strArg == "supreme"
-		fire = Game.GetFormFromFile(0x00000845, "NahIDWin.esp") as Spell
-	endif
-	string gs = "MISSING"
-	string ss = "MISSING"
-	if glow
-		gs = "ok"
-	endif
-	if symbol
-		ss = "ok"
-	endif
-	NahIDWinNative.Log("rage visual: mode " + mode + " glow " + gs + " symbol " + ss)
-	if numArg > 0.0
-		if glow
-			glow.Cast(a, a)
-		endif
-		if symbol
-			symbol.Cast(a, a)
-		endif
-		if fire
-			fire.Cast(a, a)
-		endif
-		if strArg == "supreme" && a == Game.GetPlayer()
-			string an = NahIDWinNative.GetSupremeAnim()
-			if an != ""
-				NahIDWinNative.Log("supreme rage: animation event " + an)
-				Debug.SendAnimationEvent(a, an)
-			endif
-		endif
-		rageBusy += 1
-		Utility.Wait(numArg)
-		rageBusy -= 1
-	endif
-	if glow
-		a.DispelSpell(glow)
-	endif
-	if symbol
-		a.DispelSpell(symbol)
-	endif
-	if fire
-		a.DispelSpell(fire)
-	endif
-EndFunction
-
 ; 0 = sem peca ou roupa, 0.5 = leve, 1.0 = pesada
 float Function PieceScore(Actor pl, int mask)
 	Armor ar = pl.GetWornForm(mask) as Armor
@@ -1180,11 +1103,6 @@ Function OnNahStagger(string eventName, string strArg, float numArg, Form sender
 			else
 				sp.Cast(victim, victim)
 			endif
-			if kind == 5
-				float force = NahIDWinNative.GetKnockbackForce()
-				if force > 0.0 && attacker && attacker != victim
-					attacker.PushActorAway(victim, force)
-				endif
 			endif
 		endif
 	endif
@@ -1220,7 +1138,7 @@ Function DoParryFX(Actor victim)
 		victim.PlaceAtMe(ex)
 	endif
 	; v0.26.4: with [Parry] NativeSound=1 (Mode 0) the DLL plays the parry sound itself: do not play it twice
-	if NahIDWinNative.IniGetF("Parry", "NativeSound", 1.0) >= 0.5 && NahIDWinNative.IniGetF("Inpa", "Mode", 1.0) < 0.5
+	if NahIDWinNative.IniGetF("Parry", "NativeSound", 1.0) >= 0.5
 		if victim == Game.GetPlayer() && NahIDWinNative.IniGetF("Parry", "BlockReactEvents", 1.0) < 0.5
 			Debug.SendAnimationEvent(victim, "blockHitStart")
 		endif
@@ -1353,30 +1271,6 @@ Function DoInpaPostureBreak(Actor victim, Actor aggressor, Spell pb)
 	pb.Cast(caster, victim)
 	victim.SetAnimationVariableBool("isBlocking", false)
 	NahIDWinNative.Log("posture break -> Inpa poisebreak cast on " + victim + " (bleedout accepted=" + ok + ")")
-EndFunction
-
-; Substitui o "cloak" do Inpa: so quem entra em combate recebe os feiticos dele (aliado ou inimigo), uma vez por carregamento.
-Function OnNahCombatant(string eventName, string strArg, float numArg, Form sender)
-	WakeLoop()
-	Actor a = sender as Actor
-	if !a || a == Game.GetPlayer() || a.IsDead()
-		return
-	endif
-	Spell sp
-	if Game.GetPlayer().GetFactionReaction(a) == 2
-		sp = Game.GetFormFromFile(0x00908EDF, "NahIDWin.esp") as Spell
-	else
-		sp = Game.GetFormFromFile(0x000048BF, "NahIDWin.esp") as Spell
-	endif
-	if sp && !a.HasSpell(sp)
-		a.AddSpell(sp, false)
-	endif
-	; v0.31.0: o perk de bloqueio dos NPCs (antes dado pelo SPID a todos, sempre) passa a ser dado so a quem combate e so com o mod ligado
-	Perk pk = Game.GetFormFromFile(0x00E92761, "NahIDWin.esp") as Perk
-	if pk
-		a.AddPerk(pk)
-	endif
-	NoteGiven(a)
 EndFunction
 
 ; v0.31.0: lista de NPCs a quem o mod deu feiticos e perk (fica no save). Ao desligar, reparar ou desinstalar, tudo isto sai de todos eles.

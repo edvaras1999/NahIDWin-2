@@ -42,8 +42,6 @@
 #include "skse/GameSettings.h"
 #include "skse/NiTypes.h"
 #include "skse/NiObjects.h"
-#include "skse/ScaleformMovie.h"
-#include "skse/ScaleformCallbacks.h"
 #include "skse/PapyrusVM.h"
 #include "skse/PapyrusNativeFunctions.h"
 #include "Log.h"
@@ -64,7 +62,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.38.0 (parry damage zeroed in the hit, attack held after a self poise break, NPC exhaustion stagger level 2)"
+#define PLUGIN_VERSION_STR	"0.39.0 (Inpa mode, Rage, Supreme, own HUD and knockback removed; Interruptores section; TrueHUD posture or poise)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -189,7 +187,7 @@ namespace
 		int		legacyStagger;
 		int		suppressVanilla, npcGuardRules, staggerGuardMs, npcBlockDelayMs, lockRepeatMs, lockRetryMs, lockMaxRetries;
 		float	wornWeightMid, wornWeightHeavy;
-		float	wornScoreMid, wornScoreHeavy; int wornMode, hitchMs; int animTier[6]; int knockAnim, exhaustAnim; int perfMode, tickMs; int statCache, tableCache, nativeEquip, nativeSwing;
+		float	wornScoreMid, wornScoreHeavy; int wornMode, hitchMs; int animTier[6]; int exhaustAnim; int perfMode, tickMs; int statCache, tableCache, nativeEquip, nativeSwing;
 		int bigAtkNormal, bigAtkPower;			// v0.29.0: classe do ataque de gigantes
 		float bigPoiseRegen, bigPostureRegen;	// v0.29.0: velocidade de regeneracao do poise/postura dos grandes
 		float classRegenCombat[4];				// v0.29.0: regeneracao em combate (%) por classe de armadura 1-3 (0 = usar CombatRegenPercent)
@@ -244,19 +242,9 @@ namespace
 		float	regenBlockFactor;		// multiplicador enquanto segura o bloqueio
 		float	stCombatGmst, stDelayMax, stDamagedDelay;	// v0.29.12: Game Settings de regeneracao aplicados pela DLL
 		int		stOwnRegen, stZeroCosts;
-		int		swallowGameReaction;	// modo Inpa: engole o blockHitStart do proprio jogo (thread principal) quando a janela do parry esta aberta (evita a dupla reacao)
-		int		parryNativeInpa;		// 1 = a DLL decide o parry pelo tempo desde que se carrega no bloqueio (nao depende do Papyrus do Inpa)
 
 		// empurrao no stagger pesado (so em condicoes especificas)
-		int		kbEnabled;
-		float	kbForce;				// 0 = desligado
-		int		kbPlayer;				// tambem empurrar o jogador
-		int		kbOnPower;				// golpe forte (inclui o de corrida e o carregado)
-		int		kbOnGiant;				// atacante de raca grande (massa >= kbGiantMass)
-		float	kbGiantMass;
-		float	kbVictimMassMax;		// vitima de massa >= isto nao e empurrada (gigantes, dragoes: o ragdoll deles bloqueia)
-		int		kbOnHeavyWeapon;		// arma de duas maos ou pesada
-		float	kbHeavyWeight;
+		float	giantMass;				// massa da raca a partir da qual e gigante
 
 		// avisos e golpes proprios
 		// parry proprio (janela depois de levantar o bloqueio)
@@ -266,7 +254,6 @@ namespace
 		int		blockReactStopMs;		// delay before the end event
 		char	blockHitEvent[48];
 		char	blockHitStopEvent[48];
-		int		inpaMode;				// 1 = o parry/bloqueio/dificuldade sao do Inpa Sekiro (fundido no NahIDWin.esp): a DLL so le o estado dele
 		int		logPlayerDamage;		// diagnostico: regista cada dano de vida que o jogador leva (para achar "dano a duplicar")
 		float	powerOwnCost;			// custo proprio do golpe forte (0 = so o do jogo, fPowerAttackStaminaPenalty)
 		int		parryEnabled;
@@ -288,19 +275,6 @@ namespace
 		int		parryCooldownMs;		// minimo entre duas janelas de parry (evita carregar sem parar)
 
 		// furia: imunidade temporaria em troca de vida ou estamina
-		int		rageEnabled;
-		int		rageKey;				// tecla (codigo DirectInput) do jogador. 34 = G
-		float	rageSeconds;
-		float	rageCooldown;
-		int		rageCostType;			// 0 = vida, 1 = estamina
-		float	rageCostPercent;		// percentagem do maximo
-		float	rageDamageReduction;	// % do dano de vida que o jogador deixa de levar durante a furia
-		float	rageNpcDamageReduction;	// idem para NPCs
-		float	rageDamageBonus;		// % de dano a mais que o jogador causa em furia
-		float	rageNpcDamageBonus;		// idem NPCs
-		float	rageLifeCost;			// % da vida maxima (custo em vida)
-		int		rageZeroStamina;		// a estamina do jogador nao desce durante a furia
-		int		rageStaggerShield;		// 1 = sem stagger durante a furia
 		// vidas extra do jogador
 		int		livesEnabled, livesLevel2, livesLevel3;
 		float	livesHealthPct, livesGoldPct, livesInvuln;
@@ -332,34 +306,15 @@ namespace
 		float	clsPoise[8], clsPosture[8], clsAtk[8];	// v0.32.0: classe do ator (0 humanoide, 1 morto-vivo, 2 animal pequeno, 3 animal, 4 gigante/troll, 5 dragao, 6 constructo, 7 daedra/espirito)
 		int		momAll;
 		float	momDmgPct;
-		char	supAnim[48];						// evento de animacao ao ativar o Supremo (vazio = nenhum)
 		int		livesEssential;	// 1 = metodo do SkyTweak: jogador essencial enquanto ha vidas (bleedout verdadeiro do jogo)
 		int		bossEnabled, bossLevelMargin;
-		float	bigRageMult;
 		int		magicDotMs, deflectEnabled;
 		int		perilEnabled, perilChance, perilWindowMs;
 		float	perilCooldown, perilDmgMult, perilParryPosture, perilRange;
 		float	magicDotMult;
 		float	bossHealthPct, bossInvuln;
 		int		bossLevelRule;
-		// Supremo Rage (aura)
-		int		supEnabled, supKey;
-		float	supSeconds, supCooldown, supCostPerSec, supRadius, supDps;
-		int		iconsAlways;
-		int		rageNpc;				// NPCs ativam sozinhos
-		float	rageNpcPosture;			// ativa quando a postura passa desta fracao
-		float	rageNpcPoise;			// ... ou o poise desce abaixo desta fracao
-		int		rageNpcChance;			// probabilidade (%) por golpe recebido quando as condicoes se cumprem
-		float	rageNpcCooldown;
-		float	rageNpcCostPercent;		// 0 = gratis para NPCs
 
-		int		bar2Enabled;			// EXPERIMENTAL: segunda barra desenhada por codigo (so para o jogador)
-		float	bar2X, bar2Y, bar2W, bar2H;
-		int		barPoise;				// mostrar a linha do poise
-		int		barRage;				// mostrar a linha da furia
-		int		enemyBars;				// EXPERIMENTAL: as mesmas linhas por baixo dos inimigos
-		float	enemyBarW, enemyBarH, enemyBarOffsetY;
-		int		enemyBarMax;			// quantas barras de inimigos no maximo
 		int		language;				// 0 = ingles, 1 = portugues (texto do MCM e avisos)
 
 		// vida (estilo Sekiro): o dano de vida nao depende da dificuldade do jogo
@@ -372,25 +327,8 @@ namespace
 		float	poiseWarnFraction;		// a barra pisca quando o poise desce abaixo disto (0 = desligado)
 		int		ignoreOwnSpells;		// 1 = nao contar os feiticos de stagger deste mod como dano
 		// TrueHUD
-		int		hudEnabled;
-		int		hudPlayer;			// mostrar a barra tambem para o jogador
+		int		trueHudMode;		// 0 = desativado, 1 = postura, 2 = poise
 		int		hudFlash;			// piscar a barra quando algo quebra
-		int		hudBar;				// 0 = barra do poise, 1 = barra da postura, 2 = a mais perto de quebrar
-		// HUD proprio (NahIDWinHUD.swf)
-		int		wEnabled;			// 1 = barras proprias de postura e furia
-		int		wPlayer;			// barras do jogador
-		int		wPlayerAlways;		// 1 = sempre visiveis; 0 = so em combate/furia
-		int		wTarget;			// barras do alvo
-		int		wTargetRadius, wTargetStickyMs, wTargetMaxDist;	// raio (px) e tempo que a barra fica apos o alvo sair
-		int		wIcon;				// 1 = icone da furia ativa
-		int		wAnchor;			// 1 = alvo preso a barra de vida do jogo; 0 = posicao fixa
-		int		wStyle;				// 0 plana, 1 Sekiro (enche dos dois lados)
-		int		wPosH, wPosV, wTPosH, wTPosV;	// 0/1/2 = esquerda/centro/direita, cima/centro/baixo
-		float	wShiftX, wShiftY, wTShiftX, wTShiftY;
-		float	wScreenW, wScreenH;
-		float	wPX, wPY, wPW, wPH;	// posicao/tamanho das barras do jogador
-		float	wTOffX, wTOffY, wTW, wTH;	// barras do alvo (relativas ao nome do alvo)
-		float	wFX, wFY;			// posicao se a barra de vida do jogo nao existir
 
 		// diagnostico
 		int		diag;				// 1 = diagnostico ligado
@@ -402,6 +340,7 @@ namespace
 	Config g_cfg;
 
 	char g_iniPath[MAX_PATH] = "";
+	char g_menuIniPath[MAX_PATH] = "";	// estado do menu (separado da configuracao): NahIDWin_menu.ini
 	FILETIME g_iniTime = { 0, 0 };
 	DWORD g_lastReloadCheck = 0;
 
@@ -418,6 +357,16 @@ namespace
 		char * dot = strrchr(g_iniPath, '.');
 		if(dot) strcpy_s(dot, (size_t)(g_iniPath + MAX_PATH - dot), ".ini");
 		else strcat_s(g_iniPath, sizeof(g_iniPath), ".ini");
+		strcpy_s(g_menuIniPath, sizeof(g_menuIniPath), g_iniPath);
+		char * md = strrchr(g_menuIniPath, '.');
+		if(md) strcpy_s(md, (size_t)(g_menuIniPath + MAX_PATH - md), "_menu.ini");
+	}
+
+	// As secoes do estado do menu (Menu, MenuOpen, Manual) vivem noutro ficheiro: gravar o estado do menu nunca altera nem recarrega a configuracao.
+	const char * IniFileFor(const char * section)
+	{
+		if(g_menuIniPath[0] && section && (_stricmp(section, "Menu") == 0 || _stricmp(section, "MenuOpen") == 0 || _stricmp(section, "Manual") == 0)) return g_menuIniPath;
+		return g_iniPath;
 	}
 
 	float IniF(const char * section, const char * key, float def)
@@ -460,7 +409,7 @@ namespace
 		if(!found)
 		{
 			char buf[64];
-			GetPrivateProfileStringA(section, key, "", buf, sizeof(buf), g_iniPath);
+			GetPrivateProfileStringA(section, key, "", buf, sizeof(buf), IniFileFor(section));
 			e.has = buf[0] != 0;
 			e.v = e.has ? (float)atof(buf) : 0.0f;
 			IniCacheLock();
@@ -492,9 +441,9 @@ namespace
 	{
 		IniCacheClear();
 		Config & c = g_cfg;
-		c.enabled		= IniI("General", "Enabled", 1);
-		c.applyPlayer	= IniI("General", "Player", 1);
-		c.applyNPCs		= IniI("General", "NPCs", 1);
+		c.enabled		= IniI("Interruptores", "Mod", 1);
+		c.applyPlayer	= IniI("Interruptores", "Player", 1);
+		c.applyNPCs		= IniI("Interruptores", "NPCs", 1);
 
 		c.staggerMode	= IniI("Stagger", "StaggerMode", 0);
 		c.nativeSlot	= IniI("Stagger", "NativeSlot", 1);
@@ -556,9 +505,7 @@ namespace
 		c.animTier[3]	= IniI("Behavior", "PoiseBreakAnim", 2);	// v0.29.16: golpe forte que quebra o poise = stagger grande (o leve usa o medio)
 		c.animTier[4]	= IniI("Behavior", "PostureBreakAnim", 4);
 		c.animTier[5]	= IniI("Behavior", "ParryAnim", 2);
-		c.knockAnim		= IniI("Behavior", "KnockbackAnim", 3);	// v0.29.3: nivel Maxsu (1 pequeno .. 4 enorme) do stagger pesado de golpe forte/gigante
 		c.exhaustAnim	= IniI("Behavior", "ExhaustAnim", 2);	// v0.29.3: nivel Maxsu do stagger de um NPC sem estamina
-		if(c.knockAnim < 1 || c.knockAnim > 4) c.knockAnim = 3;
 		if(c.exhaustAnim < 1 || c.exhaustAnim > 4) c.exhaustAnim = 2;
 		for(int q = 1; q <= 5; q++) if(c.animTier[q] < 1 || c.animTier[q] > 4) c.animTier[q] = (q > 4) ? 2 : q;
 		c.suppressVanilla = IniI("Stagger", "SuppressVanilla", 1);	// v0.29.12: 1 = o stagger do jogo no jogador so passa se a postura/poise o permitir; nunca e engolido com o bloqueio premido
@@ -577,7 +524,7 @@ namespace
 		c.classPoiseMult[2] = IniF("Poise", "ClassMult2", 1.5f);	// leve / media
 		c.classPoiseMult[3] = IniF("Poise", "ClassMult3", 1.35f);	// pesada
 		c.orcPoiseMult	= IniF("PoiseRace", "Orc", 1.30f);
-		c.redEnabled	= IniI("PoiseReduction", "Enabled", 1);
+		c.redEnabled	= IniI("Interruptores", "PoiseReduction", 1);
 		c.redClass[0]	= 0.0f;
 		c.redClass[1]	= IniF("PoiseReduction", "Class1", 0.35f);
 		c.redClass[2]	= IniF("PoiseReduction", "Class2", 0.50f);
@@ -632,7 +579,7 @@ namespace
 		c.poiseMaxScaleNpc = IniF("Poise", "MaxScaleNPC", 9.0f);
 		c.npcTakenMult	= IniF("Poise", "NPCTakenMult", 2.5f);
 
-		c.postureEnabled	= IniI("Posture", "Enabled", 1);
+		c.postureEnabled	= IniI("Interruptores", "Posture", 1);
 		c.postureBase		= IniF("Posture", "Base", 100.0f);
 		c.postureHealthFrac	= IniF("Posture", "HealthFraction", 0.3f);
 		c.postureArmorFrac	= IniF("Posture", "ArmorFraction", 0.3f);
@@ -648,7 +595,7 @@ namespace
 		c.bleedSeconds		= IniF("Posture", "BleedOutSeconds", 4.0f);
 		c.bleedExtraImmune	= IniF("Posture", "BleedOutImmuneSeconds", 5.0f);
 
-		c.stamEnabled		= IniI("Stamina", "Enabled", 1);
+		c.stamEnabled		= IniI("Interruptores", "Stamina", 1);
 		c.swingCostPlayer	= IniF("Stamina", "SwingCostPlayer", 10.0f);
 		c.hitCostNpc		= IniF("Stamina", "HitCostNPC", 0.0f);
 		static const float typeMultDefault[13] = { 0.6f, 1.0f, 0.6f, 1.2f, 1.3f, 1.3f, 1.45f, 0.8f, 0.6f, 0.0f, 1.0f, 0.5f, 0.8f };
@@ -664,12 +611,12 @@ namespace
 		c.armorRegenEnabled	= IniI("Stamina", "ArmorRegenEnabled", 1);
 		c.armorRegenFactor	= IniF("Stamina", "ArmorRegenFactor", 0.3f);
 
-		c.exhaustEnabled	= IniI("Exhaustion", "Enabled", 1);
+		c.exhaustEnabled	= IniI("Interruptores", "Exhaustion", 1);
 		c.exhaustSeconds	= IniF("Exhaustion", "Seconds", 5.0f);
 		c.exhaustCooldown	= IniF("Exhaustion", "CooldownSeconds", 8.0f);
 		c.exhStopSec		= IniF("Exhaustion", "StopSeconds", 1.5f);
 		c.exhReenter		= IniI("Exhaustion", "ReenterOnSwing", 1);
-		c.exhaustNpc		= IniI("Exhaustion", "NPCs", 1);
+		c.exhaustNpc		= IniI("Interruptores", "ExhaustionNPCs", 1);
 		c.exhaustDmgMult	= IniF("Exhaustion", "PoiseDamageMult", 1.5f);
 		c.npcExhaustSeconds	= IniF("Exhaustion", "NpcSeconds", 5.0f);
 		c.npcStamFloorPct	= IniF("Exhaustion", "NpcStaminaFloorPercent", 25.0f);
@@ -683,24 +630,13 @@ namespace
 		c.stDelayMax		= IniF("Stamina", "RegenDelayMax", 0.0f);
 		c.stDamagedDelay	= IniF("Stamina", "DamagedRegenDelay", 0.0f);
 		c.regenBlockFactor	= IniF("Stamina", "CombatRegenBlockFactor", 0.4f);
-		c.parryNativeInpa	= IniI("Parry", "NativeInpa", 1);
-		c.swallowGameReaction = IniI("Parry", "SwallowGameReaction", 1);
 
-		c.kbEnabled			= IniI("Knockback", "Enabled", 0);
-		c.kbForce			= IniF("Knockback", "Force", 1.0f);
-		c.kbPlayer			= IniI("Knockback", "Player", 1);
-		c.kbOnPower			= IniI("Knockback", "OnPowerAttack", 1);
-		c.kbOnGiant			= IniI("Knockback", "OnGiantCreature", 1);
-		c.kbGiantMass		= IniF("Knockback", "GiantMassMin", 3.0f);
-		c.kbVictimMassMax	= IniF("Knockback", "VictimMassMax", 3.0f);
-		c.kbOnHeavyWeapon	= IniI("Knockback", "OnHeavyWeapon", 0);
-		c.kbHeavyWeight		= IniF("Knockback", "HeavyWeaponMinWeight", 15.0f);
+		c.giantMass		= IniF("BigCreatures", "GiantMassMin", 3.0f);
 
 		c.poiseWarnFraction	= IniF("TrueHUD", "PoiseWarnFraction", 0.3f);
 
-		c.parryEnabled		= IniI("Parry", "Enabled", 1);
-		c.inpaMode			= IniI("Inpa", "Mode", 0);
-		c.logPlayerDamage	= IniI("Inpa", "LogPlayerDamage", 1);
+		c.parryEnabled		= IniI("Interruptores", "Parry", 1);
+		c.logPlayerDamage	= IniI("Diagnostics", "LogPlayerDamage", 1);
 		c.powerOwnCost		= IniF("Stamina", "PowerAttackOwnCost", 0.0f);
 		c.parryWindowMs		= IniI("Parry", "WindowMs", 300);
 		c.nativeSound		= IniI("Parry", "NativeSound", 1);
@@ -714,32 +650,18 @@ namespace
 		c.parryDefPostureRecover = IniF("Parry", "DefenderPostureRecoverFraction", 0.15f);
 		c.parryDefPoiseRecover = IniF("Parry", "DefenderPoiseRecoverFraction", 0.25f);
 		c.parryFx			= IniI("Parry", "Effects", 1);
-		if(c.inpaMode) c.parryFx = 0;
 		c.parryNoDamage		= IniI("Parry", "NoDamage", 1);
-		if(c.inpaMode) c.parryNoDamage = 0;
 		c.parryCooldownMs	= IniI("Parry", "CooldownMs", 200);
 		c.parryRequireHeld	= IniI("Parry", "RequireHeld", 1);
 		c.parryDefStaminaRecover = IniF("Parry", "DefenderStaminaRecoverFraction", 0.30f);
 		c.parryCapMs = IniI("Parry", "StaminaCapMs", 1500);
 		c.parryAttackerStamina = IniF("Parry", "AttackerStaminaDrain", 20.0f);
 		c.parryFrontAngle	= IniI("Parry", "FrontAngleDegrees", 100);
-		c.blockDrain		= IniI("Block", "DrainEnabled", 1);
+		c.blockDrain		= IniI("Interruptores", "BlockDrain", 1);
 		c.blockDrainBase	= IniF("Block", "AttackerStamina", 10.0f);
 		c.blockDrainPower	= IniF("Block", "PowerAttackMult", 1.5f);
 
-		c.rageEnabled		= IniI("Rage", "Enabled", 1);
-		c.rageKey			= IniI("Rage", "Key", 34);
-		c.rageSeconds		= IniF("Rage", "DurationSeconds", 5.0f);
-		c.rageCooldown		= IniF("Rage", "CooldownSeconds", 30.0f);
-		c.rageCostType		= IniI("Rage", "CostType", 0);
-		c.rageCostPercent	= IniF("Rage", "CostPercent", 15.0f);
-		c.rageDamageReduction = IniF("Rage", "ExtraReduction", 40.0f);
-		c.rageNpcDamageReduction = IniF("Rage", "NPCExtraReduction", 30.0f);
-		c.rageDamageBonus = IniF("Rage", "DamageBonus", 20.0f);
-		c.rageNpcDamageBonus = IniF("Rage", "NPCDamageBonus", 10.0f);
-		c.rageLifeCost = IniF("Rage", "LifeCostPercent", 20.0f);
-		c.rageStaggerShield = IniI("Rage", "StaggerImmune", 1);
-		c.livesEnabled	= IniI("Lives", "Enabled", 1);
+		c.livesEnabled	= IniI("Interruptores", "ExtraLives", 1);
 		c.livesLevel2	= IniI("Lives", "Level2", 30);
 		c.livesLevel3	= IniI("Lives", "Level3", 60);
 		c.livesHealthPct = IniF("Lives", "HealthPercent", 50.0f);
@@ -752,7 +674,7 @@ namespace
 		c.execRange		= IniF("Execution", "Range", 0.0f);	// v0.29.5: 0 = sem limite de distancia (o gatilho e o golpe que acerta)
 		c.execChance	= IniF("Execution", "Chance", 100.0f);
 		c.execPowerChance = IniF("Execution", "PowerAttackChance", 100.0f);
-		c.combatGate = IniI("CombatGate", "Enabled", 1);
+		c.combatGate = IniI("Interruptores", "CombatGate", 1);
 		c.combatHold = IniF("CombatGate", "HoldSeconds", 8.0f);
 		if(c.combatHold < 2.0f) c.combatHold = 2.0f;
 		{	// v0.34.0: sem opcao "desligado". Style 0 vanilla/VioLens, 1 VioLens + animacao de script, 2 Kokusen, 3 Inpa original. Sem Style, le o Mode antigo (0->1, 2->3).
@@ -768,7 +690,7 @@ namespace
 		c.inpaVanilla = (c.execMode == 1 || c.execMode == 3) ? 1 : 0;
 		// v0.31.0: Vanilla/VioLens (modos 1 e 3) ligados a POSTURA: a quebra abre a janela e o proximo golpe do jogador e letal (o motor/VioLens escolhe a animacao)
 		c.execLethal = ((c.execMode == 4 && !c.kokusenAnim) || c.execMode == 1 || c.execMode == 3) ? 1 : 0;
-		c.execKey = IniI("Execution", "KeyActivate", 1);
+		c.execKey = IniI("Interruptores", "ExecuteKey", 1);
 		c.execKeyRange = IniF("Execution", "KeyRange", 250.0f);
 		if(c.execKeyRange < 50.0f) c.execKeyRange = 50.0f;
 		c.execLethalAt = IniI("Execution", "LethalAt", 0);	// 0 = a quebra de postura abre a janela e o PROXIMO golpe do jogador e a execucao; 1 = o proprio golpe que quebra
@@ -783,8 +705,8 @@ namespace
 		c.creatureRegenPct = IniF("NpcStamina", "CreatureRegenPercent", 5.0f);
 		if(c.creatureRegenPct < 0.0f) c.creatureRegenPct = 0.0f;
 		// v0.29.19: impeto (momentum): armas pequenas e punhos; cada golpe que acerta dentro da janela sobe um nivel e aumenta o dano de poise e de postura
-		c.momEnabled = IniI("Momentum", "Enabled", 1);
-		c.momNpc = IniI("Momentum", "Npc", 0);
+		c.momEnabled = IniI("Interruptores", "Kocho", 1);
+		c.momNpc = IniI("Interruptores", "KochoNPC", 0);
 		c.momAll = IniI("Momentum", "AllWeapons", 1);
 		c.momDmgPct = IniF("Momentum", "DamagePercent", 30.0f) / 100.0f;
 		c.momWindowMs = (int)(IniF("Momentum", "WindowSeconds", 2.0f) * 1000.0f);
@@ -820,10 +742,8 @@ namespace
 				sprintf_s(k, "%sAttack", cn[i]);	c.clsAtk[i]	= IniF("ActorClass", k, da[i]);
 			}
 		}
-		GetPrivateProfileStringA("Supreme", "ActivationAnim", "shoutStart", c.supAnim, sizeof(c.supAnim), g_iniPath);
-		c.bossEnabled	= IniI("Bosses", "Enabled", 1);
+		c.bossEnabled	= IniI("Interruptores", "Bosses", 1);
 		c.bossLevelMargin	= IniI("Bosses", "LevelMargin", 7);
-		c.bigRageMult	= IniF("BigCreatures", "RageDurationMult", 1.5f);
 		c.bigAtkNormal	= IniI("BigCreatures", "AttackClassNormal", 2);
 		c.bigAtkPower	= IniI("BigCreatures", "AttackClassPower", 3);
 		c.bigPoiseRegen	= IniF("BigCreatures", "PoiseRegenMult", 0.55f);
@@ -836,8 +756,7 @@ namespace
 		if(c.bigPostureRegen < 0.05f) c.bigPostureRegen = 0.05f;
 		c.magicDotMs	= IniI("Magic", "DotIntervalMs", 1000);
 		c.magicDotMult	= IniF("Magic", "DotPoiseMult", 0.5f);
-		c.deflectEnabled = IniI("Magic", "DeflectEnabled", 1);
-		if(c.inpaMode) c.deflectEnabled = 0;		// v0.28.0: no Modo 1 o deflect e o do Inpa (zzzSekiero_reflect_Ward), tal como no original
+		c.deflectEnabled = IniI("Interruptores", "Deflect", 1);
 		c.deflectRequireParry = IniI("Magic", "DeflectRequireParry", 0);
 		c.deflectRecast	= IniI("Magic", "DeflectRecast", 0);
 		c.deflectCostWeapon = IniF("Magic", "DeflectCostWeapon", 0.6f);
@@ -847,7 +766,7 @@ namespace
 		c.deflectPoiseFactor = IniF("Magic", "DeflectPoiseFactor", 1.0f);
 		c.deflectPostureFactor = IniF("Magic", "DeflectPostureFactor", 1.0f);
 		c.deflectWindowMs = IniF("Magic", "DeflectWindowMs", 2500.0f);
-		c.perilEnabled	= IniI("Perilous", "Enabled", 1);
+		c.perilEnabled	= IniI("Interruptores", "Perilous", 1);
 		c.perilChance	= IniI("Perilous", "ChancePercent", 25);
 		c.perilWindowMs	= IniI("Perilous", "WindowMs", 1300);
 		c.perilCooldown	= IniF("Perilous", "CooldownSeconds", 12.0f);
@@ -857,21 +776,6 @@ namespace
 		c.bossHealthPct	= IniF("Bosses", "HealthPercent", 100.0f);
 		c.bossInvuln	= IniF("Bosses", "InvulnSeconds", 3.0f);
 		c.bossLevelRule	= IniI("Bosses", "UseLevelRule", 0);
-		c.supEnabled	= IniI("Supreme", "Enabled", 1);
-		c.supKey		= IniI("Supreme", "Key", 35);
-		c.supSeconds	= IniF("Supreme", "DurationSeconds", 10.0f);
-		c.supCooldown	= IniF("Supreme", "CooldownSeconds", 500.0f);
-		c.supCostPerSec	= IniF("Supreme", "CostPercentPerSecond", 2.0f);
-		c.supRadius		= IniF("Supreme", "Radius", 300.0f);
-		c.supDps		= IniF("Supreme", "DamagePerSecond", 8.0f);
-		c.iconsAlways	= IniI("HUD", "IconsAlways", 1);
-		c.rageZeroStamina	= IniI("Rage", "ZeroStamina", 1);
-		c.rageNpc			= IniI("Rage", "NPCs", 1);
-		c.rageNpcPosture	= IniF("Rage", "NPCPostureTrigger", 0.8f);
-		c.rageNpcPoise		= IniF("Rage", "NPCPoiseTrigger", 0.15f);
-		c.rageNpcChance		= IniI("Rage", "NPCChancePercent", 50);
-		c.rageNpcCooldown	= IniF("Rage", "NPCCooldownSeconds", 45.0f);
-		c.rageNpcCostPercent = IniF("Rage", "NPCCostPercent", 0.0f);
 		c.ignoreOwnSpells	= IniI("Diagnostics", "IgnoreOwnSpells", 1);
 
 		c.weightMult		= IniF("Damage", "WeightMult", 0.5f);
@@ -893,21 +797,11 @@ namespace
 		c.sneakMult			= IniF("Damage", "SneakMult", 1.0f);
 		c.rangedMult		= IniF("Damage", "RangedMult", 0.8f);
 
-		c.hudEnabled	= IniI("TrueHUD", "Enabled", 1);
-		c.hudPlayer		= IniI("TrueHUD", "ShowForPlayer", 1);
+		c.trueHudMode	= IniI("Interruptores", "TrueHUD", 1);
+		if(c.trueHudMode < 0 || c.trueHudMode > 2) c.trueHudMode = 1;
 		c.hudFlash		= IniI("TrueHUD", "FlashOnBreak", 1);
-		c.hudBar		= IniI("TrueHUD", "Bar", 0);
-		c.bar2Enabled	= IniI("TrueHUD", "SecondBar", 1);
-		c.barPoise		= IniI("TrueHUD", "BarPoise", 1);
-		c.barRage		= IniI("TrueHUD", "BarRage", 1);
-		c.enemyBars		= IniI("TrueHUD", "EnemyBars", 1);
-		c.enemyBarW		= IniF("TrueHUD", "EnemyBarWidth", 110.0f);
-		c.enemyBarH		= IniF("TrueHUD", "EnemyBarHeight", 4.0f);
-		c.enemyBarOffsetY = IniF("TrueHUD", "EnemyBarOffsetY", 14.0f);
-		c.enemyBarMax	= IniI("TrueHUD", "EnemyBarMax", 8);
 		c.language		= IniI("Menu", "Language", 0);
-		c.healthEnabled	= IniI("Health", "Enabled", 1);
-		if(c.inpaMode) c.healthEnabled = 0;		// dificuldade/dano: do Inpa (GMSTs dele)
+		c.healthEnabled	= IniI("Interruptores", "Health", 1);
 		c.resMaxRes		= IniF("Resist", "MaxResistance", -1.0f);	// fPlayerMaxResistance
 		c.resMaxArmor	= IniF("Resist", "MaxArmorRating", -1.0f);	// fMaxArmorRating
 		c.resShield		= IniF("Resist", "ShieldBlockBase", -1.0f);	// fShieldBaseFactor
@@ -916,39 +810,6 @@ namespace
 		c.healthTaken	= IniF("Health", "TakenMult", 1.0f);
 		c.healthDealt	= IniF("Health", "DealtMult", 1.0f);
 		c.bleedDamageMult = IniF("Health", "BleedOutDamageMult", 1.0f);
-		c.wEnabled		= IniI("HUD", "Enabled", 1);
-		c.wPlayer		= IniI("HUD", "Player", 1);
-		c.wPlayerAlways	= IniI("HUD", "PlayerAlways", 0);
-		c.wTarget		= IniI("HUD", "Target", 1);
-		c.wTargetRadius	= IniI("HUD", "TargetRadius", 150);
-		c.wTargetStickyMs = IniI("HUD", "TargetStickyMs", 3000);
-		c.wTargetMaxDist = IniI("HUD", "TargetMaxDistance", 2000);
-		c.wIcon			= IniI("HUD", "RageIcon", 1);
-		c.wAnchor		= IniI("HUD", "TargetAnchor", 0);
-		c.wStyle		= IniI("HUD", "BarStyle", 1);
-		c.wPosH			= IniI("HUD", "PlayerPosH", 0);
-		c.wPosV			= IniI("HUD", "PlayerPosV", 2);
-		c.wShiftX		= IniF("HUD", "PlayerShiftX", 120.0f);
-		c.wShiftY		= IniF("HUD", "PlayerShiftY", -117.0f);
-		c.wTPosH		= IniI("HUD", "TargetPosH", 1);
-		c.wTPosV		= IniI("HUD", "TargetPosV", 0);
-		c.wTShiftX		= IniF("HUD", "TargetShiftX", 0.0f);
-		c.wTShiftY		= IniF("HUD", "TargetShiftY", 55.0f);
-		c.wScreenW		= IniF("HUD", "ScreenWidth", 1280.0f);
-		c.wScreenH		= IniF("HUD", "ScreenHeight", 720.0f);
-		c.wPX = 0; c.wPY = 0;
-		c.wPW			= IniF("HUD", "PlayerWidth", 200.0f);
-		c.wPH			= IniF("HUD", "BarHeight", 5.0f);
-		c.wTOffX		= IniF("HUD", "TargetOffsetX", 0.0f);
-		c.wTOffY		= IniF("HUD", "TargetOffsetY", 22.0f);
-		c.wTW			= IniF("HUD", "TargetWidth", 0.0f);
-		c.wTH			= IniF("HUD", "TargetBarHeight", 5.0f);
-		c.wFX			= IniF("HUD", "TargetFallbackX", 540.0f);
-		c.wFY			= IniF("HUD", "TargetFallbackY", 60.0f);
-		c.bar2X			= IniF("TrueHUD", "SecondBarX", 490.0f);
-		c.bar2Y			= IniF("TrueHUD", "SecondBarY", 640.0f);
-		c.bar2W			= IniF("TrueHUD", "SecondBarWidth", 300.0f);
-		c.bar2H			= IniF("TrueHUD", "SecondBarHeight", 6.0f);
 
 		c.diag			= IniI("Diagnostics", "Enabled", 1);
 		c.logHitsMax	= IniI("Diagnostics", "LogHitsMax", 400);
@@ -974,16 +835,15 @@ namespace
 		{
 			c.diag = 0; c.hitchMs = 0;
 			c.tickMs = (c.perfMode == 1) ? 60 : 120;
-			if(c.perfMode >= 2) c.wEnabled = 0;
 		}
 
 		WIN32_FILE_ATTRIBUTE_DATA fad;
 		if(GetFileAttributesExA(g_iniPath, GetFileExInfoStandard, &fad)) g_iniTime = fad.ftLastWriteTime;
 
-		_MESSAGE("BLOCK OWNER: %s (native sound %d, block sound %d)", c.inpaMode ? "Mode 1 = Inpa (scripts decide the parry window)" : "Mode 0 = DLL (own parry window)", c.nativeSound, c.blockSound);
+		_MESSAGE("parry: DLL window %d ms (native sound %d, block sound %d)", c.parryWindowMs, c.nativeSound, c.blockSound);
 		_MESSAGE("performance mode %d (tick throttle %d ms, diag %d), stat cache %d, weapon table %d, native equipment %d, native swing %d", c.perfMode, c.tickMs, c.diag, c.statCache, c.tableCache, c.nativeEquip, c.nativeSwing);
-		_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) hud=%d bar=%d diag=%d  [%s]",
-			c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.hudEnabled, c.hudBar, c.diag, g_iniPath);
+		_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) trueHud=%d diag=%d  [%s]",
+			c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.trueHudMode, c.diag, g_iniPath);
 		_MESSAGE("execution: mode=%d kokusenAnim=%d lethal=%d lethalAt=%d fatalFlag=%d bigKill=%d", c.execMode, c.kokusenAnim, c.execLethal, c.execLethalAt, c.fatalFlag, c.execBigKill);
 		ApplyHealthGMST();
 		ApplyResistGMST();
@@ -1025,8 +885,6 @@ namespace
 		DWORD	bleedUntil;		// em BleedOut ate este momento (e imune ate bleedImmuneUntil)
 		DWORD	bleedImmuneUntil;
 		DWORD	lightUntil;		// proximo stagger leve permitido a partir daqui
-		DWORD	rageUntil;		// furia (imune) ate este momento
-		DWORD	rageReadyAt;	// proxima furia permitida a partir daqui
 		DWORD	exhaustReadyAt;	// proxima exaustao permitida a partir daqui
 		DWORD	exhaustUntil;	// exausto (leva mais dano de poise/postura) ate aqui
 		DWORD	invulnUntil;	// sem dano de vida ate aqui (vida extra / bleedout de boss)
@@ -1051,7 +909,8 @@ namespace
 	volatile DWORD	g_powerUntil = 0;		// um golpe forte esta a comecar (o balanco seguinte nao paga duas vezes)
 
 
-	volatile LONG	g_parries = 0, g_rages = 0;
+	volatile LONG	g_parries = 0;
+	volatile LONG	g_parryLogged = 0;
 	volatile DWORD	g_parryUntil = 0;		// janela do parry: o jogador carregou no bloqueio ha pouco
 	volatile DWORD	g_parryReadyAt = 0;		// ate quando a janela esta em recarga
 	volatile LONG	g_parryHitDone = 0;		// o parry desta janela ja foi confirmado
@@ -1079,13 +938,12 @@ namespace
 	DWORD			g_reflectTick[4];
 	UInt32			g_reflectId[4];
 	volatile DWORD	g_mainTid = 0;			// thread principal do jogo (os eventos do proprio jogo vem daqui; os do Papyrus vem da VM)
-	volatile LONG	g_swallowed = 0;
 	volatile DWORD	g_blockDownTick = 0;	// ultima vez que o botao de bloqueio foi premido (parry nativo do modo Inpa)
 	volatile DWORD	g_lastSwingTick = 0;	// ultimo golpe do jogador (regeneracao em combate)
 	volatile LONG	g_regenResend = 1;		// v0.29.12: reenviar a regeneracao ao script (novo save carregado)
 	volatile LONG	g_blockHeld = 0;		// impede rearmar o parry enquanto o botao continua premido
 	volatile LONG	g_blockInputLogCount = 0;
-	volatile LONG	g_hdCalls = 0, g_hdParryZero = 0, g_hdRage = 0, g_hdBleed = 0, g_hdLogged = 0, g_hdPlayerLogged = 0;
+	volatile LONG	g_hdCalls = 0, g_hdParryZero = 0, g_hdBleed = 0, g_hdLogged = 0, g_hdPlayerLogged = 0;
 	volatile LONG	g_postureBreaks = 0, g_lightSent = 0, g_mediumSent = 0;
 	volatile LONG	g_hits = 0, g_applied = 0, g_breaks = 0, g_sent = 0, g_acks = 0, g_faults = 0, g_scriptReady = 0;
 	volatile LONG	g_seq = 0;
@@ -1207,7 +1065,7 @@ namespace
 	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
 	{
-		if(self && hit && g_cfg.parryNoDamage && !g_cfg.inpaMode && ModOn())
+		if(self && hit && g_cfg.parryNoDamage && ModOn())
 		{
 			UInt32 pv = 0, pa = 0, pf = 0;
 			if(ReadHitHeader(self, hit, &pv, &pa, &pf) && pv == 0x14) ParryZeroHit(hit, pa);
@@ -1248,7 +1106,7 @@ namespace
 	void InstallHitHook()
 	{
 		static bool done = false;
-		if(done || !(g_cfg.fatalFlag || g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f) || (g_cfg.parryNoDamage && !g_cfg.inpaMode))) return;
+		if(done || !(g_cfg.fatalFlag || g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f) || g_cfg.parryNoDamage)) return;
 		static const UInt8 expect[11] = { 0x81, 0xEC, 0x5C, 0x02, 0x00, 0x00, 0x53, 0x55, 0x56, 0x8B, 0xF1 };
 		UInt8 * target = (UInt8 *)kHitFuncAddr;
 		unsigned char have[11];
@@ -1332,7 +1190,7 @@ namespace
 			s.recoverFor = 0;
 			s.isPl = (id == 0x14);
 			s.cur = maxPoise; s.max = maxPoise; s.lastHit = 0; s.lastTick = now; s.immuneUntil = 0; s.lockUntil = 0; s.protUntil = 0; s.lethalUntil = 0; s.lethalFrom = 0; s.staggerUntil = 0;
-			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.rageUntil = 0; s.rageReadyAt = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big; s.lockTier = 0; s.lockAtk = 0;
+			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big; s.lockTier = 0; s.lockAtk = 0;
 			it = g_states.insert(std::make_pair(id, s)).first;
 		}
 		else
@@ -1482,7 +1340,7 @@ namespace
 	bool NameHas(const char * low, const char * w) { return strstr(low, w) != NULL; }
 	int ClassifyRaceName(const char * rn, float mass)
 	{
-		if(!rn || !*rn) return (mass >= g_cfg.kbGiantMass) ? 4 : 0;
+		if(!rn || !*rn) return (mass >= g_cfg.giantMass) ? 4 : 0;
 		char low[64]; strncpy_s(low, sizeof(low), rn, _TRUNCATE); _strlwr_s(low, sizeof(low));
 		if(NameHas(low, "dragon")) return 5;
 		if(NameHas(low, "troll") || NameHas(low, "giant") || NameHas(low, "mammoth") || NameHas(low, "ogre") || NameHas(low, "lurker") || NameHas(low, "gigante")) return 4;
@@ -1493,7 +1351,7 @@ namespace
 		   NameHas(low, "hopper") || NameHas(low, "slaughterfish") || NameHas(low, "chaurus") || NameHas(low, "goat") || NameHas(low, "hare") || NameHas(low, "dog")) return 2;
 		if(NameHas(low, "wolf") || NameHas(low, "bear") || NameHas(low, "sabre") || NameHas(low, "saber") || NameHas(low, "horker") || NameHas(low, "deer") || NameHas(low, "elk") ||
 		   NameHas(low, "cow") || NameHas(low, "horse") || NameHas(low, "netch") || NameHas(low, "hagraven") || NameHas(low, "werewolf") || NameHas(low, "werebear") || NameHas(low, "hound")) return 3;
-		return (mass >= g_cfg.kbGiantMass) ? 4 : 0;
+		return (mass >= g_cfg.giantMass) ? 4 : 0;
 	}
 	// Sem objetos com destrutor: pode usar __try.
 	bool ReadActorStats(Actor * a, ActorStats * out)
@@ -1661,7 +1519,7 @@ namespace
 		m *= s.isPlayer ? g_cfg.poiseMaxScalePlayer : g_cfg.poiseMaxScaleNpc;
 		if(!s.isPlayer && s.cls >= 0 && s.cls < 8) m *= g_cfg.clsPoise[s.cls];
 		if(!s.isPlayer && s.boss) m *= g_cfg.bossPoiseMult;
-		if(!s.isPlayer && s.mass >= g_cfg.kbGiantMass) m *= g_cfg.bigPoiseMult;
+		if(!s.isPlayer && s.mass >= g_cfg.giantMass) m *= g_cfg.bigPoiseMult;
 		return (m < 5.0f) ? 5.0f : m;
 	}
 
@@ -1673,7 +1531,7 @@ namespace
 		m *= (g_cfg.postureDifficulty > 0.05f) ? g_cfg.postureDifficulty : 0.05f;	// dificuldade maior = postura maior
 		if(!s.isPlayer && s.cls >= 0 && s.cls < 8) m *= g_cfg.clsPosture[s.cls];
 		if(!s.isPlayer && s.boss) m *= g_cfg.bossPostureMult;
-		if(!s.isPlayer && s.mass >= g_cfg.kbGiantMass) m *= g_cfg.bigPostureMult;
+		if(!s.isPlayer && s.mass >= g_cfg.giantMass) m *= g_cfg.bigPostureMult;
 		return (m < 10.0f) ? 10.0f : m;
 	}
 
@@ -1953,7 +1811,6 @@ namespace
 	std::set<UInt32> g_bossMarked;
 	struct RecentAtk { UInt32 id; DWORD tick; };
 	RecentAtk		g_recentAtk[4];
-	DWORD			g_supUntil = 0, g_supReadyAt = 0, g_supLastCost = 0, g_supLastHit = 0;
 	volatile LONG	g_ownNotify = 0;		// 1 = chamada vinda do proprio mod (nunca filtrar)
 	void EnsureNotifyHook(TESObjectREFR * ref);
 	void PlayerBlockReact(const char * why);
@@ -2039,340 +1896,41 @@ namespace
 	THUD::IVTrueHUD1 *	g_hud = NULL;
 	bool				g_hudTried = false;
 
+	// TrueHUD: Modo 1 = postura, 2 = poise. As duas barras mostram o que RESTA (decrescem ate 0 = quebra).
 	float HudGetMax(Actor * a)
 	{
 		ActorStats s;
 		if(!a || !ReadActorStats(a, &s)) return 1.0f;
-		if(g_cfg.hudBar == 2) return 100.0f;
-		return (g_cfg.hudBar == 1) ? ComputeMaxPosture(s) : ComputeMax(s);
+		return (g_cfg.trueHudMode == 1) ? ComputeMaxPosture(s) : ComputeMax(s);
 	}
-
-	// ---- barras extra: poise + furia, desenhadas por codigo no HUD do jogo (jogador e, em teste, inimigos).
-	// A barra especial do TrueHUD mostra a postura; estas duas linhas ficam por baixo.
-	struct BarRect { float x, y, w, h; int color; int alpha; };
-	struct BarInfo
-	{
-		float	poise;			// fracao que resta (0..1)
-		int		rageState;		// 0 pronta, 1 em recarga, 2 ativa
-		float	rageFrac;		// ativa: o que resta; em recarga: o que ja recarregou
-		bool	warn;			// poise perto de quebrar
-		float	posture;		// fracao da postura (0..1)
-	};
-	struct EnemyBar
-	{
-		float	wx, wy, wz;		// posicao da cabeca no mundo
-		BarInfo	info;
-		DWORD	tick;
-	};
-	typedef std::map<UInt32, EnemyBar> EnemyBarMap;
-	EnemyBarMap		g_enemyBars;			// protegido pelo lock principal
-	BarInfo			g_playerBar = { 1.0f, 0, 1.0f, false, 0.0f };
-	DWORD			g_playerBarTick = 0;
-	DWORD			g_barsActiveUntil = 0;
-	bool			g_barsDrawn = false;
-	bool			g_playerBarValid = false;
-	DWORD			g_rageFlashUntil = 0;
-	int				g_prevPlayerRageState = -1;
-	GFxMovieView *	g_bar2View = NULL;
-	DWORD			g_bar2Tick = 0;
-	bool			g_bar2Dead = false;
-
-	GFxMovieView * GetHudView()
-	{
-		MenuManager * mm = MenuManager::GetSingleton();
-		if(!mm) return NULL;
-		BSFixedString name("HUD Menu");
-		IMenu * menu = mm->GetMenu(&name);
-		return menu ? menu->view : NULL;
-	}
-
-	// Sem objetos com destrutor: pode usar __try. Desenha os retangulos (fundo e valor) de uma vez.
-	bool InvokeDrawRects(GFxMovieView * v, bool init, const BarRect * r, int n)
-	{
-		__try
-		{
-			if(init) v->Invoke("_root.createEmptyMovieClip", NULL, "%s%d", "nahBar", 9500);
-			v->Invoke("_root.nahBar.clear", NULL, "");
-			for(int i = 0; i < n; i++)
-			{
-				const BarRect & b = r[i];
-				if(!(b.w > 0.0f) || !(b.h > 0.0f)) continue;
-				v->Invoke("_root.nahBar.beginFill", NULL, "%d%d", b.color, b.alpha);
-				v->Invoke("_root.nahBar.moveTo", NULL, "%f%f", b.x, b.y);
-				v->Invoke("_root.nahBar.lineTo", NULL, "%f%f", b.x + b.w, b.y);
-				v->Invoke("_root.nahBar.lineTo", NULL, "%f%f", b.x + b.w, b.y + b.h);
-				v->Invoke("_root.nahBar.lineTo", NULL, "%f%f", b.x, b.y + b.h);
-				v->Invoke("_root.nahBar.endFill", NULL, "");
-			}
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return false;
-		}
-	}
-
-	bool GetVisibleRect(GFxMovieView * v, float * l, float * t, float * r, float * b)
-	{
-		__try
-		{
-			GRectF rc = v->GetVisibleFrameRect();
-			*l = rc.left; *t = rc.top; *r = rc.right; *b = rc.bottom;
-			return (*r > *l) && (*b > *t);
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return false;
-		}
-	}
-
-	// Posicao da cabeca de um ator (no mundo). Mesmo caminho que o TrueHUD LE usa (gestor de processo -> no da cabeca).
-	bool ReadHeadPos(Actor * a, float * x, float * y, float * z)
-	{
-		__try
-		{
-			float px = a->pos.x, py = a->pos.y, pz = a->pos.z + 110.0f;
-			void * pm = a->processManager;
-			if(pm)
-			{
-				void * middle = *(void **)((UInt8 *)pm + 4);
-				if(middle)
-				{
-					NiAVObject * head = *(NiAVObject **)((UInt8 *)middle + 0xB8);
-					if(head)
-					{
-						px = head->m_worldTransform.pos.x;
-						py = head->m_worldTransform.pos.y;
-						pz = head->m_worldTransform.pos.z;
-					}
-				}
-			}
-			if(!(px > -1.0e8f && px < 1.0e8f && py > -1.0e8f && py < 1.0e8f && pz > -1.0e8f && pz < 1.0e8f)) return false;
-			*x = px; *y = py; *z = pz;
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return false;
-		}
-	}
-
-	// Mundo -> ecra (0..1). Funcao e matrizes da LE 1.9.32.0, as mesmas que o TrueHUD LE usa.
-	bool ProjectPoint(float wx, float wy, float wz, float * sx, float * sy)
-	{
-		__try
-		{
-			typedef bool (__cdecl * ProjFn)(const float *, const NiRect<float> *, const NiPoint3 *, float *, float *, float *, float);
-			NiPoint3 p;
-			p.x = wx; p.y = wy; p.z = wz;
-			float x = 0.0f, y = 0.0f, d = 0.0f;
-			const bool r = ((ProjFn)0x00AB84C0)((const float *)0x01B3EA10, (const NiRect<float> *)0x01B3EA74, &p, &x, &y, &d, 1e-5f);
-			if(!r || !(x > -2.0f && x < 3.0f && y > -2.0f && y < 3.0f)) return false;
-			*sx = x; *sy = y;
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return false;
-		}
-	}
-
-	// Chamar com o lock tomado.
-	void RageDisplay(const PoiseState & st, DWORD now, bool npc, int * state, float * frac)
-	{
-		float f = 1.0f;
-		if(now < st.rageUntil)
-		{
-			const float total = g_cfg.rageSeconds * 1000.0f;
-			*state = 2;
-			f = (total > 1.0f) ? (float)(st.rageUntil - now) / total : 0.0f;
-		}
-		else if(now < st.rageReadyAt)
-		{
-			const float total = (npc ? g_cfg.rageNpcCooldown : g_cfg.rageCooldown) * 1000.0f;
-			*state = 1;
-			f = (total > 1.0f) ? 1.0f - (float)(st.rageReadyAt - now) / total : 1.0f;
-		}
-		else *state = 0;
-		if(f < 0.0f) f = 0.0f;
-		if(f > 1.0f) f = 1.0f;
-		*frac = f;
-	}
-
-	int AppendBarRects(BarRect * out, int n, int cap, float x, float y, float w, float h, const BarInfo & b, bool showRageRow, DWORD now)
-	{
-		const float gap = 3.0f;
-		float yy = y;
-		if(g_cfg.barPoise && n + 2 <= cap)
-		{
-			BarRect bg = { x, yy, w, h, 0x000000, 60 };
-			out[n++] = bg;
-			BarRect fl = { x, yy, w * b.poise, h, b.warn ? 0xFF6040 : 0x4FA3FF, 90 };
-			out[n++] = fl;
-			yy += h + gap;
-		}
-		if(g_cfg.barRage && g_cfg.rageEnabled && showRageRow && n + 2 <= cap)
-		{
-			BarRect bg = { x, yy, w, h, 0x000000, 60 };
-			out[n++] = bg;
-			int color, alpha;
-			float frac = b.rageFrac;
-			if(b.rageState == 2) { color = 0xFFC83C; alpha = 95; }
-			else if(b.rageState == 1) { color = 0x7A6A48; alpha = 70; }
-			else
-			{
-				// pronta: dourada; pisca durante um instante quando acaba de ficar pronta
-				frac = 1.0f;
-				if(now < g_rageFlashUntil) { color = 0xFFFFFF; alpha = ((now / 150) & 1) ? 100 : 45; }
-				else { color = 0xE8B84A; alpha = 80; }
-			}
-			BarRect fl = { x, yy, w * frac, h, color, alpha };
-			out[n++] = fl;
-		}
-		return n;
-	}
-
-	int AppendEnemyRects(GFxMovieView * v, BarRect * out, int n, int cap, DWORD now)
-	{
-		float l, t, r, b;
-		if(!GetVisibleRect(v, &l, &t, &r, &b)) return n;
-		int shown = 0;
-		Lock();
-		for(EnemyBarMap::iterator it = g_enemyBars.begin(); it != g_enemyBars.end(); )
-		{
-			if(now - it->second.tick > 500) { g_enemyBars.erase(it++); continue; }
-			if(shown < g_cfg.enemyBarMax && now - it->second.tick <= 250)
-			{
-				float sx, sy;
-				if(ProjectPoint(it->second.wx, it->second.wy, it->second.wz, &sx, &sy))
-				{
-					const float hx = l + (r - l) * sx;
-					const float hy = t + (b - t) * (1.0f - sy);
-					const int before = n;
-					n = AppendBarRects(out, n, cap, hx - g_cfg.enemyBarW * 0.5f, hy + g_cfg.enemyBarOffsetY, g_cfg.enemyBarW, g_cfg.enemyBarH,
-						it->second.info, it->second.info.rageState == 2, now);
-					if(n > before) shown++;
-				}
-			}
-			++it;
-		}
-		Unlock();
-		return n;
-	}
-
-	void FlushBars(DWORD now)
-	{
-		if(g_bar2Dead) return;
-		if(!g_cfg.bar2Enabled) { if(!g_barsDrawn) return; }
-		if(now - g_bar2Tick < 10) return;
-		g_bar2Tick = now;
-		GFxMovieView * v = GetHudView();
-		if(!v) return;
-		const bool init = (v != g_bar2View);
-		g_bar2View = v;
-		if(!init && !g_barsDrawn && !g_playerBarValid && g_enemyBars.empty()) return;
-		BarRect rects[160];
-		int n = 0;
-		if(g_cfg.bar2Enabled)
-		{
-			// como o TrueHUD: os inimigos so aparecem enquanto o TrueHUD lhes mostra a barra; o jogador, em combate ou quando algo mudou
-			int enemies = 0;
-			if(g_cfg.enemyBars)
-			{
-				n = AppendEnemyRects(v, rects, n, 160, now);
-				enemies = n;
-			}
-			const bool fresh = g_playerBarValid && (now - g_playerBarTick) < 400;
-			if(fresh && (enemies > 0 || now < g_barsActiveUntil))
-				n = AppendBarRects(rects, n, 160, g_cfg.bar2X, g_cfg.bar2Y, g_cfg.bar2W, g_cfg.bar2H, g_playerBar, true, now);
-		}
-		if(n == 0 && !g_barsDrawn && !init) return;
-		if(!InvokeDrawRects(v, init, rects, n))
-		{
-			g_bar2Dead = true;
-			_MESSAGE("WARNING: the extra bars crashed while drawing (caught) - turned off for this session");
-		}
-		else
-		{
-			g_barsDrawn = (n > 0);
-			if(init) _MESSAGE("bars: HUD drawing started (poise + rage lines)");
-		}
-	}
-
-	void RecordEnemyBar(Actor * a, UInt32 id, const BarInfo & info, DWORD now)
-	{
-		float wx, wy, wz;
-		if(!ReadHeadPos(a, &wx, &wy, &wz)) return;
-		Lock();
-		if(g_enemyBars.size() > 64) g_enemyBars.clear();
-		EnemyBar & e = g_enemyBars[id];
-		e.wx = wx; e.wy = wy; e.wz = wz; e.info = info; e.tick = now;
-		Unlock();
-	}
-
-	// Estamina cheia (usado durante a furia do jogador).
-	void FillStamina(Actor * a)
-	{
-		float c = 0.0f, m = 0.0f;
-		if(ReadAV(a, 26, &c, &m) && c < m - 0.5f) RestoreAV(a, 26, m - c);
-	}
-
-	// Poise: a barra mostra o que resta. Postura: a barra mostra o que ja encheu (cheia = BleedOut).
-	// O TrueHUD chama isto para cada ator com barra (e todos os quadros para o jogador).
 	float HudGetCur(Actor * a)
 	{
 		ActorStats s;
 		if(!a || !ReadActorStats(a, &s)) return 0.0f;
 		const float mx = ComputeMax(s), mp = ComputeMaxPosture(s);
-		if((s.isPlayer && !g_cfg.applyPlayer) || (!s.isPlayer && !g_cfg.applyNPCs)) return (g_cfg.hudBar == 0) ? mx : 0.0f;
+		const bool post = (g_cfg.trueHudMode == 1);
+		if((s.isPlayer && !g_cfg.applyPlayer) || (!s.isPlayer && !g_cfg.applyNPCs)) return post ? mp : mx;
 		const DWORD now = GetTickCount();
-		BarInfo info;
 		float cur;
-		bool raging = false;
 		Lock();
 		{
-			PoiseState & st = FindOrCreate(s.id, mx, mp, now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
+			PoiseState & st = FindOrCreate(s.id, mx, mp, now, !s.isPlayer && s.mass >= g_cfg.giantMass);
 			Regen(st, now);
 			RegenPosture(st, now);
-			float poiseFrac = (st.max > 0.0f) ? (st.cur / st.max) : 1.0f;
-			if(poiseFrac < 0.0f) poiseFrac = 0.0f;
-			if(poiseFrac > 1.0f) poiseFrac = 1.0f;
-			if(g_cfg.hudBar == 2)
+			if(post)
 			{
-				// "risco": o que estiver mais perto de quebrar (0 = tranquilo, 100 = vai quebrar)
-				const float rp = 1.0f - poiseFrac;
-				const float rs = (st.pMax > 0.0f) ? (st.pCur / st.pMax) : 0.0f;
-				cur = 100.0f * (rp > rs ? rp : rs);
+				cur = st.pMax - st.pCur;
+				if(cur < 0.0f) cur = 0.0f;
 			}
-			else cur = (g_cfg.hudBar == 1) ? st.pCur : st.cur;
-			info.poise = poiseFrac;
-			info.posture = (st.pMax > 0.0f) ? (st.pCur / st.pMax) : 0.0f;
-			info.warn = (g_cfg.poiseWarnFraction > 0.0f && poiseFrac < g_cfg.poiseWarnFraction);
-			RageDisplay(st, now, !s.isPlayer, &info.rageState, &info.rageFrac);
-			raging = (now < st.rageUntil);
+			else cur = st.cur;
 		}
 		Unlock();
-		if(s.isPlayer)
-		{
-			if(info.rageState == 0 && g_prevPlayerRageState == 1) g_rageFlashUntil = now + 1500;	// a furia acabou de ficar pronta
-			g_prevPlayerRageState = info.rageState;
-			g_playerBar = info;
-			g_playerBarValid = true;
-			g_playerBarTick = now;
-			if(info.poise < 0.995f || info.posture > 0.005f || info.rageState != 0) g_barsActiveUntil = now + 4000;
-			if(raging && g_cfg.rageEnabled && g_cfg.rageZeroStamina) FillStamina(a);
-		}
-		else if(g_cfg.bar2Enabled && g_cfg.enemyBars && s.alive)
-		{
-			RecordEnemyBar(a, s.id, info, now);
-		}
-		FlushBars(now);
 		return cur;
 	}
 
 	void TryHud()
 	{
-		if(g_hud || g_hudTried || !g_cfg.hudEnabled) return;
+		if(g_hud || g_hudTried || g_cfg.trueHudMode == 0) return;
 		HMODULE mod = GetModuleHandleA("TrueHUD.dll");
 		if(!mod) { _MESSAGE("TrueHUD: TrueHUD.dll is not loaded - no poise bars (the poise still works)"); return; }
 		g_hudTried = true;
@@ -2387,7 +1945,7 @@ namespace
 		if(r1 != THUD::kOK && r1 != THUD::kAlreadyGiven) return;
 
 		THUD::APIResult r2 = api->RegisterSpecialResourceFunctions(g_pluginHandle,
-			THUD::SpecialResourceCallback(&HudGetCur), THUD::SpecialResourceCallback(&HudGetMax), true, g_cfg.hudPlayer != 0);
+			THUD::SpecialResourceCallback(&HudGetCur), THUD::SpecialResourceCallback(&HudGetMax), true, true);
 		_MESSAGE("TrueHUD: RegisterSpecialResourceFunctions -> %d", (int)r2);
 		if(r2 == THUD::kOK || r2 == THUD::kAlreadyGiven)
 		{
@@ -2522,7 +2080,7 @@ namespace
 		if(!ref || ref->formType != kFormType_Character || ref->formID == 0x14 || g_cfg.noFallMax < 1 || g_cfg.noFallMax > 3) return false;
 		UInt32 rid = 0; float mass = 0.0f; char low[96]; low[0] = 0;
 		if(!NoFallReadRace(ref, &rid, &mass, low, sizeof(low))) return false;
-		if(mass >= g_cfg.kbGiantMass) return true;
+		if(mass >= g_cfg.giantMass) return true;
 		bool r = false, known = false;
 		Lock();
 		{
@@ -2558,7 +2116,6 @@ namespace
 		{
 			int lvl = 0;
 			if(tier >= 1 && tier <= 3) lvl = g_cfg.animTier[tier];
-			else if(tier == 5) lvl = g_cfg.knockAnim;
 			else if(tier == 7) lvl = g_cfg.exhaustAnim;
 			if(lvl > g_cfg.noFallMax && NoFall(victim)) lvl = g_cfg.noFallMax;	// v0.29.8: nunca cai
 			if(lvl >= 1 && lvl <= 4) mag = (lvl >= 4) ? 1.0f : (0.25f * (float)lvl + 0.01f);
@@ -2580,25 +2137,6 @@ namespace
 
 	// Combatentes que ja receberam os feitiços do Inpa (substitui o "cloak" dele e a distribuicao geral por SPID):
 	// so quem entra em combate leva os scripts. O script ponte da os feitiços ao receber o evento.
-	std::set<UInt32> g_combatants;
-
-	void NoteCombatant(TESObjectREFR * ref, UInt32 id)
-	{
-		if(!ref || id == 0 || id == 0x14 || !g_cfg.inpaMode) return;
-		bool isNew = false;
-		Lock();
-		{
-			if(g_combatants.size() > 4000) g_combatants.clear();
-			isNew = g_combatants.insert(id).second;
-		}
-		Unlock();
-		if(!isNew) return;
-		EventDispatcher<PoiseModEvent> * d = NULL;
-		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
-		if(!d) return;
-		PoiseModEvent evn("NahIDWin_Combatant", "", 0.0f, (TESForm *)ref);
-		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
-	}
 
 	// Furia de um NPC: avisa a ponte (sender = o NPC, numArg = duracao em segundos) para mostrar o brilho/simbolo.
 	void SendLifeEvent(TESObjectREFR * ref, int used)
@@ -2639,17 +2177,6 @@ namespace
 		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
 	}
 
-	void SendRageEvent(TESObjectREFR * ref, float seconds, const char * tag = "")
-	{
-		if(!ref) return;
-		EnsureNotifyHook(ref);
-		EventDispatcher<PoiseModEvent> * d = NULL;
-		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
-		if(!d) return;
-		PoiseModEvent evn("NahIDWin_Rage", tag, seconds, (TESForm *)ref);
-		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
-	}
-
 	// Em cada load/novo jogo o estado antigo (poise, postura, furia...) deixa de valer.
 	void ClearStates(const char * why)
 	{
@@ -2665,10 +2192,8 @@ namespace
 		g_blockHeld = 0;
 		g_regenResend = 1;
 		g_peril.clear(); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
-		g_playerBarValid = false;
-		g_prevPlayerRageState = -1;
 		g_powerUntil = 0;
-		g_livesUsed = 0; g_invulnUntil = 0; g_supUntil = 0; g_supReadyAt = 0;
+		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
 		_MESSAGE("%s: cleared %d tracked actors", why, (int)n);
 	}
@@ -2695,8 +2220,8 @@ namespace
 		DWORD kS[8], kM[8], kN[8];
 		for(int k = 0; k < 8; k++) { kS[k] = g_latKSum[k]; kM[k] = g_latKMax[k]; kN[k] = g_latKN[k]; }
 		Unlock();
-		_MESSAGE("SUMMARY: hits=%d applied=%d poiseBreaks=%d postureBreaks=%d light=%d medium=%d parries=%d rages=%d | shield blocked=%d | events sent=%d acked=%d pending=%d | script started=%d | latency avg=%d ms max=%d ms (n=%d) | tracked=%d faults=%d | truehud=%s",
-			(int)g_hits, (int)g_applied, (int)g_breaks, (int)g_postureBreaks, (int)g_lightSent, (int)g_mediumSent, (int)g_parries, (int)g_rages, (int)g_shieldBlocked, (int)g_sent, (int)g_acks, (int)(g_sent - g_acks), (int)g_scriptReady,
+		_MESSAGE("SUMMARY: hits=%d applied=%d poiseBreaks=%d postureBreaks=%d light=%d medium=%d parries=%d | shield blocked=%d | events sent=%d acked=%d pending=%d | script started=%d | latency avg=%d ms max=%d ms (n=%d) | tracked=%d faults=%d | truehud=%s",
+			(int)g_hits, (int)g_applied, (int)g_breaks, (int)g_postureBreaks, (int)g_lightSent, (int)g_mediumSent, (int)g_parries, (int)g_shieldBlocked, (int)g_sent, (int)g_acks, (int)(g_sent - g_acks), (int)g_scriptReady,
 			latCount ? (int)(latSum / latCount) : 0, (int)latMax, (int)latCount, (int)tracked, (int)g_faults, g_hud ? "on" : "off");
 		{
 			char lb[256]; lb[0] = 0;
@@ -2763,7 +2288,7 @@ namespace
 		if(h.attackerIsActor && h.sourceKind != 2 && !h.attacker.isPlayer)
 		{
 			if(h.attacker.cls >= 0 && h.attacker.cls < 8) dmg *= g_cfg.clsAtk[h.attacker.cls];
-			if(h.attacker.mass >= g_cfg.kbGiantMass) dmg *= g_cfg.giantDmgMult;
+			if(h.attacker.mass >= g_cfg.giantMass) dmg *= g_cfg.giantDmgMult;
 			else if(h.sourceKind == 0) dmg *= g_cfg.creatureDmgMult;
 		}
 
@@ -2863,7 +2388,7 @@ namespace
 			else if(h.attacker.mass >= g_cfg.creatureMidMass) c = 2;
 		}
 		if(h.flags & (TESHitEvent::kFlag_PowerAttack | TESHitEvent::kFlag_Bash)) c++;
-		if(h.attackerIsActor && h.attacker.mass >= g_cfg.kbGiantMass) c = (h.flags & (TESHitEvent::kFlag_PowerAttack | TESHitEvent::kFlag_Bash)) ? g_cfg.bigAtkPower : g_cfg.bigAtkNormal;	// v0.29.0: por dificuldade (antes: sempre 4)
+		if(h.attackerIsActor && h.attacker.mass >= g_cfg.giantMass) c = (h.flags & (TESHitEvent::kFlag_PowerAttack | TESHitEvent::kFlag_Bash)) ? g_cfg.bigAtkPower : g_cfg.bigAtkNormal;	// v0.29.0: por dificuldade (antes: sempre 4)
 		if(c < 1) c = 1;
 		if(c > 4) c = 4;
 		return c;
@@ -2872,7 +2397,7 @@ namespace
 	int DefenseClass(const ActorStats & s, bool blocking)
 	{
 		if(blocking && s.isPlayer) return 4;
-		if(!s.isPlayer && s.mass >= g_cfg.kbGiantMass) return 4;
+		if(!s.isPlayer && s.mass >= g_cfg.giantMass) return 4;
 		return ArmorClass(s.armor, s.isPlayer);
 	}
 
@@ -2934,12 +2459,12 @@ namespace
 				int kind = 0;
 				Lock();
 				{
-					PoiseState & st = FindOrCreate(as.id, mxA, mpA, now, !as.isPlayer && as.mass >= g_cfg.kbGiantMass);
+					PoiseState & st = FindOrCreate(as.id, mxA, mpA, now, !as.isPlayer && as.mass >= g_cfg.giantMass);
 					Regen(st, now);
 					RegenPosture(st, now);
 					const bool bleeding = (now < st.bleedUntil) || (now < st.bleedImmuneUntil);
 					const bool bossP1 = (as.boss && st.bossUsed == 0);
-					if(!bleeding && now >= st.rageUntil)
+					if(!bleeding)
 					{
 						const bool inLock = (now < st.lockUntil);
 						st.lastHit = now; st.pLastHit = now;
@@ -3003,80 +2528,7 @@ namespace
 		return (DWORD)(now - g_blockDownTick) <= (DWORD)g_cfg.parryWindowMs;
 	}
 
-	// ------------------------------------------------------------------ estado do parry do Inpa (globais do NahIDWin.esp fundido)
-	// O script do Inpa poe zzzSekiro_control = 1 quando se carrega no bloqueio (janela do parry, dura "parrytimer" segundos) e = 2 depois.
-	// Um golpe bloqueado com control == 1 e um parry. Os globais sao procurados pelo nome (EDID) em DataHandler->globals.
-	TESGlobal *	g_inpaControl = NULL;
-	bool		g_inpaSearched = false;
-	volatile LONG g_inpaLogged = 0;
-
-	TESGlobal * FindGlobalByName(const char * name)
-	{
-		__try
-		{
-			DataHandler * dh = *((DataHandler **)0x012E2CB8);
-			if(!dh) return NULL;
-			for(UInt32 i = 0; i < dh->globals.count; i++)
-			{
-				TESGlobal * g = NULL;
-				if(!dh->globals.GetNthItem(i, g) || !g) continue;
-				const char * n = *(const char **)((UInt8 *)g + 0x14);	// TESGlobal::unk14 = BSString (nome/EDID), m_data no inicio
-				if(n && _stricmp(n, name) == 0) return g;
-			}
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
-		return NULL;
-	}
-
-	// Valor de zzzSekiro_control (-1 se o Inpa nao esta presente).
-	float InpaControlValue()
-	{
-		if(!g_inpaSearched)
-		{
-			g_inpaSearched = true;
-			g_inpaControl = FindGlobalByName("zzzSekiro_control");
-			_MESSAGE("Inpa mode: global zzzSekiro_control %s", g_inpaControl ? "found" : "NOT FOUND (the merged NahIDWin.esp is not loaded?)");
-		}
-		if(!g_inpaControl) return -1.0f;
-		__try { return *(volatile float *)((UInt8 *)g_inpaControl + 0x20); }
-		__except(EXCEPTION_EXECUTE_HANDLER) { return -1.0f; }
-	}
-
-	// Janela do parry em ms: o valor do Inpa (zzzSekiro_parrytimer, segundos) se existir, senao o do .ini.
-	TESGlobal * g_inpaTimer = NULL;
-	bool g_inpaTimerSearched = false;
-	DWORD InpaParryWindowMs()
-	{
-		if(!g_inpaTimerSearched) { g_inpaTimerSearched = true; g_inpaTimer = FindGlobalByName("zzzSekiro_parrytimer"); }
-		float sec = 0.0f;
-		if(g_inpaTimer)
-		{
-			__try { sec = *(volatile float *)((UInt8 *)g_inpaTimer + 0x20); }
-			__except(EXCEPTION_EXECUTE_HANDLER) { sec = 0.0f; }
-		}
-		if(sec >= 0.05f && sec <= 2.0f) return (DWORD)(sec * 1000.0f);
-		return (DWORD)g_cfg.parryWindowMs;
-	}
-
-	// v0.28.0: interruptor unico. No Modo 1 o mestre e o global zzzSekiro_MCM_turn (o mesmo que o menu mostra e o Inpa original usa, um por save);
-	// o [General] Enabled do .ini continua a valer como "desligar tudo". Sem o Inpa carregado, so o .ini conta.
-	TESGlobal * g_inpaTurn = NULL;
-	bool g_inpaTurnSearched = false;
-	bool InpaTurnOn()
-	{
-		if(!g_dataLoaded) return true;
-		if(!g_inpaTurnSearched)
-		{
-			g_inpaTurnSearched = true;
-			g_inpaTurn = FindGlobalByName("zzzSekiro_MCM_turn");
-			_MESSAGE("master switch: global zzzSekiro_MCM_turn %s", g_inpaTurn ? "found (Mode 1: it decides if the mod works in this save)" : "NOT FOUND (only the ini [General] Enabled counts)");
-		}
-		if(!g_inpaTurn) return true;
-		__try { return *(volatile float *)((UInt8 *)g_inpaTurn + 0x20) > 0.5f; }
-		__except(EXCEPTION_EXECUTE_HANDLER) { return true; }
-	}
-	// v0.28.0: no Modo 1 o interruptor unico e o global zzzSekiro_MCM_turn do save (o mesmo que o menu mostra); o [General] Enabled do INI so manda no Modo 0.
-	bool ModOn() { return g_cfg.inpaMode ? InpaTurnOn() : g_cfg.enabled != 0; }
+	bool ModOn() { return g_cfg.enabled != 0; }
 
 	// ---- v0.33.0: porta de combate. So ha combate quando o jogador esta em combate ou deu/levou um golpe ha menos de HoldSeconds.
 	// Fora dele: sem supressao do stagger vanilla, GMST de regeneracao em combate repostos, estados dos NPCs apagados.
@@ -3085,35 +2537,15 @@ namespace
 	inline bool CombatOpen() { return !g_cfg.combatGate || g_combatOpen != 0; }
 	inline void MarkCombat(DWORD now) { g_combatUntil = now + (DWORD)(g_cfg.combatHold * 1000.0f); InterlockedExchange(&g_combatOpen, 1); }
 
-	// v0.28.0: observacao (so escreve no log, nao altera nada) do global do Inpa: cada mudanca de zzzSekiro_control com o tempo desde o botao,
-	// e um aviso quando fica a 1 depois de a janela do Inpa ter acabado (o temporizador do Papyrus do Inpa atrasou ou nao disparou).
-	void InpaCtlTick(DWORD now)
+	// Regista no log quando o estado efetivo do mod muda (ligado/desligado).
+	void ModStateTick()
 	{
-		if(!g_cfg.diag) return;
 		static bool lastOn = true, firstOn = true;
 		const bool on = ModOn();
 		if(firstOn || on != lastOn)
 		{
 			firstOn = false; lastOn = on;
-			_MESSAGE("MOD SWITCH: effective state = %s (ini Enabled=%d, Mode %d%s)", on ? "ON" : "OFF", (int)g_cfg.enabled, (int)g_cfg.inpaMode, g_cfg.inpaMode ? ", master = zzzSekiro_MCM_turn of this save" : "");
-		}
-		if(!g_cfg.inpaMode || !on) return;
-		static float lastCtl = -99.0f;
-		static bool warned = false;
-		static LONG logged = 0;
-		const float c = InpaControlValue();
-		if(c < 0.0f) return;
-		const DWORD sincePress = g_blockDownTick ? (DWORD)(now - g_blockDownTick) : 0;
-		if(c != lastCtl)
-		{
-			if(logged < 200) { logged++; _MESSAGE("INPA-CTL: zzzSekiro_control %.0f -> %.0f (%u ms after the block press, held=%d, Inpa window %u ms)", lastCtl, c, (unsigned)sincePress, (int)g_blockHeld, (unsigned)InpaParryWindowMs()); }
-			lastCtl = c;
-			warned = false;
-		}
-		else if(c > 0.5f && c < 1.5f && !warned && g_blockDownTick && sincePress > InpaParryWindowMs() + 400)
-		{
-			warned = true;
-			if(logged < 200) { logged++; _MESSAGE("INPA-CTL: control is still 1 %u ms after the block press (Inpa window %u ms, held=%d): Inpa's own timer is late or did not fire", (unsigned)sincePress, (unsigned)InpaParryWindowMs(), (int)g_blockHeld); }
+			_MESSAGE("MOD SWITCH: effective state = %s (ini Enabled=%d)", on ? "ON" : "OFF", (int)g_cfg.enabled);
 		}
 	}
 
@@ -3156,7 +2588,7 @@ namespace
 		const bool broke = cost >= avail;
 		const float take = broke ? avail : cost;
 		if(take > 0.0f) RestoreAV(va, 26, -take);
-		if(!h.victim.isPlayer && g_cfg.creatureRegenPauseMs > 0 && h.victim.mass >= g_cfg.kbGiantMass) NoteRegenHold(va, h.victim.id, now, c - take);
+		if(!h.victim.isPlayer && g_cfg.creatureRegenPauseMs > 0 && h.victim.mass >= g_cfg.giantMass) NoteRegenHold(va, h.victim.id, now, c - take);
 		static volatile LONG bl = 0;
 		if(g_cfg.diag && bl < 120) { InterlockedIncrement(&bl); _MESSAGE("block stamina: %08X lost %.1f (hit %.0f, class %d vs armor %d), stamina %.0f -> %.0f%s", h.victim.id, take, dmg, atkCls, armorCls, c, c - take, broke ? " -> GUARD BREAK" : ""); }
 		if(!broke) return;
@@ -3165,9 +2597,9 @@ namespace
 		const float mxV = ComputeMax(h.victim), mpV = ComputeMaxPosture(h.victim);
 		Lock();
 		{
-			PoiseState & st = FindOrCreate(h.victim.id, mxV, mpV, now, !h.victim.isPlayer && h.victim.mass >= g_cfg.kbGiantMass);
+			PoiseState & st = FindOrCreate(h.victim.id, mxV, mpV, now, !h.victim.isPlayer && h.victim.mass >= g_cfg.giantMass);
 			Regen(st, now);
-			if(now >= st.bleedUntil && now >= st.rageUntil && now >= st.lockUntil)
+			if(now >= st.bleedUntil && now >= st.lockUntil)
 			{
 				st.cur = 0.0f;
 				lockEnd = now + (DWORD)((h.victim.isPlayer ? g_cfg.lockSecondsPlayer : g_cfg.lockSecondsNpc) * 1000.0f);
@@ -3262,7 +2694,7 @@ namespace
 			if(Engine::LifeState(a) != 0) return -1;
 			ActorStats st;
 			if(!ReadActorStats(a, &st)) return -1;
-			if(!st.boss && !(st.mass >= g_cfg.kbGiantMass)) return -1;
+			if(!st.boss && !(st.mass >= g_cfg.giantMass)) return -1;
 			const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
 			if(dx * dx + dy * dy > g_cfg.perilRange * g_cfg.perilRange) return -1;
 			return (int)((a->actorState.flags08 >> 28) & 0xF);
@@ -3360,7 +2792,7 @@ namespace
 			int c = 0; float hp = 0, hm = 0, st = 0, sm = 0, d = 0, ex[3];
 			if(!ReadFleeInfo(ids[i], &c, &hp, &hm, &st, &sm, &d, ex)) continue;
 			bool log = false, seenLog = false;
-			float poise = -1.0f, posture = -1.0f; int bleed = 0, rage = 0;
+			float poise = -1.0f, posture = -1.0f; int bleed = 0;
 			Lock();
 			{
 				FleeSlot & sl = g_flee[ids[i]];
@@ -3376,14 +2808,13 @@ namespace
 						poise = ps.max > 0.0f ? ps.cur / ps.max : -1.0f;
 						posture = ps.pMax > 0.0f ? ps.pCur / ps.pMax : -1.0f;
 						bleed = (now < ps.bleedUntil || now < ps.bleedImmuneUntil) ? 1 : 0;
-						rage = (now < ps.rageUntil) ? 1 : 0;
 					}
 				}
 				if(g_flee.size() > 300) g_flee.clear();
 			}
 			Unlock();
 			if(seenLog) _MESSAGE("HOSTILE-SEEN: %08X combat=%d hp=%.0f/%.0f stamina=%.0f/%.0f aggression=%.0f confidence=%.0f speedMult=%.0f dist=%.0f", ids[i], c, hp, hm, st, sm, ex[0], ex[1], ex[2], d);
-			if(log) _MESSAGE("FLEE-WATCH: %08X left combat (alive) hp=%.0f/%.0f stamina=%.0f/%.0f poise=%.2f posture=%.2f bleedout=%d rage=%d dist=%.0f aggression=%.0f confidence=%.0f speedMult=%.0f msSinceHitWithPlayer=%d", ids[i], hp, hm, st, sm, poise, posture, bleed, rage, d, ex[0], ex[1], ex[2], hitAt[i] ? (int)(now - hitAt[i]) : -1);
+			if(log) _MESSAGE("FLEE-WATCH: %08X left combat (alive) hp=%.0f/%.0f stamina=%.0f/%.0f poise=%.2f posture=%.2f bleedout=%d dist=%.0f aggression=%.0f confidence=%.0f speedMult=%.0f msSinceHitWithPlayer=%d", ids[i], hp, hm, st, sm, poise, posture, bleed, d, ex[0], ex[1], ex[2], hitAt[i] ? (int)(now - hitAt[i]) : -1);
 		}
 	}
 
@@ -3395,10 +2826,10 @@ namespace
 		int kind = g_cfg.parryAttackerStagger ? 1 : 0;	// stagger leve (recuo)
 		Lock();
 		{
-			PoiseState & st = FindOrCreate(h.attacker.id, mxA, mpA, now, !h.attacker.isPlayer && h.attacker.mass >= g_cfg.kbGiantMass);
+			PoiseState & st = FindOrCreate(h.attacker.id, mxA, mpA, now, !h.attacker.isPlayer && h.attacker.mass >= g_cfg.giantMass);
 			Regen(st, now);
 			RegenPosture(st, now);
-			const bool frozen = (now < st.bleedUntil) || (now < st.bleedImmuneUntil) || (now < st.rageUntil);
+			const bool frozen = (now < st.bleedUntil) || (now < st.bleedImmuneUntil);
 			if(frozen) kind = 0;
 			else if(g_cfg.postureEnabled)
 			{
@@ -3432,7 +2863,7 @@ namespace
 	{
 		// v0.29.9: o golpe letal (Vanilla/VioLens) nao tem a regra dos 30%: a execucao e do jogo, com os calculos e animacoes dele.
 		// Gigantes, chefes e dragoes so a levam se "Executar gigantes/dragoes" estiver ligado; senao ficam sem execucao letal (so o script, se o modo o tiver).
-		const bool big = (h.victim.mass >= g_cfg.kbGiantMass || h.victim.boss);
+		const bool big = (h.victim.mass >= g_cfg.giantMass || h.victim.boss);
 		lethalOK = h.victim.alive && (!big || g_cfg.execBigKill);
 	}
 	// o agressor e o jogador ou um seguidor dele (sem objetos com destrutor: pode usar __try)
@@ -3531,8 +2962,6 @@ namespace
 		InterlockedIncrement(&g_hits);
 		if(h.victim.isPlayer || h.attacker.isPlayer) { const bool wasClosed = (g_combatOpen == 0); MarkCombat(now); if(wasClosed && g_cfg.combatGate) { ApplyStaminaGMST(); g_regenResend = 1; } }
 		if(g_cfg.suppressVanilla || g_cfg.npcGuardRules) { EnsureNotifyHook(h.victimRef); if(h.attackerActor) EnsureNotifyHook((TESObjectREFR *)h.attackerActor); }
-		NoteCombatant(h.victimRef, h.victim.id);
-		if(h.attackerIsActor && h.attackerActor) NoteCombatant((TESObjectREFR *)h.attackerActor, h.attacker.id);
 		if(h.attackerIsActor && !h.attacker.isPlayer && h.sourceKind == 1)
 		{
 			CacheNpcWeapon(h.attackerId, h.weaponWeight, h.weaponType);
@@ -3566,28 +2995,13 @@ namespace
 		{
 			// [Debug] DisableParryWindow: a DLL nao decide nenhum parry
 		}
-		else if(g_cfg.inpaMode)
-		{
-			// Modo Inpa (como na 0.16.0, que funcionava): golpe bloqueado enquanto a janela do parry do Inpa esta aberta (zzzSekiro_control == 1).
-			// A DLL so le o estado; o som, os efeitos e o recuo do atacante sao do Inpa. Um parry por janela (0,5 s).
-			if(h.victim.isPlayer && blocked && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
-			{
-				const float ctl = InpaControlValue();
-				if(g_cfg.diag && g_inpaLogged < 120) { InterlockedIncrement(&g_inpaLogged); _MESSAGE("Inpa: blocked hit on player, control=%.0f (1 = parry window), %u ms after block press", ctl, (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0)); }
-				if(ctl > 0.5f && ctl < 1.5f && now - g_parryReadyAt >= 500)
-				{
-					g_parryReadyAt = now;
-					immune = true; parry = true;
-				}
-			}
-		}
 		else if(h.victim.isPlayer && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
 		{
-			// Sem Inpa: parry da DLL (como no Sekiro): o golpe chega ate WindowMs depois de carregares no bloqueio. Soltar e carregar de novo reabre a janela.
+			// Parry da DLL (como no Sekiro): o golpe chega ate WindowMs depois de carregares no bloqueio. Soltar e carregar de novo reabre a janela.
 			const bool inWin = ParryWindowActive(now);
-			if(g_cfg.diag && g_inpaLogged < 150 && (blocked || inWin))
+			if(g_cfg.diag && g_parryLogged < 150 && (blocked || inWin))
 			{
-				InterlockedIncrement(&g_inpaLogged);
+				InterlockedIncrement(&g_parryLogged);
 				_MESSAGE("parry check: hit %u ms after block press (window %d ms, held=%d, game blocked=%d) -> %s", (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0), g_cfg.parryWindowMs, (int)g_blockHeld, blocked ? 1 : 0, (inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) ? "PARRY" : "normal block");
 			}
 			if(inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; }
@@ -3643,7 +3057,7 @@ namespace
 		}
 
 		bool doExec = false, bossStagger = false, kokusenEarly = false, execLethalOK = false;
-		bool applied = false, poiseBroke = false, postureBroke = false, poiseWasImmune = false, bleeding = false, raging = false, rageStarted = false;
+		bool applied = false, poiseBroke = false, postureBroke = false, poiseWasImmune = false, bleeding = false;
 		float before = 0.0f, after = 0.0f, pBefore = 0.0f, pAfter = 0.0f;
 		int kind = 0;
 		bool holdBleed = false;
@@ -3652,7 +3066,7 @@ namespace
 		const bool holdOn = g_cfg.holdEnabled && g_cfg.behavior && g_cfg.staggerMode == 1 && (!h.victim.isPlayer || g_cfg.holdPlayer);
 		Lock();
 		{
-			PoiseState & st = FindOrCreate(h.victim.id, mx, mp, now, !h.victim.isPlayer && h.victim.mass >= g_cfg.kbGiantMass);
+			PoiseState & st = FindOrCreate(h.victim.id, mx, mp, now, !h.victim.isPlayer && h.victim.mass >= g_cfg.giantMass);
 			Regen(st, now);
 			RegenPosture(st, now);
 			before = st.cur;
@@ -3661,7 +3075,6 @@ namespace
 			const bool inLock = (now < st.lockUntil);
 			const bool poiseProt = (now < st.protUntil);	// v0.29.1
 			poiseWasImmune = false;
-			raging = (now < st.rageUntil);
 			const bool bossP1 = (!h.victim.isPlayer && h.victim.boss && st.bossUsed == 0);
 			// execucao: golpe de arma do jogador num alvo com a postura quebrada (o boss so e executavel depois de gastar a 1a vida)
 			if(g_cfg.execEnabled && ExecAttackerOk(h) && h.sourceKind == 1 && !h.victim.isPlayer && h.victim.alive && !bossP1 &&
@@ -3696,21 +3109,7 @@ namespace
 				else { static volatile LONG xl = 0; if(g_cfg.diag && InterlockedIncrement(&xl) <= 40) _MESSAGE("execution not requested on %08X: %s", h.victim.id, why); }
 			}
 
-			// furia automatica dos NPCs
-			if(!h.victim.isPlayer && g_cfg.rageEnabled && g_cfg.rageNpc && (h.victim.boss || h.victim.mass >= g_cfg.kbGiantMass) && !bleeding && !poiseWasImmune && !raging && now >= st.rageReadyAt)
-			{
-				const float pf = (st.max > 0.0f) ? (st.cur / st.max) : 1.0f;
-				const float sf = (st.pMax > 0.0f) ? (st.pCur / st.pMax) : 0.0f;
-				if((sf >= g_cfg.rageNpcPosture || pf <= g_cfg.rageNpcPoise) && (rand() % 100) < g_cfg.rageNpcChance)
-				{
-					st.rageUntil = now + (DWORD)(g_cfg.rageSeconds * (h.victim.mass >= g_cfg.kbGiantMass ? g_cfg.bigRageMult : 1.0f) * 1000.0f);
-					st.rageReadyAt = now + (DWORD)(g_cfg.rageNpcCooldown * 1000.0f);
-					raging = true;
-					rageStarted = true;
-				}
-			}
-
-			const bool frozen = bleeding || poiseWasImmune || raging || immune;
+			const bool frozen = bleeding || poiseWasImmune || immune;
 			if(parry && !bleeding)
 			{
 				// parry perfeito: o defensor recupera
@@ -3735,7 +3134,7 @@ namespace
 						st.lockUntil = now + (DWORD)((h.victim.isPlayer ? g_cfg.lockSecondsPlayer : g_cfg.lockSecondsNpc) * 1000.0f);
 						{
 							const int baseSz = g_cfg.animTier[3];
-							pbSize = (h.attackerIsActor && h.attacker.mass >= g_cfg.kbGiantMass) ? 4 : (heavyHit ? 3 : 2);
+							pbSize = (h.attackerIsActor && h.attacker.mass >= g_cfg.giantMass) ? 4 : (heavyHit ? 3 : 2);
 							if(pbSize < baseSz) pbSize = baseSz;
 						}
 						// v0.29.16 (como o Inpa): o alvo fica preso no stagger durante o lock. Golpe leve = medio, golpe forte/bash/gigante = grande (por mais tempo).
@@ -3832,7 +3231,7 @@ namespace
 			}
 			if(kind >= 1 && kind <= 3 && !h.victim.isPlayer) st.staggerUntil = now + (DWORD)g_cfg.staggerGuardMs;
 			// exaustao (estamina a zero): so se nada mais mais forte aconteceu neste golpe
-			if(exhaustCandidate && kind == 0 && !bleeding && !raging && !immune && now >= st.exhaustReadyAt)
+			if(exhaustCandidate && kind == 0 && !bleeding && !immune && now >= st.exhaustReadyAt)
 			{
 				st.exhaustReadyAt = now + (DWORD)(g_cfg.exhaustCooldown * 1000.0f);
 				st.exhaustUntil = now + (DWORD)((h.victim.isPlayer ? g_cfg.exhaustSeconds : g_cfg.npcExhaustSeconds) * 1000.0f);
@@ -3874,17 +3273,6 @@ namespace
 			else if(g_cfg.execMode == 2 || g_cfg.execMode == 3) SendExecuteEvent(h.victimRef, "script", h.victim.hp, h.victim.hpMax);	// v0.29.9: o script so existe nos modos 2 e 3
 		}
 
-		// empurrao: so no stagger pesado e so em condicoes especificas
-		if(kind == 3 && g_cfg.kbEnabled && g_cfg.kbForce > 0.0f && !h.victim.isPlayer)
-		{
-			bool heavy = false;
-			if(g_cfg.kbOnPower && heavyHit) heavy = true;
-			if(g_cfg.kbOnGiant && h.attackerIsActor && h.attacker.mass >= g_cfg.kbGiantMass) heavy = true;
-			if(g_cfg.kbOnHeavyWeapon && h.sourceKind == 1 && (h.weaponType == 5 || h.weaponType == 6 || h.weaponWeight >= g_cfg.kbHeavyWeight)) heavy = true;
-			if(heavy && h.victim.mass >= g_cfg.kbVictimMassMax && g_cfg.kbVictimMassMax > 0.0f) heavy = false;
-			if(heavy) kind = 5;
-		}
-
 		// aviso: o poise desceu abaixo do limite (o jogador sabe que esta perto do stagger pesado)
 		if(g_cfg.poiseWarnFraction > 0.0f && applied && !poiseBroke && mx > 0.0f &&
 			before / mx >= g_cfg.poiseWarnFraction && after / mx < g_cfg.poiseWarnFraction) HudFlash(h.victimRef);
@@ -3911,7 +3299,7 @@ namespace
 			}
 		}
 
-		if(!g_cfg.inpaMode && h.victim.isPlayer && blocked && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
+		if(h.victim.isPlayer && blocked && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
 			PlayerBlockReact(parry ? "parry" : "block");
 
 		// bloqueio normal (sem parry): o atacante gasta estamina (e nada mais)
@@ -3927,37 +3315,16 @@ namespace
 			}
 		}
 
-		if(rageStarted)
-		{
-			InterlockedIncrement(&g_rages);
-			_MESSAGE("RAGE (NPC): %08X is immune for %.1f s", h.victim.id, g_cfg.rageSeconds);
-			const bool bigV = h.victim.mass >= g_cfg.kbGiantMass;
-			if(h.victimRef && !h.victim.isPlayer) SendRageEvent(h.victimRef, g_cfg.rageSeconds * (bigV ? g_cfg.bigRageMult : 1.0f));
-			if(g_cfg.rageNpcCostPercent > 0.0f && h.victimRef && !h.victim.boss && !bigV)
-			{
-				float cur = 0.0f, m = 0.0f;
-				const UInt32 av = g_cfg.rageCostType == 0 ? 24 : 26;
-				Actor * va = (Actor *)h.victimRef;
-				if(ReadAV(va, av, &cur, &m))
-				{
-					float cost = m * g_cfg.rageNpcCostPercent / 100.0f;
-					if(av == 24 && cost > cur - 1.0f) cost = cur - 1.0f;
-					if(cost > 0.0f) RestoreAV(va, av, -cost);
-				}
-			}
-			HudFlash(h.victimRef);
-		}
-
 		if(parry)
 		{
 			InterlockedIncrement(&g_parries);
-			_MESSAGE("PARRY: %08X parried %08X (source: %s)", h.victim.id, h.attackerId, g_cfg.inpaMode ? "Inpa window (zzzSekiro_control=1)" : "DLL window");
+			_MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
 			if(g_cfg.parryFx) SendStaggerEvent(h.victimRef, h.attackerId, 6);
 			{
 				float c = 0.0f, m = 0.0f;
 				const bool okAV = ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f;
 				// In Inpa mode the Inpa script does the refund (its global is set from the ini); we only add our own refund otherwise.
-				const float refund = (g_cfg.inpaMode ? 0.0f : g_cfg.parryDefStaminaRecover);
+				const float refund = g_cfg.parryDefStaminaRecover;
 				if(okAV && refund > 0.0f) RestoreAV((Actor *)h.victimRef, 26, m * refund);
 				if(okAV && h.victim.id == 0x14 && g_cfg.parryCapMs > 0)
 				{
@@ -3990,21 +3357,21 @@ namespace
 			_MESSAGE("hit: victim=%08X%s attacker=%08X src=%08X(kind %d type %d w=%.1f stg=%.2f) flags=%X%s%s | vArmor=%.1f vHpMax=%.0f | class %d>%d x%.2f | dmg=%.1f | poise %.1f -> %.1f/%.1f | posture %.1f -> %.1f/%.1f | %s%s%s%s",
 				h.victim.id, h.victim.isPlayer ? "(player)" : "", h.attackerId, h.sourceId, h.sourceKind, h.weaponType, h.weaponWeight, h.weaponStagger,
 				h.flags, blocked ? " BLOCKED" : "", parry ? " PARRY" : "", h.victim.armor, h.victim.hpMax, atkCls, defCls, cmult, dmg, before, after, mx, pBefore, pAfter, mp,
-				bleeding ? "[bleedout/immune] " : "", (raging && !bleeding) ? "[rage] " : "", poiseBroke ? "POISE-BREAK " : "", postureBroke ? "POSTURE-BREAK" : "");
+				bleeding ? "[bleedout/immune] " : "", poiseBroke ? "POISE-BREAK " : "", postureBroke ? "POSTURE-BREAK" : "");
 		}
 
 		if(kind && h.victim.isPlayer && g_cfg.logPlayerEvents && g_cfg.diag)
 		{
 			float sc = 0.0f, sm = 0.0f;
 			ReadAV((Actor *)h.victimRef, 26, &sc, &sm);
-			_MESSAGE("PLAYER EVENT: kind=%d (1 light, 2 medium, 3 heavy, 4 bleedout, 5 knockback, 7 exhaustion) attacker=%08X flags=%X blocked=%d stamina=%.0f/%.0f poise=%.0f/%.0f posture=%.0f/%.0f weaponDrawn=%d",
+			_MESSAGE("PLAYER EVENT: kind=%d (1 light, 2 medium, 3 heavy, 4 bleedout, 7 exhaustion) attacker=%08X flags=%X blocked=%d stamina=%.0f/%.0f poise=%.0f/%.0f posture=%.0f/%.0f weaponDrawn=%d",
 				kind, h.attackerId, h.flags, blocked ? 1 : 0, sc, sm, after, mx, pAfter, mp, ((Actor *)h.victimRef)->actorState.IsWeaponDrawn() ? 1 : 0);
 		}
 
 		if(kind)
 		{
 			if(kind == 7) _MESSAGE("EXHAUSTION: victim=%08X%s ran out of stamina", h.victim.id, h.victim.isPlayer ? "(player)" : "");
-			if(kind >= 3 && kind <= 5 && (poiseBroke || postureBroke || bossStagger || holdTierNow == 0)) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (kind == 5 ? "POISE BREAK -> heavy stagger + KNOCKBACK" : (holdTierNow ? "POISE BREAK -> held stagger" : "POISE BREAK -> heavy stagger")), h.victim.id, h.attackerId, g_cfg.staggerMode);
+			if(kind >= 3 && kind <= 4 && (poiseBroke || postureBroke || bossStagger || holdTierNow == 0)) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (holdTierNow ? "POISE BREAK -> held stagger" : "POISE BREAK -> heavy stagger"), h.victim.id, h.attackerId, g_cfg.staggerMode);
 			bool handled = false;
 			if(g_cfg.behavior && g_cfg.staggerMode == 1 && (kind == 1 || kind == 2 || kind == 3))
 			{
@@ -4029,7 +3396,7 @@ namespace
 				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 			}
 			else SendStaggerEvent(h.victimRef, h.attackerId, kind);
-			if(kind >= 3 && kind <= 5) HudFlash(h.victimRef);
+			if(kind >= 3 && kind <= 4) HudFlash(h.victimRef);
 			if(kind == 3 && poiseBroke && !holdBleed && !h.victim.isPlayer && g_cfg.holdMarkExec) SendMarkEvent(h.victimRef);
 		}
 	}
@@ -4066,7 +3433,7 @@ namespace
 	bool			g_hdInstalled = false;
 
 	// amount < 0 = dano. Devolve o dano ajustado. Sem objetos com destrutor: pode usar __try.
-	volatile LONG g_rageCostBusy = 0;	// o custo de vida da furia nao e reduzido pela propria furia
+	volatile LONG g_ownRestoreBusy = 0;	// 1 = a vida esta a ser reposta pelo proprio mod (nunca conta como dano)
 
 	// ---- vidas extra: 2a vida no nivel Level2, 3a no nivel Level3; enchem ao dormir (o Papyrus repoe g_livesUsed)
 	int LivesUnlocked(Actor * a)
@@ -4148,7 +3515,7 @@ namespace
 	volatile LONG g_bossPending = 0;	// formID do boss cuja vida extra acabou de ser gasta
 	float AdjustHealthDamage(Actor * self, Actor * attacker, float amount)
 	{
-		if(!(amount < 0.0f) || !(amount > -1.0e9f) || !ModOn() || g_rageCostBusy) return amount;
+		if(!(amount < 0.0f) || !(amount > -1.0e9f) || !ModOn() || g_ownRestoreBusy) return amount;
 		__try
 		{
 			if(!self || self->formType != kFormType_Character) return amount;
@@ -4182,15 +3549,6 @@ namespace
 				if(it != g_states.end())
 				{
 					const PoiseState & st = it->second;
-					if(g_cfg.rageEnabled && now < st.rageUntil)
-					{
-						float red = isPlayer ? g_cfg.rageDamageReduction : g_cfg.rageNpcDamageReduction;
-						if(red < 0.0f) red = 0.0f;
-						if(red > 100.0f) red = 100.0f;
-						mult *= 1.0f - red / 100.0f;
-						why = "rage";
-						InterlockedIncrement(&g_hdRage);
-					}
 					if(now < st.bleedUntil && g_cfg.bleedDamageMult != 1.0f)
 					{
 						mult *= g_cfg.bleedDamageMult;
@@ -4199,20 +3557,6 @@ namespace
 					}
 				}
 				if(isPlayer && attacker && attacker != self && PerilousActive(attacker->formID, now)) { mult *= g_cfg.perilDmgMult; if(why[0] == 0) why = "perilous"; }
-				// bonus de dano de quem esta em furia (jogador ou NPC), em armas e magias
-				if(g_cfg.rageEnabled && attacker && attacker != self && attacker->formID != id)
-				{
-					StateMap::iterator ia = g_states.find(attacker->formID);
-					if(ia != g_states.end() && now < ia->second.rageUntil)
-					{
-						float bonus = (attacker->formID == 0x14) ? g_cfg.rageDamageBonus : g_cfg.rageNpcDamageBonus;
-						if(bonus < 0.0f) bonus = 0.0f;
-						if(bonus > 300.0f) bonus = 300.0f;
-						mult *= 1.0f + bonus / 100.0f;
-						if(why[0] == 0) why = "rage bonus";
-						InterlockedIncrement(&g_hdRage);
-					}
-				}
 				Unlock();
 				result = amount * mult;
 			}
@@ -4276,7 +3620,7 @@ namespace
 				if(ReadActorStats(self, &rs))
 				{
 					int cl = isPlayer ? ArmorClass(rs.armor, true) : ArmorClass(rs.armor, false);
-					if(!isPlayer && rs.mass >= g_cfg.kbGiantMass) cl = 3;
+					if(!isPlayer && rs.mass >= g_cfg.giantMass) cl = 3;
 					if(cl >= 1 && cl <= 3)
 					{
 						Lock();
@@ -4546,7 +3890,7 @@ namespace
 		unsigned char have[16];
 		if(!ReadBytes((void *)0x006E4700, have, 16) || memcmp(have, expect, 16) != 0)
 		{
-			_MESSAGE("health hook: the game function at 006E4700 does not match - NOT installed (parry/rage damage reduction disabled)");
+			_MESSAGE("health hook: the game function at 006E4700 does not match - NOT installed (parry, bleedout bonus and lives disabled)");
 			return;
 		}
 		const bool a = InstallSlot(0x010D00C8, 0, (void *)&HookHD_Actor);
@@ -4554,7 +3898,7 @@ namespace
 		const bool p = InstallSlot(0x010D2428, 2, (void *)&HookHD_Player);
 		// so e seguro se as tres tabelas ficaram trocadas (uma so trocada deixaria o jogador sem protecao)
 		g_hdInstalled = a && c && p;
-		_MESSAGE("health hook: %s", g_hdInstalled ? "installed (parry, rage damage reduction, bleedout bonus)" : "PARTIAL - the hooks that did install stay active but some actors are not covered");
+		_MESSAGE("health hook: %s", g_hdInstalled ? "installed (parry, bleedout bonus, lives)" : "PARTIAL - the hooks that did install stay active but some actors are not covered");
 		if(!g_hdInstalled) g_hdInstalled = (a || c || p);
 	}
 
@@ -4618,7 +3962,7 @@ namespace
 		bool r = false;
 		Lock();
 		StateMap::iterator it = g_states.find(id);
-		if(it != g_states.end() && (now < it->second.rageUntil || now < it->second.bleedUntil)) r = true;
+		if(it != g_states.end() && (now < it->second.bleedUntil)) r = true;
 		Unlock();
 		return r;
 	}
@@ -4718,18 +4062,6 @@ namespace
 				if(pid == 0x14) g_powerIntent = pnow;
 
 			}
-			// Dupla reacao do parry: o jogo gera o seu blockHitStart (thread principal) e o Inpa manda outro (Papyrus). Com a janela do parry aberta
-			// engolimos so o do jogo; o do Inpa (outra thread) passa sempre, porque o script do Inpa precisa dele.
-			if(!g_ownNotify && g_cfg.inpaMode && g_cfg.swallowGameReaction && evn && evn->data && _stricmp(evn->data, "blockHitStart") == 0
-				&& GetCurrentThreadId() == g_mainTid && *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14)
-			{
-				const float c = InpaControlValue();
-				if(c > 0.5f && c < 1.5f)
-				{
-					if(InterlockedIncrement(&g_swallowed) <= 20) _MESSAGE("parry: swallowed the game's own blockHitStart (Inpa's one will play)");
-					return true;
-				}
-			}
 			// v0.29.18: um NPC com poise/postura quebrados nao ataca nem levanta a guarda ate o tempo acabar (sem parar o movimento nem Papyrus)
 			// v0.37.0: o mesmo vale para o NPC exausto (antes recebia um stagger que o atirava ao chao)
 			if(!g_ownNotify && evn && evn->data && holder && (_strnicmp(evn->data, "attackStart", 11) == 0 || _strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0 || _strnicmp(evn->data, "blockStart", 10) == 0))
@@ -4774,7 +4106,7 @@ namespace
 					InterlockedIncrement(&g_shieldBlocked); return true;
 				}
 			}
-			if(g_ownNotify || !g_cfg.rageStaggerShield || !ModOn()) return false;
+			if(g_ownNotify || !ModOn()) return false;
 			if(g_cfg.npcGuardRules && evn && evn->data && _stricmp(evn->data, "blockStart") == 0)
 			{
 				const UInt32 gid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
@@ -4871,7 +4203,7 @@ namespace
 
 	void EnsureNotifyHook(TESObjectREFR * ref)
 	{
-		if(!ref || !g_cfg.rageStaggerShield || g_cfg.dbgNoNotify) return;
+		if(!ref || g_cfg.dbgNoNotify) return;
 		void * holder = (UInt8 *)ref + 0x20;
 		void ** vtbl = NULL;
 		__try { vtbl = *(void ***)holder; } __except(EXCEPTION_EXECUTE_HANDLER) { return; }
@@ -5010,87 +4342,6 @@ namespace
 		}
 	}
 
-	// ------------------------------------------------------------------ furia do jogador (tecla)
-	void TryRagePlayer()
-	{
-		if(!ModOn() || !g_cfg.rageEnabled) return;
-		PlayerCharacter * p = Engine::Player();
-		if(!p) return;
-		ActorStats s;
-		if(!ReadActorStats((Actor *)p, &s) || !s.alive) return;
-		EnsureNotifyHook((TESObjectREFR *)p);
-		const DWORD now = GetTickCount();
-		bool ok = false;
-		DWORD left = 0;
-		Lock();
-		{
-			PoiseState & st = FindOrCreate(s.id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
-			if(now >= st.rageReadyAt && now >= st.bleedUntil && now >= st.rageUntil)
-			{
-				st.rageUntil = now + (DWORD)(g_cfg.rageSeconds * 1000.0f);
-				st.rageReadyAt = now + (DWORD)(g_cfg.rageCooldown * 1000.0f);
-				ok = true;
-			}
-			else if(st.rageReadyAt > now) left = st.rageReadyAt - now;
-		}
-		Unlock();
-		if(!ok)
-		{
-			if(g_cfg.diag) _MESSAGE("RAGE (player): refused (cooldown %.1f s left, or in bleedout)", left / 1000.0f);
-			return;
-		}
-		InterlockedIncrement(&g_rages);
-		float cost = 0.0f, cur = 0.0f, m = 0.0f;
-		const UInt32 av = g_cfg.rageCostType == 0 ? 24 : 26;
-		if(ReadAV((Actor *)p, av, &cur, &m))
-		{
-			cost = m * (av == 24 ? g_cfg.rageLifeCost : g_cfg.rageCostPercent) / 100.0f;
-			if(av == 24 && cost > cur - 1.0f) cost = cur - 1.0f;	// nunca mata o jogador
-			if(cost < 0.0f) cost = 0.0f;
-			g_rageCostBusy = 1;
-			if(cost > 0.0f) RestoreAV((Actor *)p, av, -cost);
-			g_rageCostBusy = 0;
-		}
-		_MESSAGE("RAGE (player): active for %.1f s, extra reduction %.0f%%, damage bonus %.0f%%, cost %.1f %s", g_cfg.rageSeconds, g_cfg.rageDamageReduction, g_cfg.rageDamageBonus, cost, g_cfg.rageCostType == 0 ? "health" : "stamina");
-		HudFlash((TESObjectREFR *)p);
-		SendRageEvent((TESObjectREFR *)p, g_cfg.rageSeconds);
-	}
-
-	// ------------------------------------------------------------------ Supremo Rage (aura): fuego em redor, custo por segundo
-	// Sem objetos com destrutor: pode usar __try. Queima os inimigos hostis dentro do raio, na celula do jogador.
-	int SupremeBurn(Actor * pl, float radius, float dmg)
-	{
-		int n = 0;
-		__try
-		{
-			TESObjectCELL * cell = pl->parentCell;
-			if(!cell) return 0;
-			TESObjectREFR ** arr = cell->objectList.arr.entries;
-			const UInt32 cnt = cell->objectList.count;
-			if(!arr) return 0;
-			const float px = pl->pos.x, py = pl->pos.y, pz = pl->pos.z;
-			for(UInt32 i = 0; i < cnt && i < 8000 && n < 24; i++)
-			{
-				TESObjectREFR * r = arr[i];
-				if(!r || r == (TESObjectREFR *)pl || r->formType != kFormType_Character) continue;
-				const float dx = r->pos.x - px, dy = r->pos.y - py, dz = r->pos.z - pz;
-				if(dx * dx + dy * dy + dz * dz > radius * radius) continue;
-				Actor * a = (Actor *)r;
-				ActorStats st;
-				if(!ReadActorStats(a, &st) || !st.alive) continue;
-				if(!CALL_MEMBER_FN(a, IsHostileToActor)(pl)) continue;
-				float cur = 0.0f, mx = 0.0f;
-				if(!ReadAV(a, 24, &cur, &mx) || cur <= 0.0f) continue;
-				RestoreAV(a, 24, -dmg);
-				n++;
-			}
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-		}
-		return n;
-	}
-
 	Actor * ActorFromFormId(UInt32 id);
 	// ---- v0.23: o NPC paga estamina por cada balanco de arma (inicio da animacao de ataque) ----
 	std::map<UInt32, int> g_npcAtkPrev;
@@ -5132,8 +4383,8 @@ namespace
 		if(!ReadActorStats(a, &s)) return;
 		Lock();
 		{
-			PoiseState & st = FindOrCreate(id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
-			if(now >= st.exhaustReadyAt && now >= st.bleedUntil && now >= st.rageUntil && now >= st.lockUntil)
+			PoiseState & st = FindOrCreate(id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.giantMass);
+			if(now >= st.exhaustReadyAt && now >= st.bleedUntil && now >= st.lockUntil)
 			{
 				st.exhaustReadyAt = now + (DWORD)(g_cfg.exhaustCooldown * 1000.0f);
 				st.exhaustUntil = now + (DWORD)(g_cfg.npcExhaustSeconds * 1000.0f);
@@ -5256,7 +4507,7 @@ namespace
 		float c = 0.0f, m = 0.0f;
 		if(!ReadAV(a, 26, &c, &m) || m <= 0.0f) return;
 		// v0.29.19: criaturas e gigantes (com ou sem clava) formam um so grupo: % fixa da estamina maxima
-		const bool bigGroup = unarmedCreature || ActorRaceMass(a) >= g_cfg.kbGiantMass;
+		const bool bigGroup = unarmedCreature || ActorRaceMass(a) >= g_cfg.giantMass;
 		float cost = 0.0f;
 		if(bigGroup && g_cfg.creatureSwingPct > 0.0f)
 		{
@@ -5385,7 +4636,7 @@ namespace
 	// same table the Papyrus DoParryFX used: shield 811, fist 812, dagger 813, mace / 2h axe 814, other 815
 	void PlayBlockSound(bool parry)
 	{
-		if(g_cfg.inpaMode || !g_cfg.nativeSound || (!parry && !g_cfg.blockSound)) return;
+		if(!g_cfg.nativeSound || (!parry && !g_cfg.blockSound)) return;
 		TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
 		if(!pl) return;
 		const int rt = (int)g_plWeaponType;
@@ -5417,7 +4668,6 @@ namespace
 	}
 	void PlayerBlockReact(const char * why)
 	{
-		if(g_cfg.inpaMode) return;
 		if(g_cfg.blockReact)
 		{
 			SendPlayerAnimEvent(g_cfg.blockHitEvent, why);
@@ -5429,7 +4679,6 @@ namespace
 	{
 		if(!g_blockReactStopAt || (LONG)(now - g_blockReactStopAt) < 0) return;
 		g_blockReactStopAt = 0;
-		if(g_cfg.inpaMode) return;
 		SendPlayerAnimEvent(g_cfg.blockHitStopEvent, "end");
 	}
 
@@ -5583,7 +4832,6 @@ namespace
 		Lock();
 		g_regenHold.clear(); g_mom.clear(); g_swingEvents.clear(); g_swingEvLast.clear(); g_npcAtkPrev.clear(); g_npcAtkEnd.clear(); g_lockJobs.clear();
 		Unlock();
-		FlushBars(GetTickCount());
 		RestoreAllGMST();
 	}
 	bool PlayerInCombatNow()
@@ -5698,101 +4946,6 @@ namespace
 		const bool ok = CallNotify(holder, fn, &name, &result);
 		static volatile LONG rl = 0;
 		if(g_cfg.diag && InterlockedIncrement(&rl) <= 15) _MESSAGE("M2: stagger ended with block held -> blockStart re-sent (%s, accepted=%d)", ok ? "ok" : "CRASHED (caught)", result ? 1 : 0);
-	}
-
-	void TickSupreme(DWORD now)
-	{
-		if(!g_cfg.supEnabled || now >= g_supUntil) return;
-		PlayerCharacter * p = Engine::Player();
-		if(!p) return;
-		if(now - g_supLastHit >= 500)
-		{
-			g_supLastHit = now;
-			if(g_cfg.supDps > 0.0f) SupremeBurn((Actor *)p, g_cfg.supRadius, g_cfg.supDps * 0.5f);
-		}
-		if(now - g_supLastCost >= 1000)
-		{
-			g_supLastCost = now;
-			float cur = 0.0f, mx = 0.0f;
-			if(ReadAV((Actor *)p, 24, &cur, &mx))
-			{
-				float cost = mx * g_cfg.supCostPerSec / 100.0f;
-				if(cost > cur - 1.0f) cost = cur - 1.0f;	// nunca mata o jogador
-				if(cost > 0.0f)
-				{
-					g_rageCostBusy = 1;
-					RestoreAV((Actor *)p, 24, -cost);
-					g_rageCostBusy = 0;
-				}
-			}
-		}
-	}
-
-	void TrySupremePlayer()
-	{
-		if(!ModOn() || !g_cfg.rageEnabled || !g_cfg.supEnabled) return;
-		PlayerCharacter * p = Engine::Player();
-		if(!p) return;
-		ActorStats s;
-		if(!ReadActorStats((Actor *)p, &s) || !s.alive) return;
-		EnsureNotifyHook((TESObjectREFR *)p);
-		const DWORD now = GetTickCount();
-		if(now < g_supUntil)
-		{
-			// segunda pressao: desliga e comeca a recarga
-			g_supUntil = now;
-			Lock();
-			{
-				PoiseState & st = FindOrCreate(s.id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
-				st.rageUntil = now;
-			}
-			Unlock();
-			g_supReadyAt = now + (DWORD)(g_cfg.supCooldown * 1000.0f);
-			SendRageEvent((TESObjectREFR *)p, 0.0f, "supreme");
-			_MESSAGE("SUPREME RAGE (player): turned off, cooldown %.0f s", g_cfg.supCooldown);
-			return;
-		}
-		bool ok = false;
-		DWORD left = 0;
-		Lock();
-		{
-			PoiseState & st = FindOrCreate(s.id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
-			if(now >= g_supReadyAt && now >= st.bleedUntil && now >= st.rageUntil)
-			{
-				st.rageUntil = now + (DWORD)(g_cfg.supSeconds * 1000.0f);
-				ok = true;
-			}
-			else if(g_supReadyAt > now) left = g_supReadyAt - now;
-		}
-		Unlock();
-		if(!ok)
-		{
-			if(g_cfg.diag) _MESSAGE("SUPREME RAGE (player): refused (cooldown %.0f s left, or another rage/bleedout active)", left / 1000.0f);
-			return;
-		}
-		g_supUntil = now + (DWORD)(g_cfg.supSeconds * 1000.0f);
-		g_supReadyAt = g_supUntil + (DWORD)(g_cfg.supCooldown * 1000.0f);
-		g_supLastCost = now;
-		g_supLastHit = now;
-		InterlockedIncrement(&g_rages);
-		_MESSAGE("SUPREME RAGE (player): active for %.1f s, cost %.1f%%/s of health, fire %.1f dmg/s in radius %.0f, cooldown %.0f s", g_cfg.supSeconds, g_cfg.supCostPerSec, g_cfg.supDps, g_cfg.supRadius, g_cfg.supCooldown);
-		HudFlash((TESObjectREFR *)p);
-		SendRageEvent((TESObjectREFR *)p, g_cfg.supSeconds, "supreme");
-	}
-
-	bool PlayerRaging()
-	{
-		PlayerCharacter * p = Engine::Player();
-		if(!p) return false;
-		const DWORD now = GetTickCount();
-		bool r = false;
-		Lock();
-		{
-			StateMap::iterator it = g_states.find(0x14);
-			if(it != g_states.end() && now < it->second.rageUntil) r = true;
-		}
-		Unlock();
-		return r;
 	}
 
 	// ------------------------------------------------------------------ teclas: bloqueio (parry) e furia
@@ -5914,7 +5067,6 @@ namespace
 
 	void OnInput(InputEvent * first)
 	{
-		FlushBars(GetTickCount());	// limpa as barras quando o TrueHUD deixou de as mostrar
 		ModSwitchTick(GetTickCount());
 		if(!ModOn()) return;		// v0.30.0: mod desligado = nao le teclas nem escreve no log
 		InputStringHolder * strings = InputStringHolder::GetSingleton();
@@ -5943,14 +5095,6 @@ namespace
 			else if(down && g_cfg.execKey && g_cfg.execEnabled && id && strcmp(id, "Activate") == 0 && !AnyMenuOpen())
 			{
 				TryExecuteKey();
-			}
-			else if(down && g_cfg.rageEnabled && ev->deviceType == kDeviceType_Keyboard && be->keyMask == (UInt32)g_cfg.rageKey && !AnyMenuOpen())
-			{
-				TryRagePlayer();
-			}
-			else if(down && g_cfg.supEnabled && g_cfg.rageEnabled && ev->deviceType == kDeviceType_Keyboard && be->keyMask == (UInt32)g_cfg.supKey && !AnyMenuOpen())
-			{
-				TrySupremePlayer();
 			}
 		}
 	}
@@ -6171,7 +5315,6 @@ namespace
 	{
 		g_lastSwingTick = GetTickCount();
 		if(!ModOn() || !g_cfg.stamEnabled || g_cfg.swingCostPlayer <= 0.0f) return 0.0f;
-		if(g_cfg.rageEnabled && g_cfg.rageZeroStamina && PlayerRaging()) return 0.0f;	// furia: golpes gratis
 		const DWORD now = GetTickCount();
 		if(mode == 0 && g_powerIntent && now - g_powerIntent < 1500) { mode = 1; g_powerIntent = 0; }	// golpe forte visto pelo gancho
 		if(mode == 0 && now < g_powerUntil) return 0.0f;	// o golpe forte ja pagou
@@ -6251,24 +5394,13 @@ namespace
 	bool N_ModActive(StaticFunctionTag *) { ModSwitchTick(GetTickCount()); return ModOn(); }
 	// v0.35.0: o clique do menu passa primeiro por aqui. A DLL escreve ela propria o interruptor (o global do save) e regista o pedido no log,
 	// por isso o clique funciona mesmo que a propriedade do script do menu falhe, e o log mostra se o pedido chegou.
-	bool WriteSwitchGlobal(float v)
-	{
-		__try
-		{
-			if(!g_inpaTurn) return false;
-			*(volatile float *)((UInt8 *)g_inpaTurn + 0x20) = v;
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-	}
 	bool N_RequestSwitch(StaticFunctionTag *, bool on)
 	{
 		if(!g_dataLoaded) { _MESSAGE("MCM REQUEST: switch -> %s ignored (game data not loaded yet)", on ? "ON" : "OFF"); return false; }
-		InpaTurnOn();	// procura o global se ainda nao foi procurado
-		bool wrote = false;
-		if(g_cfg.inpaMode) wrote = WriteSwitchGlobal(on ? 1.0f : 0.0f);
-		else { WritePrivateProfileStringA("General", "Enabled", on ? "1" : "0", g_iniPath); g_cfg.enabled = on ? 1 : 0; wrote = true; }
-		_MESSAGE("MCM REQUEST: switch -> %s (%s)", on ? "ON" : "OFF", wrote ? (g_cfg.inpaMode ? "global written by the DLL" : "ini written by the DLL") : "FAILED: switch global not found");
+		WritePrivateProfileStringA("Interruptores", "Mod", on ? "1" : "0", g_iniPath);
+		g_cfg.enabled = on ? 1 : 0;
+		const bool wrote = true;
+		_MESSAGE("MCM REQUEST: switch -> %s (ini written by the DLL)", on ? "ON" : "OFF");
 		ModSwitchTick(GetTickCount());
 		return wrote;
 	}
@@ -6357,9 +5489,9 @@ namespace
 		bool ok = false;
 		Lock();
 		{
-			PoiseState & st = FindOrCreate(s.id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
+			PoiseState & st = FindOrCreate(s.id, ComputeMax(s), ComputeMaxPosture(s), now, !s.isPlayer && s.mass >= g_cfg.giantMass);
 			const bool swingingNow = g_cfg.exhReenter && g_lastExhSwing && (LONG)(now - g_lastExhSwing) < 3000;
-			if((now >= st.exhaustReadyAt || swingingNow) && now >= st.bleedUntil && now >= st.rageUntil)
+			if((now >= st.exhaustReadyAt || swingingNow) && now >= st.bleedUntil)
 			{
 				st.exhaustReadyAt = now + (DWORD)(g_cfg.exhaustCooldown * 1000.0f);
 				st.exhaustUntil = now + (DWORD)(g_cfg.exhaustSeconds * 1000.0f);
@@ -6423,13 +5555,8 @@ namespace
 		const float nv = (float)atof(buf);
 		float cur = 0.0f;
 		if(IniCacheGet(section.data, key.data, &cur) && fabsf(cur - nv) < 0.0005f) return;
-		WritePrivateProfileStringA(section.data, key.data, buf, g_iniPath);
+		WritePrivateProfileStringA(section.data, key.data, buf, IniFileFor(section.data));
 		IniCachePut(section.data, key.data, nv);
-	}
-
-	float N_GetKnockbackForce(StaticFunctionTag *)
-	{
-		return g_cfg.kbForce;
 	}
 
 	// O Papyrus escreve no log do plugin (para descobrirmos o que se passa no jogo).
@@ -6452,9 +5579,9 @@ namespace
 		{
 			float target = mx * g_cfg.livesHealthPct / 100.0f;
 			if(target < 1.0f) target = 1.0f;
-			InterlockedExchange(&g_rageCostBusy, 1);
+			InterlockedExchange(&g_ownRestoreBusy, 1);
 			if(target != cur) RestoreAV(pl, 24, target - cur);
-			InterlockedExchange(&g_rageCostBusy, 0);
+			InterlockedExchange(&g_ownRestoreBusy, 0);
 		}
 		g_invulnUntil = GetTickCount() + (DWORD)(g_cfg.livesInvuln * 1000.0f);
 		SyncEssential();
@@ -6485,10 +5612,6 @@ namespace
 		if(idx < 0 || idx > 3) return 0;
 		if(GetTickCount() - g_recentAtk[idx].tick > 20000) return 0;
 		return (SInt32)g_recentAtk[idx].id;
-	}
-	BSFixedString N_GetSupremeAnim(StaticFunctionTag *)
-	{
-		return BSFixedString(g_cfg.supAnim);
 	}
 	void N_OwnAnim(StaticFunctionTag *, SInt32 ms)
 	{
@@ -6534,7 +5657,6 @@ namespace
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, SInt32>("GetLanguage", "NahIDWinNative", N_GetLanguage, registry));
 		registry->RegisterFunction(new NativeFunction3 <StaticFunctionTag, float, BSFixedString, BSFixedString, float>("IniGetF", "NahIDWinNative", N_IniGetF, registry));
 		registry->RegisterFunction(new NativeFunction3 <StaticFunctionTag, void, BSFixedString, BSFixedString, float>("IniSetF", "NahIDWinNative", N_IniSetF, registry));
-		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, float>("GetKnockbackForce", "NahIDWinNative", N_GetKnockbackForce, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, SInt32>("BleedDone", "NahIDWinNative", N_BleedDone, registry));
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, void>("ScriptReady", "NahIDWinNative", N_ScriptReady, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, SInt32>("SetLivesUsed", "NahIDWinNative", N_SetLivesUsed, registry));
@@ -6543,41 +5665,11 @@ namespace
 		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, void>("SyncEssential", "NahIDWinNative", N_SyncEssential, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, Actor *>("BossRecover", "NahIDWinNative", N_BossRecover, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, SInt32, SInt32>("RecentAttacker", "NahIDWinNative", N_RecentAttacker, registry));
-		registry->RegisterFunction(new NativeFunction0 <StaticFunctionTag, BSFixedString>("GetSupremeAnim", "NahIDWinNative", N_GetSupremeAnim, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, SInt32>("OwnAnim", "NahIDWinNative", N_OwnAnim, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, bool>("SelfPoise", "NahIDWinNative", N_SelfPoise, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, bool, SInt32>("BleedAccepted", "NahIDWinNative", N_BleedAccepted, registry));
 		registry->RegisterFunction(new NativeFunction1 <StaticFunctionTag, void, SInt32>("Ack", "NahIDWinNative", N_Ack, registry));
 		_MESSAGE("papyrus functions registered (NahIDWinNative)");
-		return true;
-	}
-
-	// ------------------------------------------------------------------ HUD proprio (NahIDWinHUD.swf)
-	// O SWF (AS2) e carregado dentro do "HUD Menu" e chama skse.plugins.NahIDWinHUD.GetBars(obj) de poucos em poucos
-	// quadros; aqui preenchemos obj com os numeros e o SWF desenha as barras. O alvo e o da mira (lock-on).
-	bool BarForActor(Actor * a, BarInfo * out)
-	{
-		ActorStats s;
-		if(!a || !ReadActorStats(a, &s) || !s.alive) return false;
-		if((s.isPlayer && !g_cfg.applyPlayer) || (!s.isPlayer && !g_cfg.applyNPCs)) return false;
-		const float mx = ComputeMax(s), mp = ComputeMaxPosture(s);
-		const DWORD now = GetTickCount();
-		Lock();
-		{
-			PoiseState & st = FindOrCreate(s.id, mx, mp, now, !s.isPlayer && s.mass >= g_cfg.kbGiantMass);
-			Regen(st, now);
-			RegenPosture(st, now);
-			float poiseFrac = (st.max > 0.0f) ? (st.cur / st.max) : 1.0f;
-			if(poiseFrac < 0.0f) poiseFrac = 0.0f;
-			if(poiseFrac > 1.0f) poiseFrac = 1.0f;
-			out->poise = poiseFrac;
-			out->posture = (st.pMax > 0.0f) ? (st.pCur / st.pMax) : 0.0f;
-			if(out->posture > 1.0f) out->posture = 1.0f;
-			if(out->posture < 0.0f) out->posture = 0.0f;
-			out->warn = false;
-			RageDisplay(st, now, !s.isPlayer, &out->rageState, &out->rageFrac);
-		}
-		Unlock();
 		return true;
 	}
 
@@ -6638,44 +5730,6 @@ namespace
 		return NULL;
 	}
 
-	// Hostil ao jogador segundo o proprio jogo (so estes ganham barra).
-	bool IsHostileActor(Actor * a)
-	{
-		__try
-		{
-			PlayerCharacter * pc = Engine::Player();
-			if(!a || !pc || a == (Actor *)pc) return false;
-			if(a->flags1 & Actor::kFlags_IsPlayerTeammate) return false;
-			return CALL_MEMBER_FN(a, IsHostileToActor)((Actor *)pc);
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-	}
-
-	// Distancia (px) do ator ao centro do ecra; <0 se invalido/fora do ecra.
-	float ScreenDistFromCenter(UInt32 id)
-	{
-		__try
-		{
-			Actor * a = ActorFromFormId(id);
-			if(!a || id == 0x14 || (a->flags1 & Actor::kFlags_IsPlayerTeammate)) return -1.0f;
-			if(Engine::LifeState(a) != 0) return -1.0f;
-			PlayerCharacter * pc = Engine::Player();
-			if(!pc) return -1.0f;
-			if(!IsHostileActor(a)) return -1.0f;
-			{
-				const float ddx = a->pos.x - pc->pos.x, ddy = a->pos.y - pc->pos.y, ddz = a->pos.z - pc->pos.z;
-				const float md = (float)g_cfg.wTargetMaxDist;
-				if(ddx * ddx + ddy * ddy + ddz * ddz > md * md) return -1.0f;
-			}
-			float x, y, z, sx, sy;
-			if(!ReadHeadPos(a, &x, &y, &z) || !ProjectPoint(x, y, z, &sx, &sy)) return -1.0f;
-			if(sx < 0.0f || sx > 1.0f || sy < 0.0f || sy > 1.0f) return -1.0f;
-			const float dx = (sx - 0.5f) * (float)g_cfg.wScreenW, dy = (sy - 0.5f) * (float)g_cfg.wScreenH;
-			return sqrtf(dx * dx + dy * dy);
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { return -1.0f; }
-	}
-
 	// Inimigos que o jogo considera hostis ao jogador neste momento (lista do proprio jogador).
 	int CollectEngineHostiles(UInt32 * ids, int n, int cap)
 	{
@@ -6691,90 +5745,6 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { }
 		return n;
-	}
-
-	UInt32		g_radId = 0;
-	DWORD		g_radTick = 0, g_radSeen = 0;
-	// Inimigo em combate mais perto do centro do ecra, dentro do raio. Calculado no maximo 10 vezes por segundo.
-	UInt32 PickByRadius(DWORD now)
-	{
-		if(g_cfg.wTargetRadius <= 0) return 0;
-		if(now - g_radTick < 100) return g_radId;
-		g_radTick = now;
-		UInt32 ids[256]; int n = 0;
-		Lock();
-		for(std::map<UInt32, DWORD>::iterator it = g_hostile.begin(); it != g_hostile.end() && n < 256; ++it) if(now - it->second < 60000) ids[n++] = it->first;
-		Unlock();
-		n = CollectEngineHostiles(ids, n, 256);
-		UInt32 best = 0; float bestD = (float)g_cfg.wTargetRadius;
-		for(int i = 0; i < n; i++)
-		{
-			const float d = ScreenDistFromCenter(ids[i]);
-			if(d >= 0.0f && d <= bestD) { bestD = d; best = ids[i]; }
-		}
-		g_radId = best;
-		return best;
-	}
-
-	UInt32		g_stickyId = 0;
-	DWORD		g_stickySeen = 0;
-	// Alvo atual: lock-on do Soft Target LE; lock-on do jogo; crosshair; inimigo perto do centro do ecra; e o ultimo alvo durante uns segundos.
-	// how: 3 = Soft Target, 1 = lock-on do jogo, 2 = crosshair, 4 = raio no ecra, 5 = persistente
-	Actor * CurrentTarget(int * how)
-	{
-		__try
-		{
-			*how = 0;
-			PlayerCharacter * pc = Engine::Player();
-			if(!pc) return NULL;
-			const DWORD now = GetTickCount();
-			Actor * t = ActorFromFormId(SoftTargetId());
-			if(t && Engine::LifeState(t) == 0 && IsHostileActor(t)) *how = 3;
-			else
-			{
-				t = ActorFromHandle(pc->targetHandle);
-				if(t && !IsHostileActor(t)) t = NULL;
-				if(t) *how = 1;
-				else
-				{
-					CrosshairRefHandleHolder * ch = CrosshairRefHandleHolder::GetSingleton();
-					if(ch) t = ActorFromHandle(ch->CrosshairRefHandle());
-					if(t && !IsHostileActor(t)) t = NULL;
-					if(t) *how = 2;
-					else
-					{
-						t = ActorFromFormId(PickByRadius(now));
-						if(t) *how = 4;
-					}
-				}
-			}
-			if(t && t->formID != 0x14)
-			{
-				g_stickyId = t->formID; g_stickySeen = now;
-				return t;
-			}
-			if(g_stickyId && g_cfg.wTargetStickyMs > 0 && now - g_stickySeen < (DWORD)g_cfg.wTargetStickyMs)
-			{
-				t = ActorFromFormId(g_stickyId);
-				if(t && Engine::LifeState(t) == 0) { *how = 5; return t; }
-			}
-			return NULL;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return NULL;
-		}
-	}
-
-	DWORD g_wActiveUntil = 0;
-
-	void PutNum(GFxValue * o, const char * name, double v)
-	{
-		GFxValue x; x.SetNumber(v); o->SetMember(name, &x);
-	}
-	void PutBool(GFxValue * o, const char * name, bool v)
-	{
-		GFxValue x; x.SetBool(v); o->SetMember(name, &x);
 	}
 
 	// v0.29.12: estamina sem Papyrus a cada ciclo: a DLL decide a regeneracao e o fim da exaustao; so envia um evento quando o valor muda.
@@ -6818,7 +5788,6 @@ namespace
 			LARGE_INTEGER pq0 = {}, pq1 = {}, pqf = {};
 			if(g_cfg.diag) QueryPerformanceCounter(&pq0);
 			TickRegen(now);
-			TickSupreme(now);
 			TickLockJobs(now);
 			TickBlockResend(now);
 			TickNpcSwings(now);
@@ -6828,7 +5797,7 @@ namespace
 			TickParryCap(now);
 			TickBlockReact(now);
 			TickPerilous(now);
-			InpaCtlTick(now);
+			ModStateTick();
 			TickFleeWatch(now);
 			if(g_cfg.diag)
 			{
@@ -6967,133 +5936,6 @@ namespace
 		if(ok) { g_frameHooked = 1; _MESSAGE("frame hook: player update slot %08X chained to %p (the mod cycle runs here, independent of the HUD)", (unsigned)(UInt32)slot, previous); }
 		else { g_origPlayerUpdate = NULL; _MESSAGE("frame hook: could not install - the mod cycle will NOT run"); }
 	}
-
-	void FillHudData(GFxValue * o)
-	{
-		const DWORD now = GetTickCount();
-		const bool ready = ModOn() && g_cfg.wEnabled && g_dataLoaded && Engine::Player() && !AnyMenuOpen() && (LONG)(now - g_settleUntil) >= 0;
-		PutBool(o, "ready", ready);
-		if(!ready) return;
-
-		BarInfo pi = { 1.0f, 0, 1.0f, false, 0.0f };
-		bool pOn = false;
-		if(g_cfg.wPlayer && BarForActor((Actor *)Engine::Player(), &pi))
-		{
-			if(pi.posture > 0.005f || pi.rageState != 0) g_wActiveUntil = now + 4000;
-			pOn = g_cfg.wPlayerAlways || now < g_wActiveUntil;
-		}
-		PutBool(o, "pOn", pOn);
-		{
-			Actor * pa = (Actor *)Engine::Player();
-			PutNum(o, "lifeUnl", LivesUnlocked(pa));
-			PutNum(o, "lifeAvail", LivesAvailable(pa));
-			PutBool(o, "supOn", g_cfg.supEnabled && g_cfg.rageEnabled);
-			PutNum(o, "supState", now < g_supUntil ? 2 : (now < g_supReadyAt ? 1 : 0));
-			PutBool(o, "iconsOn", g_cfg.iconsAlways || pOn);
-		}
-		PutNum(o, "sw", g_cfg.wScreenW); PutNum(o, "sh", g_cfg.wScreenH); PutNum(o, "style", g_cfg.wStyle);
-		PutNum(o, "pAH", g_cfg.wPosH); PutNum(o, "pAV", g_cfg.wPosV); PutNum(o, "pSX", g_cfg.wShiftX); PutNum(o, "pSY", g_cfg.wShiftY);
-		PutNum(o, "tAH", g_cfg.wTPosH); PutNum(o, "tAV", g_cfg.wTPosV); PutNum(o, "tSX", g_cfg.wTShiftX); PutNum(o, "tSY", g_cfg.wTShiftY);
-		PutNum(o, "pW", g_cfg.wPW); PutNum(o, "pH", g_cfg.wPH);
-		PutNum(o, "pPosture", pi.posture); PutNum(o, "pRageState", pi.rageState); PutNum(o, "pRageFrac", pi.rageFrac);
-
-		BarInfo ti = { 1.0f, 0, 1.0f, false, 0.0f };
-		bool tOn = false;
-		if(g_cfg.wTarget)
-		{
-			int how = 0;
-			Actor * t = CurrentTarget(&how);
-			if(t && (UInt32)t->formID != 0x14) tOn = BarForActor(t, &ti);
-			static UInt32 lastId = 0xFFFFFFFF; static int logged = 0;
-			const UInt32 nowId = (t && tOn) ? (UInt32)t->formID : 0;
-			if(nowId != lastId)
-			{
-				lastId = nowId;
-				if(logged < 40) { logged++; _MESSAGE("hud widget: target %08X (%s)", nowId, nowId ? (how == 3 ? "soft target" : (how == 1 ? "lock-on" : (how == 2 ? "crosshair" : (how == 4 ? "screen radius" : "sticky")))) : "none"); }
-			}
-		}
-		PutBool(o, "tOn", tOn);
-		{
-			Actor * ta = NULL; int hw2 = 0;
-			if(tOn) ta = CurrentTarget(&hw2);
-			int bu = 0, bl = 0;
-			if(ta && IsBossActor(ta)) { bu = 1; bl = 1; Lock(); StateMap::iterator ib = g_states.find(ta->formID); if(ib != g_states.end() && ib->second.bossUsed) bl = 0; Unlock(); }
-			PutNum(o, "tLifeUnl", bu); PutNum(o, "tLifeAvail", bl);
-		}
-		PutNum(o, "tPosture", ti.posture); PutNum(o, "tRageState", ti.rageState); PutNum(o, "tRageFrac", ti.rageFrac);
-		PutNum(o, "tAnchor", g_cfg.wAnchor ? 1 : 0);
-		PutNum(o, "tOffX", g_cfg.wTOffX); PutNum(o, "tOffY", g_cfg.wTOffY);
-		PutNum(o, "tW", g_cfg.wTW); PutNum(o, "tH", g_cfg.wTH);
-		
-		PutNum(o, "iconMode", g_cfg.wIcon);
-	}
-
-	class GetBarsHandler : public GFxFunctionHandler
-	{
-	public:
-		virtual void Invoke(Args * args)
-		{
-			if(!args || args->numArgs < 1 || !args->args || !args->args[0].IsObject()) return;
-			FillHudData(&args->args[0]);
-		}
-	};
-
-	bool RegisterHudScaleform(GFxMovieView * view, GFxValue * root)
-	{
-		RegisterFunction<GetBarsHandler>(root, view, "GetBars");
-		return true;
-	}
-
-	// Funcao interna com objetos (GFxValue tem destrutor): sem __try aqui.
-	bool LoadHudInner(GFxMovieView * v)
-	{
-		GFxValue c;
-		if(v->GetVariable(&c, "_root.NahIDWinContainer") && c.GetType() != GFxValue::kType_Undefined) return true;	// ja carregado
-		v->Invoke("_root.createEmptyMovieClip", NULL, "%s%d", "NahIDWinContainer", 9400);
-		v->Invoke("_root.NahIDWinContainer.loadMovie", NULL, "%s", "NahIDWinHUD.swf");
-		return true;
-	}
-
-	bool InvokeLoadHud(GFxMovieView * v)
-	{
-		__try
-		{
-			return LoadHudInner(v);
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			return false;
-		}
-	}
-
-	class HudMenuSink : public BSTEventSink<MenuOpenCloseEvent>
-	{
-	public:
-		virtual EventResult ReceiveEvent(MenuOpenCloseEvent * evn, EventDispatcher<MenuOpenCloseEvent> * dispatcher)
-		{
-			if(evn && evn->opening && g_cfg.wEnabled && evn->menuName.data && strcmp(evn->menuName.data, "HUD Menu") == 0)
-			{
-				GFxMovieView * v = GetHudView();
-				if(v)
-				{
-					const bool ok = InvokeLoadHud(v);
-					_MESSAGE("hud widget: NahIDWinHUD.swf load requested (%s)", ok ? "ok" : "FAILED");
-				}
-				else _MESSAGE("hud widget: HUD Menu opened but its view is not available - own bars not loaded (the mod cycle does not depend on them)");
-			}
-			return kEvent_Continue;
-		}
-	};
-	HudMenuSink g_hudMenuSink;
-
-	void InstallHudSink()
-	{
-		MenuManager * mm = MenuManager::GetSingleton();
-		if(!mm) { _MESSAGE("hud widget: MenuManager not available"); return; }
-		mm->MenuOpenCloseEventDispatcher()->AddEventSink(&g_hudMenuSink);
-		_MESSAGE("hud widget: HUD Menu listener registered");
-	}
-
 	// ------------------------------------------------------------------ mensagens do SKSE
 	void OnMessage(SKSEMessagingInterface::Message * message)
 	{
@@ -7110,12 +5952,11 @@ namespace
 				if(g_inputEventDispatcher && *g_inputEventDispatcher)
 				{
 					(*g_inputEventDispatcher)->AddEventSink(&g_inputSink);
-					_MESSAGE("input receiver registered (parry on the block button, rage on key %d)", g_cfg.rageKey);
+					_MESSAGE("input receiver registered (parry on the block button, execute key)");
 				}
-				else _MESSAGE("WARNING: the input dispatcher is not available - no parry and no rage key");
+				else _MESSAGE("WARNING: the input dispatcher is not available - no parry and no execute key");
 				g_dataLoaded = true;
 				BuildWeaponTable();
-				InstallHudSink();
 				InstallHealthHook();
 				InstallHitHook();
 				InstallFrameHook();
@@ -7181,12 +6022,6 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 		_MESSAGE("papyrus interface: registration queued");
 	else
 		_MESSAGE("papyrus interface not available - stagger mode 0 will not be confirmed by the script");
-
-	SKSEScaleformInterface * scaleform = (SKSEScaleformInterface *)skse->QueryInterface(kInterface_Scaleform);
-	if(scaleform && scaleform->Register("NahIDWinHUD", RegisterHudScaleform))
-		_MESSAGE("scaleform interface: NahIDWinHUD registered");
-	else
-		_MESSAGE("scaleform interface not available - own HUD disabled");
 
 	_MESSAGE("running");
 	return true;

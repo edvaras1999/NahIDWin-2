@@ -32,10 +32,6 @@ GlobalVariable Property zzzSekiro_dragon_staminaX Auto
 GlobalVariable Property zzzSekiro_protect_friend Auto
 GlobalVariable Property zzzSekiro_ally_dont_stamina_dmg Auto
 GlobalVariable Property zzzSekiro_ally_cant_stagger Auto
-GlobalVariable Property zzzSekiro_all_difficulty Auto
-GlobalVariable Property zzzSekiro_player_difficulty_taken Auto
-GlobalVariable Property zzzSekiro_npc_difficulty Auto
-GlobalVariable Property zzzSekiro_npc_difficulty_taken Auto
 GlobalVariable Property zzzSekiro_resurrection Auto
 GlobalVariable Property zzzSekiro_posture_dmg_mult Auto
 GlobalVariable Property zzzSekiro_posture_dmg_mult_player Auto
@@ -90,49 +86,19 @@ int sFlag = 0
 ; 1 parrytimer 2 staminaRecovery 3 parry_ward 4 arrow 5 ward 6 blockdamage0 7 resist_poison 8 alert 9 npc_arrow 10 npc_magic 11 npc_fist
 ; 12 frost 13 npc_magic_stagger 14 perilous 15 dragon 16 protect_friend 17 ally_stamina 18 ally_stagger 19 killmove 20 killmove_sneak
 ; 21 sneak_mult 22 powercost 23 sprint_base 24 sprint_mult 25 combat_regen 26 regen_delay 27 max_res 28 armor_res 29 shield 30 weapon
-; 31 player_difficulty_on 32 player_taken 33 npc_difficulty_on 34 npc_taken
 
 int Function GetVersion()
-	return 38
+	return 39
 EndFunction
 
 ; Bloquear flechas/magia e resistir veneno vem do .ini ([Inpa] BlockArrow, BlockMagic, ResistPoison); ligados por omissao.
 ; A mudanca de dificuldade vem desligada na primeira vez.
-Function ApplyIniGlobal(int gid, string key)
-	GlobalVariable g = GetG(gid)
-	if g
-		float v = NahIDWinNative.IniGetF("Inpa", key, 1.0)
-		if (g.GetValue() > 0.5) != (v > 0.5)
-			g.SetValue(v)
-			GlobalChanged(gid, v)
-		endif
-	endif
-EndFunction
 
-Function ApplyIniGlobals()
-	ApplyIniGlobal(4, "BlockArrow")
-	ApplyIniGlobal(5, "BlockMagic")
-	ApplyIniGlobal(7, "ResistPoison")
-	ApplyParryGlobal()
-	if NahIDWinNative.IniGetF("Menu", "DifficultyInit", 0.0) < 0.5
-		NahIDWinNative.IniSetF("Menu", "DifficultyInit", 1.0)
-		if GetG(31) && GVal(31) > 0.5
-			GetG(31).SetValue(0.0)
-			GlobalChanged(31, 0.0)
-		endif
-		if GetG(33) && GVal(33) > 0.5
-			GetG(33).SetValue(0.0)
-			GlobalChanged(33, 0.0)
-		endif
-	endif
-EndFunction
 
 Event OnGameReload()
 	parent.OnGameReload()
 	RegisterForModEvent("NahIDWin_RepairDone", "OnRepairDone")
-	ApplyIniGlobals()
 	ApplyOwner()
-	ApplyAllTabs()
 EndEvent
 
 Event OnVersionUpdate(int a_version)
@@ -147,9 +113,7 @@ EndEvent
 Event OnConfigInit()
 	RegisterForModEvent("NahIDWin_RepairDone", "OnRepairDone")
 	SetupPages()
-	ApplyIniGlobals()
 	ApplyOwner()
-	ApplyAllTabs()
 EndEvent
 
 Function SetupPages()
@@ -180,12 +144,7 @@ string Function Orange(string t)
 EndFunction
 
 bool Function ModOn()
-	if NahIDWinNative.IniGetF("Inpa", "Mode", 1.0) < 0.5
-		; the DLL owns block/parry: Inpa's master switch is off on purpose, so only our own switch counts
-		return NahIDWinNative.IniGetF("General", "Enabled", 1.0) > 0.5
-	endif
-	; v0.28.0: o menu e a DLL leem a mesma coisa (o global do save): o que o menu mostra e o que o mod faz
-	return NahIDWinNative.ModActive()
+	return NahIDWinNative.IniGetF("Interruptores", "Mod", 1.0) > 0.5
 EndFunction
 
 GlobalVariable Function GetG(int gid)
@@ -249,14 +208,6 @@ GlobalVariable Function GetG(int gid)
 		return BLOCK_SHIELD_SLIDER_global
 	elseif gid == 30
 		return BLOCK_WEAPON_SLIDER_global
-	elseif gid == 31
-		return zzzSekiro_all_difficulty
-	elseif gid == 32
-		return zzzSekiro_player_difficulty_taken
-	elseif gid == 33
-		return zzzSekiro_npc_difficulty
-	elseif gid == 34
-		return zzzSekiro_npc_difficulty_taken
 	endif
 	return None
 EndFunction
@@ -309,7 +260,7 @@ float Function GStep(int gid)
 		return 0.01
 	elseif gid == 15 || gid == 22 || gid == 26
 		return 0.1
-	elseif gid == 21 || gid == 32 || gid == 34
+	elseif gid == 21
 		return 5.0
 	endif
 	return 1.0
@@ -344,10 +295,6 @@ float Function GDef(int gid)
 		return 0.75
 	elseif gid == 30
 		return 0.66
-	elseif gid == 32
-		return 100.0
-	elseif gid == 34
-		return 35.0
 	endif
 	return 0.0
 EndFunction
@@ -355,7 +302,7 @@ EndFunction
 string Function GFmt(int gid)
 	if gid == 1
 		return "{2}sec"
-	elseif gid == 2 || gid == 14 || gid == 27 || gid == 28 || gid == 32 || gid == 34
+	elseif gid == 2 || gid == 14 || gid == 27 || gid == 28
 		return "{0}%"
 	elseif gid == 15
 		return "{1}x"
@@ -407,73 +354,12 @@ Function Strip(Spell s)
 	endif
 EndFunction
 
-Function SetDifficultyPlayer(float pct)
-	float f = pct / 100.0
-	Game.SetGameSettingFloat("fDiffMultHPToPCVE", f)
-	Game.SetGameSettingFloat("fDiffMultHPToPCE", f)
-	Game.SetGameSettingFloat("fDiffMultHPToPCN", f)
-	Game.SetGameSettingFloat("fDiffMultHPToPCH", f)
-	Game.SetGameSettingFloat("fDiffMultHPToPCVH", f)
-	Game.SetGameSettingFloat("fDiffMultHPToPCL", f)
-EndFunction
-
-Function SetDifficultyNPC(float pct)
-	float f = pct / 100.0
-	Game.SetGameSettingFloat("fDiffMultHPByPCVE", f)
-	Game.SetGameSettingFloat("fDiffMultHPByPCE", f)
-	Game.SetGameSettingFloat("fDiffMultHPByPCN", f)
-	Game.SetGameSettingFloat("fDiffMultHPByPCH", f)
-	Game.SetGameSettingFloat("fDiffMultHPByPCVH", f)
-	Game.SetGameSettingFloat("fDiffMultHPByPCL", f)
-EndFunction
-
-Function RestoreDifficultyPlayer()
-	Game.SetGameSettingFloat("fDiffMultHPToPCVE", 0.5)
-	Game.SetGameSettingFloat("fDiffMultHPToPCE", 0.75)
-	Game.SetGameSettingFloat("fDiffMultHPToPCN", 1.0)
-	Game.SetGameSettingFloat("fDiffMultHPToPCH", 1.5)
-	Game.SetGameSettingFloat("fDiffMultHPToPCVH", 2.0)
-	Game.SetGameSettingFloat("fDiffMultHPToPCL", 3.0)
-EndFunction
-
-Function RestoreDifficultyNPC()
-	Game.SetGameSettingFloat("fDiffMultHPByPCVE", 2.0)
-	Game.SetGameSettingFloat("fDiffMultHPByPCE", 1.5)
-	Game.SetGameSettingFloat("fDiffMultHPByPCN", 1.0)
-	Game.SetGameSettingFloat("fDiffMultHPByPCH", 0.75)
-	Game.SetGameSettingFloat("fDiffMultHPByPCVH", 0.5)
-	Game.SetGameSettingFloat("fDiffMultHPByPCL", 0.25)
-EndFunction
-
 ; Liga ou desliga o Inpa e o NahIDWin em conjunto.
 Function SetModOn(bool a_on)
-	if NahIDWinNative.IniGetF("Inpa", "Mode", 1.0) < 0.5 && NahIDWinNative.IniGetF("Menu", "OwnerStripped", 0.0) > 0.5
-		; the DLL owns block/parry: Inpa stays off, only our own switch changes
-		if a_on
-			NahIDWinNative.IniSetF("General", "Enabled", 1.0)
-		else
-			NahIDWinNative.IniSetF("General", "Enabled", 0.0)
-		endif
-		return
-	endif
 	if a_on
-		zzzSekiro_MCM_turn.SetValue(1.0)
-		; sem "regenerar estamina a bloquear" e sem ressurreicao (removidos do mod)
-		zzzSekiro_postureregen.SetValue(0.0)
-		zzzSekiro_resurrection.SetValue(0.0)
-		Strip(zzzSekiro_regen_blocking_spell)
-		Strip(zzzSekiro_zzResurrection_spell)
-		Strip(zzzSekiro_cloak_spell)
-		Refresh(zzzSekiro_player_main_spell)
-		Refresh(zzzSekiro_player_main2_spell)
-		Refresh(zzzSekiro_player_main3_spell)
-		Refresh(zzzSekiro_player_parrytimer_spell)
-		Refresh(zzzSekiro_player_parry_spell)
-		Refresh(zzzSekiro_player_parry2_spell)
-		Refresh(zzzSekiro_player_parry3_spell)
+		NahIDWinNative.IniSetF("Interruptores", "Mod", 1.0)
 	else
-		zzzSekiro_MCM_turn.SetValue(0.0)
-		StripInpaSpells()
+		NahIDWinNative.IniSetF("Interruptores", "Mod", 0.0)
 	endif
 EndFunction
 
@@ -494,21 +380,11 @@ EndFunction
 ; v0.26.2 (experimental): [Inpa] Mode=0 in the .ini = the DLL owns block/parry. Inpa's player spells and master switch are turned off here;
 ; Mode=1 (default) leaves Inpa exactly as before (and restores it if it was turned off by Mode=0).
 Function ApplyOwner()
-	bool dllOwns = NahIDWinNative.IniGetF("Inpa", "Mode", 1.0) < 0.5
-	bool stripped = NahIDWinNative.IniGetF("Menu", "OwnerStripped", 0.0) > 0.5
-	if dllOwns
-		if !stripped
-			NahIDWinNative.IniSetF("Menu", "OwnerStripped", 1.0)
-		endif
-		if zzzSekiro_MCM_turn.GetValue() > 0.5 || !stripped
-			zzzSekiro_MCM_turn.SetValue(0.0)
-			StripInpaSpells()
-		endif
-	elseif stripped
-		NahIDWinNative.IniSetF("Menu", "OwnerStripped", 0.0)
-		if NahIDWinNative.IniGetF("General", "Enabled", 1.0) > 0.5
-			SetModOn(true)
-		endif
+	; o Inpa deixou de existir: tira uma vez os feiticos dele dos saves antigos
+	if NahIDWinNative.IniGetF("Menu", "OwnerStripped", 0.0) < 0.5
+		NahIDWinNative.IniSetF("Menu", "OwnerStripped", 1.0)
+		zzzSekiro_MCM_turn.SetValue(0.0)
+		StripInpaSpells()
 	endif
 EndFunction
 
@@ -536,22 +412,6 @@ Function GlobalChanged(int gid, float v)
 			NahIDWinNative.IniSetF("Stamina", "RegenDelayMax", v)
 		endif
 		Refresh(zzzSekiro_player_main_spell)
-	elseif gid == 31
-		if v > 0.5
-			SetDifficultyPlayer(GVal(32))
-		else
-			RestoreDifficultyPlayer()
-		endif
-	elseif gid == 32
-		SetDifficultyPlayer(v)
-	elseif gid == 33
-		if v > 0.5
-			SetDifficultyNPC(GVal(34))
-		else
-			RestoreDifficultyNPC()
-		endif
-	elseif gid == 34
-		SetDifficultyNPC(v)
 	endif
 EndFunction
 
@@ -621,7 +481,7 @@ Function BuildTable(int tab)
 	AddSetting(5, 0, "NpcStamina", "CreatureRegenPauseMs", "Criaturas e gigantes: pausa da regeneracao (ms)", "Creatures and giants: regen pause (ms)", "Depois de atacar ou bloquear, a estamina deles nao regenera durante este tempo. 0 = regeneracao normal. Humanos nao sao afetados.", "After attacking or blocking their stamina does not regenerate for this long. 0 = normal regen. Humans are not affected.", 0.0, 5000.0, 100.0, 1500.0)
 	AddSetting(5, 0, "NpcStamina", "CreatureRegenPercent", "Criaturas e gigantes: regeneracao depois da pausa (%/s)", "Creatures and giants: regen after the pause (%/s)", "Depois da pausa regeneram so esta percentagem da estamina maxima por segundo (a DLL segura o motor). 0 = nao regeneram em combate.", "After the pause they regenerate only this percent of max stamina per second (the DLL holds the engine back). 0 = no regen during combat.", 0.0, 50.0, 0.5, 5.0)
 	AddSetting(1, 0, "Damage", "BlockedMult", "Poise gasto ao bloquear (x)", "Poise spent when blocking (x)", "Fracao do dano de poise que um golpe bloqueado causa.", "Fraction of poise damage a blocked hit causes.", 0.0, 1.0, 0.01, 0.15)
-	AddSetting(2, 1, "Posture", "Enabled", "Postura ligada", "Posture enabled", "Liga a barra de postura (separada da estamina). Quando enche: BleedOut.", "Enables the posture bar (separate from stamina). When it fills: BleedOut.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(2, 1, "Interruptores", "Posture", "Postura ligada", "Posture enabled", "Liga a barra de postura (separada da estamina). Quando enche: BleedOut.", "Enables the posture bar (separate from stamina). When it fills: BleedOut.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(2, 0, "Posture", "Difficulty", "DIFICULDADE da postura", "Posture DIFFICULTY", "1.0 normal. 2.0 = a postura aguenta o dobro. 0.5 = quebra com metade.", "1.0 normal. 2.0 = posture lasts twice as long. 0.5 = breaks with half.", 0.2, 10.0, 0.1, 1.0)
 	AddSetting(2, 0, "Posture", "ScalePlayer", "Postura - jogador (escala)", "Posture - player (scale)", "Tamanho da barra de postura do jogador.", "Size of the player's posture bar.", 1.0, 20.0, 0.5, 5.0)
 	AddSetting(2, 0, "Posture", "ScaleNPC", "Postura - NPCs (escala)", "Posture - NPCs (scale)", "Tamanho da barra de postura dos NPCs.", "Size of the NPCs' posture bar.", 1.0, 20.0, 0.5, 5.0)
@@ -632,27 +492,7 @@ Function BuildTable(int tab)
 	AddSetting(2, 0, "Posture", "BleedOutSeconds", "Duracao do BleedOut (s)", "BleedOut duration (s)", "Tempo ajoelhado quando a postura quebra.", "Time kneeling when posture breaks.", 1.0, 15.0, 0.5, 4.0)
 	AddSetting(2, 1, "Posture", "PlayerBleedReaction", "Postura quebrada do jogador: ajoelha", "Player posture break: kneel", "Ligado = quando a postura do jogador quebra, ele ajoelha (BleedOut) sem controlo durante o tempo do BleedOut. Desligado = so o stagger grande.", "On = when the player posture breaks, the player kneels (BleedOut) without control for the BleedOut time. Off = large stagger only.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(2, 0, "Posture", "BleedOutImmuneSeconds", "Imunidade apos BleedOut (s)", "Immunity after BleedOut (s)", "Tempo sem poder voltar a quebrar depois de levantar.", "Time you cannot break again after getting up.", 0.0, 15.0, 0.5, 5.0)
-	AddSetting(3, 1, "Rage", "Enabled", "Furia ligada", "Rage enabled", "Imunidade temporaria em troca de vida ou estamina.", "Temporary stagger immunity and damage reduction at a cost.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(3, 0, "Rage", "Key", "Tecla da furia (codigo)", "Rage key (code)", "Codigo DirectInput. 34 = G, 19 = R, 47 = V, 46 = C.", "DirectInput code. 34 = G, 19 = R, 47 = V, 46 = C.", 1.0, 255.0, 1.0, 34.0)
-	AddSetting(3, 0, "Rage", "DurationSeconds", "Duracao da furia (s)", "Rage duration (s)", "Tempo de imunidade.", "How long rage lasts.", 1.0, 20.0, 0.5, 5.0)
-	AddSetting(3, 0, "Rage", "CooldownSeconds", "Recarga da furia (s)", "Rage cooldown (s)", "Tempo ate poderes usar outra vez.", "Time until you can use it again.", 5.0, 180.0, 5.0, 30.0)
-	AddSetting(3, 0, "Rage", "CostType", "Custo: 0 vida, 1 estamina", "Cost: 0 health, 1 stamina", "Com o que pagas a furia.", "What you pay the rage with.", 0.0, 1.0, 1.0, 0.0)
-	AddSetting(3, 0, "Rage", "LifeCostPercent", "Custo da furia (% da vida)", "Rage cost (% of health)", "Percentagem da vida maxima que a furia custa. Nunca te mata.", "Percent of max health rage costs. Never kills you.", 10.0, 30.0, 1.0, 20.0)
-	AddSetting(3, 0, "Rage", "ExtraReduction", "Reducao extra de dano - jogador (%)", "Extra damage reduction - player (%)", "Reduz o dano que ainda chega a vida (bloqueado ou nao), por cima de toda a resistencia.", "Cuts the damage that still reaches health (blocked or not), on top of all resistance.", 25.0, 50.0, 1.0, 40.0)
-	AddSetting(3, 0, "Rage", "DamageBonus", "Aumento de dano - jogador (%)", "Damage bonus - player (%)", "Aumenta o dano final das tuas armas e magias durante a furia.", "Raises the final damage of your weapons and spells during rage.", 10.0, 30.0, 1.0, 20.0)
-	AddSetting(3, 1, "Rage", "StaggerImmune", "Imunidade a stagger durante a furia", "Stagger immunity during rage", "Jogador e NPCs nao sao travados enquanto a furia durar.", "Player and NPCs are not staggered while rage lasts.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(3, 0, "Rage", "NPCExtraReduction", "Reducao extra de dano - NPC (%)", "Extra damage reduction - NPC (%)", "Igual, para os NPCs.", "Same, for NPCs.", 25.0, 50.0, 1.0, 30.0)
-	AddSetting(3, 0, "Rage", "NPCDamageBonus", "Aumento de dano - NPC (%)", "Damage bonus - NPC (%)", "Aumenta o dano final dos NPCs em furia.", "Raises the final damage of NPCs in rage.", 10.0, 30.0, 1.0, 10.0)
-	AddSetting(3, 1, "Rage", "ZeroStamina", "Furia sem custo de estamina", "Zero stamina cost in rage", "Durante a furia os golpes nao gastam estamina (so vida).", "During rage your swings cost no stamina (only health).", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(3, 0, "Rage", "NPCVisual", "Visual da furia dos NPCs", "NPC rage visual", "0 = nenhum, 1 = brilho, 2 = simbolo vermelho, 3 = os dois.", "0 = none, 1 = glow, 2 = red symbol, 3 = both.", 0.0, 3.0, 1.0, 1.0)
-	AddSetting(3, 0, "Rage", "PlayerVisual", "Visual da furia do jogador", "Player rage visual", "0 = nenhum, 1 = brilho, 2 = simbolo vermelho, 3 = os dois.", "0 = none, 1 = glow, 2 = red symbol, 3 = both.", 0.0, 3.0, 1.0, 1.0)
-	AddSetting(3, 1, "Rage", "NPCs", "NPCs usam furia", "NPCs use rage", "NPCs ativam a furia sozinhos quando perto de quebrar.", "NPCs trigger rage on their own when close to breaking.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(3, 0, "Rage", "NPCPostureTrigger", "NPC: postura acima de", "NPC: posture above", "O NPC ativa quando a postura passa desta fracao.", "The NPC triggers when posture passes this fraction.", 0.3, 1.0, 0.05, 0.8)
-	AddSetting(3, 0, "Rage", "NPCPoiseTrigger", "NPC: poise abaixo de", "NPC: poise below", "... ou quando o poise desce abaixo desta fracao.", "... or when poise drops below this fraction.", 0.0, 0.6, 0.05, 0.15)
-	AddSetting(3, 0, "Rage", "NPCChancePercent", "NPC: probabilidade (%)", "NPC: chance (%)", "Probabilidade por golpe recebido quando a condicao se cumpre.", "Chance per hit received when the condition is met.", 0.0, 100.0, 5.0, 50.0)
-	AddSetting(3, 0, "Rage", "NPCCooldownSeconds", "NPC: recarga (s)", "NPC: cooldown (s)", "Tempo minimo entre duas furias do mesmo NPC.", "Minimum time between two rages of the same NPC.", 5.0, 180.0, 5.0, 45.0)
-	AddSetting(3, 0, "Rage", "NPCCostPercent", "NPC: custo (%)", "NPC: cost (%)", "0 = gratis para os NPCs.", "0 = free for NPCs.", 0.0, 50.0, 1.0, 0.0)
-	AddSetting(4, 1, "Exhaustion", "Enabled", "Exaustao ligada", "Exhaustion enabled", "Estamina a zero: sem regeneracao por um tempo; quem continua a bater cambaleia (auto-stagger). Sem penalidade de velocidade.", "Stamina at zero: no regeneration for a while; keep swinging and you stumble (auto-stagger). No speed penalty.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(4, 1, "Interruptores", "Exhaustion", "Exaustao ligada", "Exhaustion enabled", "Estamina a zero: sem regeneracao por um tempo; quem continua a bater cambaleia (auto-stagger). Sem penalidade de velocidade.", "Stamina at zero: no regeneration for a while; keep swinging and you stumble (auto-stagger). No speed penalty.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(4, 0, "Exhaustion", "Seconds", "Exaustao: duracao minima (s)", "Exhaustion: minimum duration (s)", "Tempo minimo sem regenerar estamina.", "Minimum time without stamina regeneration.", 1.0, 10.0, 0.5, 2.0)
 	AddSetting(4, 0, "Exhaustion", "BlockedDamageMult", "Exaustao: dano que passa o bloqueio (x)", "Exhaustion: damage through the block (x)", "Exausto, o bloqueio absorve menos: o dano que passa multiplica por isto (1 = sem efeito).", "While exhausted the block absorbs less: damage that gets through is multiplied by this (1 = no effect).", 1.0, 4.0, 0.1, 1.8)
 	AddSetting(4, 0, "Exhaustion", "AttackDamageMult", "Exaustao: dano que o jogador causa (x)", "Exhaustion: damage the player deals (x)", "0.4 = o jogador exausto causa 40% do dano (-60%).", "0.4 = the exhausted player deals 40% damage (-60%).", 0.1, 1.0, 0.05, 0.4)
@@ -665,8 +505,8 @@ Function BuildTable(int tab)
 	AddSetting(4, 1, "Exhaustion", "ReenterOnSwing", "Exaustao: reentrar se continuar a bater", "Exhaustion: re-enter if you keep swinging", "O cooldown nao impede nova exaustao enquanto voce continua a bater.", "The cooldown does not stop a new exhaustion while you keep swinging.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(4, 0, "Exhaustion", "NpcStaminaFloorPercent", "NPC: piso de estamina (%)", "NPC: stamina floor (%)", "O dreno de estamina do mod nao leva o NPC abaixo disto (evita que recuem/fujam). Ao chegar la entra em exaustao. 0 = sem piso.", "The mods stamina drain never takes an NPC below this (stops them retreating/fleeing). At the floor it gets exhausted. 0 = no floor.", 0.0, 60.0, 5.0, 25.0)
 	AddSetting(4, 0, "Exhaustion", "CooldownSeconds", "Recarga da exaustao (s)", "Exhaustion cooldown (s)", "Tempo minimo entre duas exaustoes.", "Minimum time between two exhaustions.", 0.0, 30.0, 1.0, 8.0)
-	AddSetting(4, 1, "Exhaustion", "NPCs", "Exaustao nos NPCs", "Exhaustion on NPCs", "NPCs sem estamina levam stagger pesado.", "NPCs with no stamina get a heavy stagger.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(5, 1, "Stamina", "Enabled", "Custo de estamina por golpe", "Stamina cost per swing", "Liga o custo de estamina por golpe e a influencia da armadura.", "Enables stamina cost per swing and armor influence.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(4, 1, "Interruptores", "ExhaustionNPCs", "Exaustao nos NPCs", "Exhaustion on NPCs", "NPCs sem estamina levam stagger pesado.", "NPCs with no stamina get a heavy stagger.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(5, 1, "Interruptores", "Stamina", "Custo de estamina por golpe", "Stamina cost per swing", "Liga o custo de estamina por golpe e a influencia da armadura.", "Enables stamina cost per swing and armor influence.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(5, 0, "Stamina", "CombatRegenPercent", "Regeneracao em combate (%)", "Combat regeneration (%)", "Velocidade da regeneracao de estamina em combate, em % da normal.", "Stamina regeneration speed in combat, in % of normal.", 50.0, 400.0, 10.0, 150.0)
 	AddSetting(5, 0, "Stamina", "CombatRegenDelayMs", "Pausa depois de bater (ms)", "Pause after attacking (ms)", "Sem regenerar durante este tempo depois de um golpe (so em combate).", "No regeneration for this long after a swing (combat only).", 0.0, 3000.0, 50.0, 600.0)
 	AddSetting(5, 0, "Stamina", "CombatRegenBlockFactor", "Regeneracao a bloquear (x)", "Regeneration while blocking (x)", "Multiplicador da regeneracao enquanto seguras o bloqueio.", "Regeneration multiplier while holding block.", 0.0, 1.0, 0.05, 0.4)
@@ -677,11 +517,7 @@ Function BuildTable(int tab)
 	AddSetting(7, 0, "Stagger", "PlayerImmuneAfterSeconds", "Imunidade do jogador apos stagger (s)", "Player immunity after stagger (s)", "Depois de levares um stagger do jogo, ficas este tempo sem o levar de novo (para bloquear ou esquivar). 0 = desligado. Staggers pesados do mod passam sempre.", "After the game staggers you, you cannot be staggered again for this long (to block or dodge). 0 = off. The mod heavy staggers always go through.", 0.0, 5.0, 0.1, 1.5)
 	AddSetting(7, 1, "Stagger", "Model", "Usar Stagger Lock Behaviour (SLB)", "Use Stagger Lock Behaviour (SLB)", "Ligado: o stagger usa os 4 niveis e a direcao do SLB (magnitude e direcao, sem empurrar). Desligado: o stagger simples do jogo. Precisa do SLB instalado. Gigantes, Draugr, Falmer e wraiths ficam limitados a leve/medio (nao caem).", "On: stagger uses the SLB's 4 levels and direction (magnitude and direction, no push). Off: plain vanilla stagger. Needs SLB installed. Giants, draugr, falmer and wraiths are capped to light/medium (no falls).", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(7, 1, "Stagger", "MediumOnPowerAttack", "Stagger medio em golpe forte", "Medium stagger on power attack", "Golpe forte ou de escudo sem bloquear da stagger medio.", "An unblocked power attack or bash causes a medium stagger.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(7, 1, "Knockback", "Enabled", "Empurrao ligado", "Knockback enabled", "Empurrao no stagger pesado, so em condicoes especificas. Desligado por omissao.", "Knockback on heavy stagger, only in specific conditions. Off by default.", 0.0, 1.0, 1.0, 0.0)
-	AddSetting(7, 0, "Knockback", "Force", "Forca do empurrao", "Knockback force", "0 = sem empurrao.", "0 = no knockback.", 0.0, 5.0, 0.1, 1.0)
-	AddSetting(7, 1, "Knockback", "OnPowerAttack", "Quando golpe forte", "On power attack", "Inclui o carregado e o de corrida.", "Includes charged and sprinting attacks.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(7, 0, "Knockback", "GiantMassMin", "Massa minima de gigante", "Giant minimum mass", "Massa da raca a partir da qual conta como gigante.", "Race mass from which it counts as giant.", 1.0, 10.0, 0.5, 3.0)
-	AddSetting(7, 1, "Knockback", "OnHeavyWeapon", "Quando arma pesada (golpe normal)", "On heavy weapon (normal hit)", "Cuidado: deixa as armas grandes muito fortes.", "Careful: makes big weapons very strong.", 0.0, 1.0, 1.0, 0.0)
+	AddSetting(7, 0, "BigCreatures", "GiantMassMin", "Massa minima de gigante", "Giant minimum mass", "Massa da raca a partir da qual conta como gigante.", "Race mass from which it counts as giant.", 1.0, 10.0, 0.5, 3.0)
 	AddSetting(8, 0, "Stamina", "TypeMult0", "Custo: Punhos (x)", "Cost: Fists (x)", "Multiplicador do custo de estamina para este tipo de arma.", "Stamina cost multiplier for this weapon type.", 0.0, 4.0, 0.1, 0.6)
 	AddSetting(8, 0, "Stamina", "TypeMult1", "Custo: Espada 1 mao (x)", "Cost: 1H Sword (x)", "Multiplicador do custo de estamina para este tipo de arma.", "Stamina cost multiplier for this weapon type.", 0.0, 4.0, 0.1, 1.0)
 	AddSetting(8, 0, "Stamina", "TypeMult2", "Custo: Adaga (x)", "Cost: Dagger (x)", "Multiplicador do custo de estamina para este tipo de arma.", "Stamina cost multiplier for this weapon type.", 0.0, 4.0, 0.1, 0.6)
@@ -693,64 +529,43 @@ Function BuildTable(int tab)
 	AddSetting(8, 0, "Stamina", "TypeMult8", "Custo: Cajado (x)", "Cost: Staff (x)", "Multiplicador do custo de estamina para este tipo de arma.", "Stamina cost multiplier for this weapon type.", 0.0, 4.0, 0.1, 0.6)
 	AddSetting(8, 0, "Stamina", "TypeMult9", "Custo: Feitico (x)", "Cost: Spell (x)", "Multiplicador do custo de estamina para este tipo de arma.", "Stamina cost multiplier for this weapon type.", 0.0, 4.0, 0.1, 0.0)
 	AddSetting(8, 0, "Stamina", "TypeMult10", "Custo: Escudo (x)", "Cost: Shield (x)", "Multiplicador do custo de estamina para este tipo de arma.", "Stamina cost multiplier for this weapon type.", 0.0, 4.0, 0.1, 1.0)
-	AddSetting(10, 0, "TrueHUD", "Bar", "Barra do TrueHUD", "TrueHUD bar", "0 = poise a descer (recomendado), 1 = postura, 2 = risco.", "0 = poise, 1 = posture, 2 = risk (whichever is closest to breaking).", 0.0, 2.0, 1.0, 0.0)
+	AddSetting(10, 0, "Interruptores", "TrueHUD", "Barra do TrueHUD", "TrueHUD bar", "0 = desativado, 1 = postura (a descer), 2 = poise. Desativar exige reiniciar o jogo.", "0 = off, 1 = posture (decreasing), 2 = poise. Turning off needs a game restart.", 0.0, 2.0, 1.0, 1.0)
 	AddSetting(10, 0, "TrueHUD", "PoiseWarnFraction", "Aviso de poise baixo (fracao)", "Low poise warning (fraction)", "A barra pisca quando o poise desce abaixo disto. 0 = desligado.", "The bar flashes when poise drops below this. 0 = off.", 0.0, 0.8, 0.05, 0.3)
 	AddSetting(10, 1, "TrueHUD", "FlashOnBreak", "Barra pisca ao quebrar", "Bar flashes on break", "", "", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(11, 1, "General", "Player", "Poise e postura no jogador", "Poise and posture on player", "", "", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(11, 1, "General", "NPCs", "Poise e postura nos NPCs", "Poise and posture on NPCs", "", "", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 1, "HUD", "Enabled", "Barras proprias (postura e furia)", "Own bars (posture and rage)", "Mostra a postura e a furia do jogador e do alvo. Precisa do NahIDWinHUD.swf em Data/Interface.", "Shows posture and rage for the player and the target. Needs NahIDWinHUD.swf in Data/Interface.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 1, "HUD", "Player", "Barras do jogador", "Player bars", "", "", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 1, "HUD", "PlayerAlways", "Barras do jogador sempre visiveis", "Player bars always visible", "Desligado = so aparecem em combate ou com a furia ativa.", "Off = only shown in combat or while rage is active.", 0.0, 1.0, 1.0, 0.0)
-	AddSetting(13, 1, "HUD", "Target", "Barras do alvo (mira)", "Target bars (lock-on)", "Mostra por baixo da barra de vida do inimigo que esta na mira.", "Shown under the health bar of the locked-on enemy.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 1, "HUD", "IconsAlways", "Losangos e simbolo sempre visiveis", "Lives and Supreme icons always visible", "Mostra as vidas extra e o Supremo Rage junto as barras, mesmo fora de combate.", "Shows extra lives and Supreme Rage next to the bars, even out of combat.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 1, "HUD", "RageIcon", "Icone da furia ativa", "Active rage icon", "Losango piscante ao lado das barras quando a furia esta ativa.", "Flashing diamond next to the bars while rage is active.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 2, "HUD", "BarStyle", "Estilo das barras", "Bar style", "Plana ou estilo Sekiro (enche dos dois lados para o centro).", "Flat or Sekiro style (fills from both sides toward the center).", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(13, 2, "HUD", "PlayerPosH", "Jogador: posicao horizontal", "Player: horizontal position", "Esquerda, centro ou direita do ecra.", "Left, center or right of the screen.", 0.0, 2.0, 1.0, 0.0)
-	AddSetting(13, 2, "HUD", "PlayerPosV", "Jogador: posicao vertical", "Player: vertical position", "Cima, centro ou baixo do ecra.", "Top, center or bottom of the screen.", 0.0, 2.0, 1.0, 2.0)
-	AddSetting(13, 0, "HUD", "PlayerWidth", "Jogador: largura", "Player: width", "", "", 50.0, 600.0, 5.0, 200.0)
-	AddSetting(13, 2, "HUD", "TargetPosH", "Alvo: posicao horizontal", "Target: horizontal position", "Esquerda, centro ou direita do ecra.", "Left, center or right of the screen.", 0.0, 2.0, 1.0, 1.0)
-	AddSetting(13, 2, "HUD", "TargetPosV", "Alvo: posicao vertical", "Target: vertical position", "Cima, centro ou baixo do ecra.", "Top, center or bottom of the screen.", 0.0, 2.0, 1.0, 0.0)
-	AddSetting(13, 0, "HUD", "TargetWidth", "Alvo: largura (0 = 200)", "Target: width (0 = 200)", "", "", 0.0, 600.0, 5.0, 0.0)
-	AddSetting(13, 1, "HUD", "TargetAnchor", "Alvo: seguir a barra de vida do jogo", "Target: follow the game health bar", "Ligado = por baixo do nome do inimigo (se a barra do jogo estiver visivel).", "On = under the enemy name (if the game bar is visible).", 0.0, 1.0, 1.0, 0.0)
-	AddSetting(13, 0, "HUD", "TargetShiftX", "Alvo: deslocar na horizontal", "Target: shift horizontally", "Move as barras do alvo para os lados (pixels). Usado quando NAO segue a barra de vida do jogo.", "Moves the target bars sideways (pixels). Used when NOT following the game health bar.", -400.0, 400.0, 5.0, 0.0)
-	AddSetting(13, 0, "HUD", "TargetShiftY", "Alvo: deslocar na vertical", "Target: shift vertically", "Altura das barras do alvo (pixels, + desce). Use para afastar da barra de vida dos bosses (Centro + Topo).", "Height of the target bars (pixels, + moves down). Use to clear the boss health bar (Center + Top).", -300.0, 500.0, 5.0, 55.0)
-	AddSetting(13, 0, "HUD", "TargetOffsetX", "Alvo (seguindo a vida): horizontal", "Target (following health): horizontal", "Deslocamento quando segue a barra de vida do jogo.", "Offset when following the game health bar.", -300.0, 300.0, 2.0, 0.0)
-	AddSetting(13, 0, "HUD", "TargetOffsetY", "Alvo (seguindo a vida): vertical", "Target (following health): vertical", "Deslocamento vertical quando segue a barra de vida do jogo.", "Vertical offset when following the game health bar.", -200.0, 300.0, 2.0, 22.0)
-	AddSetting(14, 1, "Lives", "Enabled", "Vidas extra ligadas", "Extra lives enabled", "Quando morreres, usas uma vida extra se tiveres alguma. Enchem ao dormir numa cama.", "When you would die, an extra life is used if you have one. They refill when you sleep in a bed.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(11, 1, "Interruptores", "Player", "Poise e postura no jogador", "Poise and posture on player", "", "", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(11, 1, "Interruptores", "NPCs", "Poise e postura nos NPCs", "Poise and posture on NPCs", "", "", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(11, 0, "Health", "TakenMult", "Dano que o jogador recebe (x)", "Damage the player takes (x)", "1.0 = dano normal do jogo. 0.1 = recebes 10% do dano. Aplicado pela DLL.", "1.0 = normal game damage. 0.1 = you take 10% of the damage. Applied by the DLL.", 0.05, 3.0, 0.05, 1.0)
+	AddSetting(11, 0, "Health", "DealtMult", "Dano que o jogador causa (x)", "Damage the player deals (x)", "1.0 = dano normal do jogo. 0.1 = causas 10% do dano. Aplicado pela DLL.", "1.0 = normal game damage. 0.1 = you deal 10% of the damage. Applied by the DLL.", 0.05, 3.0, 0.05, 1.0)
+	AddSetting(14, 1, "Interruptores", "ExtraLives", "Vidas extra ligadas", "Extra lives enabled", "Quando morreres, usas uma vida extra se tiveres alguma. Enchem ao dormir numa cama.", "When you would die, an extra life is used if you have one. They refill when you sleep in a bed.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(14, 0, "Lives", "Level2", "Nivel da 2a vida", "Level of the 2nd life", "Nivel do jogador para desbloquear a segunda vida.", "Player level to unlock the second life.", 1.0, 81.0, 1.0, 30.0)
 	AddSetting(14, 0, "Lives", "Level3", "Nivel da 3a vida", "Level of the 3rd life", "Nivel do jogador para desbloquear a terceira vida.", "Player level to unlock the third life.", 1.0, 81.0, 1.0, 60.0)
 	AddSetting(14, 0, "Lives", "HealthPercent", "Vida ao voltar (%)", "Health on return (%)", "Percentagem da vida maxima com que voltas.", "Percent of max health you return with.", 10.0, 100.0, 5.0, 50.0)
 	AddSetting(14, 0, "Lives", "GoldLossPercent", "Ouro perdido por morte (%)", "Gold lost per death (%)", "Percentagem do ouro que perdes ao usar uma vida. Sem ouro, nao perdes nada.", "Percent of your gold lost when a life is used. No gold, nothing lost.", 0.0, 50.0, 1.0, 25.0)
 	AddSetting(14, 0, "Lives", "InvulnSeconds", "Invulnerabilidade apos voltar (s)", "Invulnerability after return (s)", "Segundos sem levar dano depois de usares uma vida.", "Seconds without damage after a life is used.", 0.0, 10.0, 0.5, 3.0)
-	AddSetting(16, 1, "Bosses", "Enabled", "Bosses com 2 vidas", "Bosses with 2 lives", "NPC unico de nivel alto: ao gastar a 1a vida cai em bleedout e volta com a vida cheia.", "High-level unique NPC: when the 1st life ends it goes into bleedout and returns with full health.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(16, 1, "Interruptores", "Bosses", "Bosses com 2 vidas", "Bosses with 2 lives", "NPC unico de nivel alto: ao gastar a 1a vida cai em bleedout e volta com a vida cheia.", "High-level unique NPC: when the 1st life ends it goes into bleedout and returns with full health.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(16, 0, "Bosses", "LevelMargin", "Bosses: niveis acima do jogador", "Bosses: levels above player", "Inimigo com este numero de niveis acima do teu (ou mais) vira boss.", "An enemy this many levels above yours (or more) becomes a boss.", 3.0, 20.0, 1.0, 7.0)
 	AddSetting(16, 0, "Bosses", "PoiseMult", "Bosses: poise (x)", "Bosses: poise (x)", "Multiplicador do poise dos bosses.", "Poise multiplier for bosses.", 0.5, 4.0, 0.1, 1.5)
 	AddSetting(16, 0, "Bosses", "PostureMult", "Bosses: postura (x)", "Bosses: posture (x)", "Multiplicador da postura dos bosses.", "Posture multiplier for bosses.", 0.5, 4.0, 0.1, 1.5)
 	AddSetting(16, 0, "BigCreatures", "PoiseMult", "Gigantes/dragoes: poise (x)", "Giants/dragons: poise (x)", "Multiplicador do poise das criaturas grandes (massa alta).", "Poise multiplier for large creatures (high mass).", 0.5, 4.0, 0.1, 1.5)
 	AddSetting(16, 0, "BigCreatures", "RageDurationMult", "Gigantes/dragoes: duracao da furia (x)", "Giants/dragons: rage duration (x)", "Multiplica a duracao da furia das criaturas grandes. Nao aumenta o dano que levam.", "Multiplies rage duration of large creatures. Does not increase damage they take.", 1.0, 3.0, 0.1, 1.5)
 	AddSetting(16, 0, "BigCreatures", "PostureMult", "Gigantes/dragoes: postura (x)", "Giants/dragons: posture (x)", "Multiplicador da postura das criaturas grandes.", "Posture multiplier for large creatures.", 0.5, 4.0, 0.1, 1.5)
-	AddSetting(16, 1, "Perilous", "Enabled", "Ataque perigoso (bosses/gigantes)", "Perilous attack (bosses/giants)", "Aviso (simbolo) e ataque que ignora o bloqueio: esquiva ou faz parry. O parry da muita postura ao atacante.", "Warning (symbol) and an attack that ignores block: dodge or parry. A parry deals big posture damage to the attacker.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(16, 1, "Interruptores", "Perilous", "Ataque perigoso (bosses/gigantes)", "Perilous attack (bosses/giants)", "Aviso (simbolo) e ataque que ignora o bloqueio: esquiva ou faz parry. O parry da muita postura ao atacante.", "Warning (symbol) and an attack that ignores block: dodge or parry. A parry deals big posture damage to the attacker.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(16, 0, "Perilous", "ChancePercent", "Ataque perigoso: chance (%)", "Perilous: chance (%)", "Probabilidade de um ataque de boss/gigante ser perigoso.", "Chance that a boss/giant attack is perilous.", 0.0, 100.0, 5.0, 25.0)
 	AddSetting(16, 0, "Perilous", "ParryPosture", "Ataque perigoso: postura no parry", "Perilous: parry posture", "Postura extra (fracao do maximo) que o atacante leva se fizeres parry.", "Extra posture (fraction of max) the attacker takes if you parry.", 0.1, 1.0, 0.05, 0.5)
-	AddSetting(19, 1, "Magic", "DeflectEnabled", "Deflexao de magia", "Magic deflect", "Depois de um parry numa magia, enquanto seguras o bloqueio a magia e devolvida ao conjurador.", "After parrying a spell, while you hold block the spell is reflected to the caster.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(19, 1, "Interruptores", "Deflect", "Deflexao de magia", "Magic deflect", "Depois de um parry numa magia, enquanto seguras o bloqueio a magia e devolvida ao conjurador.", "After parrying a spell, while you hold block the spell is reflected to the caster.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(19, 0, "Magic", "DotPoiseMult", "Magia continua: poise/postura (x)", "Continuous magic: poise/posture (x)", "Fracao do poise/postura de magia continua (Chamas...). O golpe conta no maximo 1 vez por segundo.", "Fraction of poise/posture from continuous magic (Flames...). Counts at most once per second.", 0.0, 1.0, 0.05, 0.5)
 	AddSetting(20, 1, "Safety", "ControlsWatchdog", "Vigia de controles (log)", "Controls watchdog (log)", "Regista no log quando algum controle do jogador (menu, movimento, etc.) fica bloqueado. Ajuda a achar o mod que impede de salvar.", "Logs when a player control (menu, movement, etc.) gets blocked. Helps find the mod that stops saving.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(20, 1, "Safety", "AutoFix", "Reativar controles presos (automatico)", "Auto re-enable stuck controls", "Se os controles ficarem bloqueados depois do combate (e fora de menus), o mod tenta reativa-los. Pode interferir em cenas de missoes.", "If controls stay blocked after combat (outside menus) the mod tries to re-enable them. May interfere with quest scenes.", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(20, 0, "Performance", "Mode", "Modo de desempenho (0 normal, 1 leve, 2 minimo)", "Performance mode (0 normal, 1 light, 2 minimal)", "Leve: sem log de depuracao, ciclos mais lentos. Minimo: tambem sem as nossas barras no HUD. Reinicie o jogo para aplicar tudo.", "Light: no debug log, slower loops. Minimal: also no own HUD bars. Restart the game to apply everything.", 0.0, 2.0, 1.0, 0.0)
 	AddSetting(25, 2, "Execution", "Style", "Estilo de execucao", "Execution style", "Vanilla/VioLens: o jogo e o VioLens decidem a execucao pela vida do alvo, sem nenhum efeito nem som do mod. Vanilla/VioLens + animacao de script: o mesmo, com a animacao pareada de script feita pela DLL. Kokusen: animacao pareada propria. A tecla E funciona em todos.", "Vanilla/VioLens: the game and VioLens decide the execution from the target's health, with no effect or sound from the mod. Vanilla/VioLens + script animation: the same, with the paired script animation done by the DLL. Kokusen: our own paired animation. The E key works in all of them.", 0.0, 2.0, 1.0, 0.0)
-	AddSetting(25, 1, "Execution", "KeyActivate", "Executar com a tecla Ativar (E)", "Execute with the Activate key (E)", "Ligado: com um alvo de postura quebrada ao pe de ti, premir E executa-o (animacao pareada; script em gigantes). Serve quando o golpe seguinte nao o executou. Sem alvo quebrado, o E funciona como sempre.", "On: with a posture-broken target near you, pressing E executes it (paired animation; script animation on giants). Use it when the next hit did not execute. With no broken target, E works as usual.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(25, 1, "Interruptores", "ExecuteKey", "Executar com a tecla Ativar (E)", "Execute with the Activate key (E)", "Ligado: com um alvo de postura quebrada ao pe de ti, premir E executa-o (animacao pareada; script em gigantes). Serve quando o golpe seguinte nao o executou. Sem alvo quebrado, o E funciona como sempre.", "On: with a posture-broken target near you, pressing E executes it (paired animation; script animation on giants). Use it when the next hit did not execute. With no broken target, E works as usual.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(25, 0, "Execution", "KeyRange", "Alcance da tecla de execucao", "Execute key reach", "Distancia maxima do alvo para a tecla E executar (70 = cerca de 1 metro).", "Maximum distance to the target for the E key to execute (70 = about 1 meter).", 50.0, 600.0, 10.0, 250.0)
 	AddSetting(25, 1, "Execution", "KillBigCreatures", "Executar gigantes/dragoes", "Execute giants/dragons", "Ligado: gigantes, chefes e dragoes tambem levam a execucao letal. Desligado: nao levam execucao letal (so o script, nos modos que o tem).", "On: giants, bosses and dragons also get the lethal execution. Off: no lethal execution for them (script only, in the modes that have it).", 0.0, 1.0, 1.0, 0.0)
 	AddSetting(25, 1, "Execution", "MeleeOnly", "Executar so com golpe corpo a corpo", "Execute only on melee hits", "Flechas e bestas nunca executam.", "Arrows and crossbow bolts never execute.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(25, 0, "Execution", "Chance", "Chance de execucao (%)", "Execution chance (%)", "Chance de executar a cada golpe normal num alvo em bleedout.", "Chance to execute on each normal hit on a bleeding-out target.", 0.0, 100.0, 5.0, 100.0)
 	AddSetting(25, 0, "Execution", "PowerAttackChance", "Chance com ataque de poder (%)", "Power attack chance (%)", "Chance de executar com um ataque de poder.", "Chance to execute with a power attack.", 0.0, 100.0, 5.0, 100.0)
-	AddSetting(15, 1, "Supreme", "Enabled", "Supremo Rage ligado", "Supreme Rage enabled", "Aura de fogo: tudo o que a furia da, mais dano em area. Cooldown muito longo.", "Fire aura: everything rage gives, plus area damage. Very long cooldown.", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(15, 0, "Supreme", "Key", "Tecla do Supremo Rage (codigo)", "Supreme Rage key (code)", "Codigo DirectInput. 35 = H. Prime outra vez para desligar.", "DirectInput code. 35 = H. Press again to turn off.", 1.0, 255.0, 1.0, 35.0)
-	AddSetting(15, 0, "Supreme", "DurationSeconds", "Duracao (s)", "Duration (s)", "", "", 3.0, 30.0, 1.0, 10.0)
-	AddSetting(15, 0, "Supreme", "CooldownSeconds", "Recarga (s)", "Cooldown (s)", "Tempo ate poderes usar outra vez. O jogador tem de saber quando usar.", "Time until it can be used again.", 60.0, 1200.0, 10.0, 500.0)
-	AddSetting(15, 0, "Supreme", "CostPercentPerSecond", "Custo (% da vida por segundo)", "Cost (% of health per second)", "Nunca te mata.", "Never kills you.", 1.0, 3.0, 0.5, 2.0)
 	AddSetting(12, 0, "Resist", "BlockMax", "Bloqueio: teto de dano absorvido", "Block: max damage absorbed", "Fracao maxima do dano que o bloqueio absorve (jogo: 0.80). Com 1.00 e a base do escudo em 1.0, bloqueias o dano todo. Aplicado pela DLL.", "Maximum fraction of damage blocking absorbs (game: 0.80). At 1.00 with shield base 1.0 you block all damage. Applied by the DLL.", 0.5, 1.0, 0.05, 0.8)
-	AddSetting(12, 1, "Block", "DrainEnabled", "Bloqueio gasta estamina do atacante", "Block drains attacker stamina", "Bloqueio normal (sem parry) gasta estamina do atacante. Sem stagger.", "Normal block (no parry) drains the attacker's stamina. No stagger.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(12, 1, "Interruptores", "BlockDrain", "Bloqueio gasta estamina do atacante", "Block drains attacker stamina", "Bloqueio normal (sem parry) gasta estamina do atacante. Sem stagger.", "Normal block (no parry) drains the attacker's stamina. No stagger.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(12, 0, "Block", "AttackerStamina", "Estamina do atacante por golpe", "Attacker stamina per hit", "Estamina que o atacante perde por golpe bloqueado.", "Stamina the attacker loses per blocked hit.", 0.0, 60.0, 1.0, 10.0)
 	; ---- v0.24 rows ----
 	AddSetting(5, 0, "Stamina", "SwingBase", "Custo base por golpe", "Base cost per swing", "Custo fixo de cada golpe, antes do peso.", "Fixed cost of each swing before weight.", 0.0, 20.0, 0.25, 5.0)
@@ -788,13 +603,13 @@ Function BuildTable(int tab)
 	AddSetting(1, 0, "Poise", "ClassMult2", "Poise: armadura leve/media (x)", "Poise: light/medium armor (x)", "Multiplica o poise maximo da armadura leve e media.", "Multiplies max poise of light and medium armor.", 0.5, 5.0, 0.05, 1.5)
 	AddSetting(1, 0, "Poise", "ClassMult3", "Poise: armadura pesada (x)", "Poise: heavy armor (x)", "Multiplica o poise maximo da armadura pesada.", "Multiplies max poise of heavy armor.", 0.5, 5.0, 0.05, 1.35)
 	AddSetting(1, 0, "PoiseRace", "Orc", "Poise: orcs (x)", "Poise: orcs (x)", "Multiplicador extra do poise de orcs (raca com nome Orc/Orsimer). 1.0 = sem bonus.", "Extra poise multiplier for orcs (race named Orc/Orsimer). 1.0 = no bonus.", 1.0, 3.0, 0.05, 1.3)
-	AddSetting(1, 1, "PoiseReduction", "Enabled", "Poise reduz o dano de vida", "Poise reduces health damage", "Quanto mais poise resta, menos dano de vida passa (depende da classe da armadura). Poise ou postura quebrados = sem reducao.", "The more poise is left the less health damage gets through (depends on armor class). Broken poise or posture = no reduction.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(1, 1, "Interruptores", "PoiseReduction", "Poise reduz o dano de vida", "Poise reduces health damage", "Quanto mais poise resta, menos dano de vida passa (depende da classe da armadura). Poise ou postura quebrados = sem reducao.", "The more poise is left the less health damage gets through (depends on armor class). Broken poise or posture = no reduction.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "Class1", "Reducao: roupa (max)", "Reduction: cloth (max)", "Reducao maxima de dano com o poise cheio (0.35 = 35%).", "Maximum damage reduction at full poise (0.35 = 35%).", 0.0, 0.85, 0.05, 0.35)
 	AddSetting(1, 0, "PoiseReduction", "Class2", "Reducao: leve/media (max)", "Reduction: light/medium (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.50)
 	AddSetting(1, 0, "PoiseReduction", "Class3", "Reducao: pesada (max)", "Reduction: heavy (max)", "Reducao maxima de dano com o poise cheio.", "Maximum damage reduction at full poise.", 0.0, 0.85, 0.05, 0.65)
 	AddSetting(1, 0, "PoiseReduction", "NpcScale", "Reducao nos NPCs (x)", "Reduction on NPCs (x)", "Multiplica a reducao nos NPCs. 0 = sem reducao neles.", "Scales the reduction on NPCs. 0 = none for them.", 0.0, 2.0, 0.05, 1.0)
 	AddSetting(1, 0, "PoiseReduction", "PlayerScale", "Reducao no jogador (x)", "Reduction on player (x)", "Multiplica a reducao no jogador. 0 = sem reducao nele.", "Scales the reduction on the player. 0 = none for him.", 0.0, 2.0, 0.05, 1.0)
-	AddSetting(22, 1, "Momentum", "Enabled", "Kocho (combo do jogador)", "Kocho (player combo)", "Cada golpe que acerta dentro da janela sobe um nivel do combo: quanto mais alto, mais dano de poise, de postura e de arma, ate um teto. Perde-se com o tempo ou ao levar stagger.", "Each hit that lands inside the window raises the combo one level: the higher it is, the more poise, posture and weapon damage, up to a cap. Lost with time or when staggered.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(22, 1, "Interruptores", "Kocho", "Kocho (combo do jogador)", "Kocho (player combo)", "Cada golpe que acerta dentro da janela sobe um nivel do combo: quanto mais alto, mais dano de poise, de postura e de arma, ate um teto. Perde-se com o tempo ou ao levar stagger.", "Each hit that lands inside the window raises the combo one level: the higher it is, the more poise, posture and weapon damage, up to a cap. Lost with time or when staggered.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(22, 1, "Momentum", "AllWeapons", "Impeto com todas as armas", "Momentum with all weapons", "Ligado: qualquer arma ganha combo. Desligado: so armas pequenas e punhos.", "On: every weapon gains combo. Off: small weapons and fists only.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(22, 0, "Momentum", "PlayerCap", "Teto do combo - poise e postura (x)", "Combo cap - poise and posture (x)", "Multiplicador maximo do dano de poise/postura no nivel mais alto.", "Maximum poise/posture damage multiplier at the top level.", 1.0, 4.0, 0.1, 2.0)
 	AddSetting(22, 0, "Momentum", "DamagePercent", "Teto do combo - dano da arma (+%)", "Combo cap - weapon damage (+%)", "Dano extra do golpe no nivel mais alto do combo, aplicado no proprio golpe (so nos golpes do jogador que acertam, sem bloqueio). 0 = so poise e postura.", "Extra hit damage at the top combo level, applied to the hit itself (only the player's hits that land, not blocked). 0 = poise and posture only.", 0.0, 100.0, 5.0, 30.0)
@@ -849,14 +664,6 @@ bool Function UsesPreset(int blk)
 	return blk != 10 && blk != 13 && TabOfBlk(blk) >= 1 && TabOfBlk(blk) <= 4
 EndFunction
 
-bool Function TabManual(int tab)
-	return NahIDWinNative.IniGetF("Menu", "Mode" + tab, 0.0) > 0.5
-EndFunction
-
-int Function TabLevel(int tab)
-	return NahIDWinNative.IniGetF("Menu", "Level" + tab, 1.0) as int
-EndFunction
-
 string Function LevelName(int l)
 	if l <= 0
 		return Tr("Easy", "Facil")
@@ -871,19 +678,16 @@ string Function MKey(int i)
 EndFunction
 
 float Function RowVal(int i)
-	float live = NahIDWinNative.IniGetF(sSec[i], sKey[i], sDef[i])
-	if UsesPreset(sBlk[i]) && TabManual(TabOfBlk(sBlk[i]))
-		return NahIDWinNative.IniGetF("Manual", MKey(i), live)
-	endif
-	return live
+	return NahIDWinNative.IniGetF(sSec[i], sKey[i], sDef[i])
 EndFunction
 
 Function SetRow(int i, float v)
 	NahIDWinNative.IniSetF(sSec[i], sKey[i], v)
-	NahIDWinNative.IniSetF("Manual", MKey(i), v)
 EndFunction
 
 int pLvl = 1
+bool pCompare = false
+bool pDiff = false
 Function PV(string sec, string key, float e, float n, float h)
 	float v = n
 	if pLvl <= 0
@@ -891,7 +695,36 @@ Function PV(string sec, string key, float e, float n, float h)
 	elseif pLvl >= 2
 		v = h
 	endif
+	if pCompare
+		if Math.Abs(NahIDWinNative.IniGetF(sec, key, v) - v) > 0.0005
+			pDiff = true
+		endif
+		return
+	endif
 	NahIDWinNative.IniSetF(sec, key, v)
+EndFunction
+
+; nivel do predefinido que bate com o ini atual (0, 1, 2) ou -1 = Personalizado
+int Function MatchLevel(int tab)
+	int l = 0
+	while l <= 2
+		pCompare = true
+		pDiff = false
+		ApplyPreset(tab, l)
+		pCompare = false
+		if !pDiff
+			return l
+		endif
+		l += 1
+	endWhile
+	return -1
+EndFunction
+
+string Function LevelLabel(int l)
+	if l < 0
+		return Tr("Custom", "Personalizado")
+	endif
+	return LevelName(l)
 EndFunction
 
 ; Preset tables: Easy / Normal / Hard. Hard = the values of v0.23.1.
@@ -970,7 +803,6 @@ Function ApplyPreset(int tab, int lvl)
 		PV("Stagger", "PlayerImmuneAfterSeconds", 2.0, 1.75, 1.5)
 		PV("Stagger", "LightCooldownMs", 500.0, 600.0, 700.0)
 		PV("Stagger", "LightCooldownPlayerMs", 2200.0, 1800.0, 1500.0)
-		PV("Knockback", "Force", 0.8, 0.9, 1.0)
 		PV("Magic", "DeflectCostWeapon", 0.5, 0.55, 0.6)
 		PV("Magic", "DeflectCostShield", 0.3, 0.35, 0.4)
 		PV("Magic", "DeflectReturnWeapon", 0.9, 0.8, 0.7)
@@ -985,49 +817,8 @@ Function ApplyPreset(int tab, int lvl)
 	endif
 EndFunction
 
-; manual mode: copy the saved manual values of that tab to the live ini
-Function ApplyManual(int tab)
-	BuildTable(tab)
-	int i = 0
-	while i < count
-		if UsesPreset(sBlk[i])
-			float v = NahIDWinNative.IniGetF("Manual", MKey(i), -9999.0)
-			if v > -9998.0
-				NahIDWinNative.IniSetF(sSec[i], sKey[i], v)
-			endif
-		endif
-		i += 1
-	endWhile
-EndFunction
-
-; Effects are processed when the menu closes.
-Function ApplyAllTabs()
-	int t = 1
-	while t <= 4
-		if TabManual(t)
-			ApplyManual(t)
-		else
-			ApplyPreset(t, TabLevel(t))
-		endif
-		t += 1
-	endWhile
-	ApplyParryGlobal()
-EndFunction
-
-; Inpa's parry script restores BaseStamina x global, so the global must be a FRACTION (0.30), not a percent.
-Function ApplyParryGlobal()
-	GlobalVariable g = GetG(2)
-	if g
-		float pf = NahIDWinNative.IniGetF("Parry", "DefenderStaminaRecoverFraction", 0.30)
-		if Math.Abs(g.GetValue() - pf) > 0.001
-			g.SetValue(pf)
-			GlobalChanged(2, pf)
-		endif
-	endif
-EndFunction
 
 Event OnConfigClose()
-	ApplyAllTabs()
 	SyncResist()
 EndEvent
 
@@ -1290,18 +1081,10 @@ EndEvent
 
 ; mode selector of a tab: returns true when the manual rows must be drawn
 bool Function DrawMode(int tab)
-	bool man = TabManual(tab)
-	Hdr("Mode", "Modo")
-	Track(AddToggleOption(Tr("Manual mode (off = preset)", "Modo manual (desligado = predefinido)"), man, sFlag), 11, tab)
-	int f = sFlag
-	if man
-		f = OPTION_FLAG_DISABLED
-	endif
-	Track(AddMenuOption(Tr("Preset", "Predefinido"), LevelName(TabLevel(tab)), f), 12, tab)
-	if !man
-		AddTextOption(Tr("Values are applied when the menu closes.", "Os valores sao aplicados ao fechar o menu."), "", OPTION_FLAG_DISABLED)
-	endif
-	return man
+	Hdr("Preset", "Predefinido")
+	Track(AddMenuOption(Tr("Preset", "Predefinido"), LevelLabel(MatchLevel(tab)), sFlag), 12, tab)
+	AddTextOption(Tr("Applied when picked. Changing any value shows Custom.", "Aplicado ao escolher. Mudar qualquer valor mostra Personalizado."), "", OPTION_FLAG_DISABLED)
+	return true
 EndFunction
 
 bool repairDone = false
@@ -1355,7 +1138,7 @@ Function DrawPage0()
 	int li = AddToggleOption(Tr("Language: Portugues (BR)", "Idioma: Portugues (BR)"), IsPT(), 0)
 	Track(li, 7, 0)
 	Hdr("Master preset", "Predefinido geral")
-	Track(AddMenuOption(Tr("Apply to all tabs", "Aplicar a todas as abas"), LevelName(NahIDWinNative.IniGetF("Menu", "Master", 1.0) as int), sFlag), 13, 0)
+	Track(AddMenuOption(Tr("Apply to all tabs", "Aplicar a todas as abas"), Tr("choose", "escolher"), sFlag), 13, 0)
 	DrawBlock(21, "Stagger and Parry", "Stagger e Parry")
 	DrawBlock(20, "Behavior, safety & performance", "Behavior, seguranca e desempenho")
 	Track(AddTextOption(Tr("Repair game / prepare to uninstall", "Reparar jogo / Preparar para desinstalar"), Tr("[ Run ]", "[ Executar ]"), 0), 30, 0)
@@ -1364,11 +1147,6 @@ Function DrawPage0()
 	GTog(3, "Magic Reflect", "Refletir Magia")
 	Hdr("Block Setting", "Bloqueio")
 	GTog(6, "Resist Melee Damage", "Resistir Dano Corpo a Corpo")
-	Hdr("Difficulty Game Setting", "Dificuldade (Game Setting)")
-	GTog(31, "Player Difficulty Change", "Mudar Dificuldade do Jogador")
-	GSliD(32, "Player taken damage mult", "Dano que o Jogador Recebe", GVal(31) > 0.5)
-	GTog(33, "NPC Difficulty Change", "Mudar Dificuldade dos NPCs")
-	GSliD(34, "NPC taken damage mult", "Dano que os NPCs Recebem", GVal(33) > 0.5)
 	SetCursorPosition(1)
 	Hdr("Resist Game Setting", "Resistencias (Game Setting)")
 	GSli(27, "Maximum Resistance", "Resistencia Maxima")
@@ -1407,7 +1185,7 @@ Function DrawPage3()
 	if !DrawMode(3)
 		return
 	endif
-	DrawBlock(7, "Stagger and Knockback", "Stagger e Empurrao")
+	DrawBlock(7, "Stagger", "Stagger")
 	DrawBlock(17, "Staggerlock", "Staggerlock")
 	SetCursorPosition(1)
 	DrawBlock(12, "Normal block", "Bloqueio normal")
@@ -1420,8 +1198,6 @@ Function DrawPage5()
 	DrawBlock(14, "Extra Lives", "Vidas extra")
 	DrawBlock(22, "Kocho (combo momentum)", "Kocho (impeto de combo)")
 	SetCursorPosition(1)
-	DrawBlock(3, "Rage", "Furia")
-	DrawBlock(15, "Supreme Rage (fire aura)", "Supremo Rage (aura de fogo)")
 EndFunction
 
 Function DrawPage4()
@@ -1432,7 +1208,6 @@ Function DrawPage4()
 	endif
 	SetCursorPosition(1)
 	DrawBlock(10, "HUD (TrueHUD bar)", "HUD (barra do TrueHUD)")
-	DrawBlock(13, "HUD (own bars)", "HUD (barras proprias)")
 EndFunction
 
 ; ---------------- eventos ----------------
@@ -1446,13 +1221,6 @@ Event OnOptionSelect(int a_option)
 		NahIDWinNative.RequestSwitch(turnOn)	; v0.35.0: a DLL escreve o interruptor e regista o pedido no log
 		SetModOn(turnOn)
 		NahIDWinNative.ModActive()	; v0.30.0: a DLL liga ou desliga tudo agora (nao espera pelo proximo ciclo)
-		ForcePageReset()
-	elseif k == 11
-		float mv = 1.0
-		if TabManual(r)
-			mv = 0.0
-		endif
-		NahIDWinNative.IniSetF("Menu", "Mode" + r, mv)
 		ForcePageReset()
 	elseif k == 7
 		float nv = 1.0
@@ -1561,7 +1329,7 @@ Event OnOptionMenuOpen(int a_option)
 		lv[2] = LevelName(2)
 		SetMenuDialogOptions(lv)
 		if oKind[slot] == 12
-			SetMenuDialogStartIndex(TabLevel(r))
+			SetMenuDialogStartIndex(1)
 		else
 			SetMenuDialogStartIndex(NahIDWinNative.IniGetF("Menu", "Master", 1.0) as int)
 		endif
@@ -1634,19 +1402,17 @@ Event OnOptionMenuAccept(int a_option, int a_index)
 	int slot = a_option % 128
 	int r = oRef[slot]
 	if oKind[slot] == 12 && a_index >= 0
-		NahIDWinNative.IniSetF("Menu", "Level" + r, a_index as float)
-		SetMenuOptionValue(a_option, LevelName(a_index))
+		ApplyPreset(r, a_index)
+		ForcePageReset()
 		return
 	endif
 	if oKind[slot] == 13 && a_index >= 0
-		NahIDWinNative.IniSetF("Menu", "Master", a_index as float)
 		int t = 1
 		while t <= 4
-			NahIDWinNative.IniSetF("Menu", "Mode" + t, 0.0)
-			NahIDWinNative.IniSetF("Menu", "Level" + t, a_index as float)
+			ApplyPreset(t, a_index)
 			t += 1
 		endWhile
-		SetMenuOptionValue(a_option, LevelName(a_index))
+		ForcePageReset()
 		return
 	endif
 	if oKind[slot] == 9 && a_index >= 0
@@ -1728,14 +1494,6 @@ string Function GInfo(int gid)
 		return Tr("Game setting: base of shield blocking.", "Game Setting: base do bloqueio com escudo.")
 	elseif gid == 30
 		return Tr("Game setting: base of weapon blocking.", "Game Setting: base do bloqueio com arma.")
-	elseif gid == 31
-		return Tr("Override the vanilla difficulty damage taken by the player.", "Substitui a dificuldade do jogo para o dano que o jogador recebe.")
-	elseif gid == 32
-		return Tr("How much damage the player takes.", "Quanto dano o jogador recebe.")
-	elseif gid == 33
-		return Tr("Override the vanilla difficulty damage taken by enemies.", "Substitui a dificuldade do jogo para o dano que os inimigos recebem.")
-	elseif gid == 34
-		return Tr("How much damage enemies take.", "Quanto dano os inimigos recebem.")
 	endif
 	return ""
 EndFunction
@@ -1748,8 +1506,6 @@ Event OnOptionHighlight(int a_option)
 		SetInfoText(Tr("Turns Inpa Sekiro and NahIDWin on/off together. Do it out of combat.", "Liga/desliga o Inpa Sekiro e o NahIDWin em conjunto. Faz isto fora de combate."))
 	elseif k == 7
 		SetInfoText(Tr("Switch between English and Portugues (BR).", "Alterna entre English e Portugues (BR)."))
-	elseif k == 11
-		SetInfoText(Tr("Off: an Easy / Normal / Hard preset is used. On: you edit every value yourself (manual values are kept when you switch back).", "Desligado: usa um predefinido Facil / Normal / Hard. Ligado: editas cada valor (os valores manuais ficam guardados ao voltar)."))
 	elseif k == 12
 		SetInfoText(Tr("Easy = more slack. Normal = recommended. Hard = strictest. Applied when the menu closes.", "Facil = mais folga. Normal = recomendado. Hard = o mais duro. Aplicado ao fechar o menu."))
 	elseif k == 13
