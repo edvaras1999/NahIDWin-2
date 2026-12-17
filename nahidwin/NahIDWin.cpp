@@ -1049,6 +1049,7 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
+	ParryCore::ParryTier ParryTierActive(UInt32 defenderId, DWORD now);
 	bool ParryWindowActive(DWORD now);
 	bool DeflectBlocks(UInt32 attackerId, DWORD now);
 	bool InFront(Actor * self, Actor * attacker);
