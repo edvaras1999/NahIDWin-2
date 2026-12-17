@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.46.0 (KHA OS interactive menu, Player/NPC diff 1-500%, Stamina tab)"
+#define PLUGIN_VERSION_STR	"0.46.1 (KHA OS interactive menu, Player/NPC diff 1-500 pct, Stamina tab)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -6250,7 +6250,8 @@ static void KhaosOnResetDefaults()
 	KhaosHost::WriteIniI("Parry", "AttackerStagger", 1);
 	KhaosHost::WriteIniI("Parry", "BlockReactEvents", 1);
 	KhaosHost::WriteIniI("Difficulty", "Profile", 1);
-	KhaosHost::WriteIniI("Difficulty", "ManageDamage", 0);
+	KhaosHost::WriteIniI("Difficulty", "ManagePlayerDamage", 0);
+	KhaosHost::WriteIniI("Difficulty", "ManageNpcDamage", 0);
 	KhaosOnApplyProfile(1);
 }
 
