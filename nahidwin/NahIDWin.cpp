@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.42.0 (BlockReact restore + debounce, ParryFX sparks, arrow/spell parry + deflect throttle)"
+#define PLUGIN_VERSION_STR	"0.44.0 (KHA OS menu, Projectile parry hook, Maxsu/DBH, DeflectRecast)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -314,6 +314,8 @@ namespace
 		int		livesEssential;	// 1 = metodo do SkyTweak: jogador essencial enquanto ha vidas (bleedout verdadeiro do jogo)
 		int		bossEnabled, bossLevelMargin;
 		int		magicDotMs, deflectEnabled;
+		int		diffManage;
+		float	diffPlayerMult, diffNpcMult;
 		int		perilEnabled, perilChance, perilWindowMs;
 		float	perilCooldown, perilDmgMult, perilParryPosture, perilRange;
 		float	magicDotMult;
@@ -643,7 +645,9 @@ namespace
 		c.parryEnabled		= IniI("Interruptores", "Parry", 1);
 		c.logPlayerDamage	= IniI("Diagnostics", "LogPlayerDamage", 1);
 		c.powerOwnCost		= IniF("Stamina", "PowerAttackOwnCost", 0.0f);
-		c.parryWindowMs		= IniI("Parry", "WindowMs", 300);
+		c.parryWindowMs		= IniI("Parry", "WindowMs", 1000);
+		if(c.parryWindowMs < 100) c.parryWindowMs = 100;
+		if(c.parryWindowMs > 2000) c.parryWindowMs = 2000;
 		c.nativeSound		= IniI("Parry", "NativeSound", 1);
 		c.blockSound		= IniI("Parry", "NativeBlockSound", 1);
 		c.blockReact		= IniI("Parry", "BlockReactEvents", 1);
@@ -766,7 +770,10 @@ namespace
 		c.magicDotMult	= IniF("Magic", "DotPoiseMult", 0.5f);
 		c.deflectEnabled = IniI("Interruptores", "Deflect", 1);
 		c.deflectRequireParry = IniI("Magic", "DeflectRequireParry", 0);
-		c.deflectRecast	= IniI("Magic", "DeflectRecast", 0);
+		c.deflectRecast	= IniI("Magic", "DeflectRecast", 1);
+		c.diffManage	= IniI("Difficulty", "ManageDamage", 0);
+		c.diffPlayerMult = IniF("Difficulty", "PlayerDamageMult", 1.0f);
+		c.diffNpcMult	= IniF("Difficulty", "NpcDamageMult", 1.0f);
 		c.deflectCostWeapon = IniF("Magic", "DeflectCostWeapon", 0.6f);
 		c.deflectCostShield = IniF("Magic", "DeflectCostShield", 0.4f);
 		c.deflectRetWeapon = IniF("Magic", "DeflectReturnWeapon", 0.7f);
@@ -1118,6 +1125,86 @@ namespace
 		g_origHit(self, edx, hit);
 		g_curHit = NULL;
 	}
+	// ---- Projectile::AddImpact hook (verificado no TESV.exe 1.9.32.0 via RTTI) ----
+	// MissileProjectile vtable: 0x010D8DBC, slot 0xBD (offset 0x2F4) = 0x00799260 (ret 0x18, 6 args)
+	// ArrowProjectile   vtable: 0x010D702C, slot 0xBD (offset 0x2F4) = 0x0078C1E0 (ret 0x18, 6 args)
+	// Projectile::shooter handle offset: +0xB8 (verificado em 0x0079E9B0 -> LookupREFRByHandle 0x004951F0)
+	typedef void * (__thiscall * ProjAddImpactFn)(void *, TESObjectREFR *, void *, void *, void *, UInt32, UInt32);
+	static ProjAddImpactFn g_origMissileImpact = nullptr;
+	static ProjAddImpactFn g_origArrowImpact   = nullptr;
+	static volatile LONG g_projHookInstalled   = 0;
+
+	void * HandleProjectileParry(void * proj, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force, ProjAddImpactFn orig, bool isArrow)
+	{
+		if(proj && target && target->formID == 0x14 && g_cfg.parryEnabled && ModOn())
+		{
+			const DWORD now = GetTickCount();
+			ParryCore::ParryTier tier = ParryTierActive(0x14, now);
+			const bool deflecting = (!isArrow && DeflectActive(now));
+			if(tier != ParryCore::kNone || deflecting)
+			{
+				const bool isPerfect = (tier == ParryCore::kPerfect);
+				UInt32 shooterHandle = 0;
+				__try { shooterHandle = *(UInt32 *)((UInt8 *)proj + 0xB8); } __except(EXCEPTION_EXECUTE_HANDLER) { shooterHandle = 0; }
+				Actor * shooter = shooterHandle ? ActorFromHandle(shooterHandle) : nullptr;
+				PlayBlockSound(true, isPerfect);
+				EmitParryFX(true, isPerfect);
+				if(shooter && shooter->formID != 0x14)
+				{
+					if(!isArrow && g_cfg.deflectRecast)
+						NoteMagicAttacker(shooter->formID, now);
+					if(tier != ParryCore::kNone && g_cfg.parryAttackerStagger && !isArrow)
+						SendStaggerEvent((TESObjectREFR *)shooter, 0x14, 1);
+				}
+				static volatile LONG pl = 0;
+				if(g_cfg.diag && InterlockedIncrement(&pl) <= 60)
+					_MESSAGE("PROJ-PARRY [%s]: %s from %08X blocked (tier=%s deflect=%d)", isArrow ? "ARROW" : "MISSILE", isPerfect ? "PERFECT" : "PARRY", shooter ? shooter->formID : 0, ParryCore::TierName(tier), deflecting ? 1 : 0);
+				return nullptr;
+			}
+		}
+		return orig ? orig(proj, target, targetLoc, velocity, collidable, material, force) : nullptr;
+	}
+
+	void * __fastcall HookMissileImpact(void * self, void * edx, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force)
+	{
+		(void)edx;
+		return HandleProjectileParry(self, target, targetLoc, velocity, collidable, material, force, g_origMissileImpact, false);
+	}
+
+	void * __fastcall HookArrowImpact(void * self, void * edx, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force)
+	{
+		(void)edx;
+		return HandleProjectileParry(self, target, targetLoc, velocity, collidable, material, force, g_origArrowImpact, true);
+	}
+
+	void InstallProjectileHook()
+	{
+		if(InterlockedCompareExchange(&g_projHookInstalled, 1, 0) != 0) return;
+		const uintptr_t missSlot  = 0x010D8DBC + 0xBD * 4;
+		const uintptr_t arrowSlot = 0x010D702C + 0xBD * 4;
+		__try
+		{
+			DWORD oldP = 0;
+			if(VirtualProtect((void *)missSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+			{
+				g_origMissileImpact = *(ProjAddImpactFn *)missSlot;
+				*(void **)missSlot = (void *)&HookMissileImpact;
+				VirtualProtect((void *)missSlot, 4, oldP, &oldP);
+			}
+			if(VirtualProtect((void *)arrowSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+			{
+				g_origArrowImpact = *(ProjAddImpactFn *)arrowSlot;
+				*(void **)arrowSlot = (void *)&HookArrowImpact;
+				VirtualProtect((void *)arrowSlot, 4, oldP, &oldP);
+			}
+			_MESSAGE("projectile hook installed (Missile=%08X Arrow=%08X slot=0xBD)", (unsigned)(uintptr_t)g_origMissileImpact, (unsigned)(uintptr_t)g_origArrowImpact);
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			_MESSAGE("projectile hook FAILED (exception caught)");
+		}
+	}
+
 	void InstallHitHook()
 	{
 		static bool done = false;
@@ -2669,7 +2756,10 @@ namespace
 		Unlock();
 		if(!ok) return;
 		_MESSAGE("GUARD BREAK: %08X ran out of stamina while blocking -> poise 0, staggerlock", h.victim.id);
-		if(h.victim.isPlayer) { g_exhaustBlockUntil = lockEnd; }
+		if(h.victim.isPlayer) {
+			g_exhaustBlockUntil = lockEnd;
+			if(g_cfg.blockReact) SendPlayerAnimEvent("Maxsu_GuardBreakStart", "guardbreak-stamina");
+		}
 		const bool okS = NativeStaggerTier((TESObjectREFR *)va, 4, (TESObjectREFR *)h.attackerActor);
 		if(!okS || g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 		HudFlash((TESObjectREFR *)va);
@@ -3355,6 +3445,8 @@ namespace
 			}
 		}
 
+		if(h.victim.isPlayer && poiseBroke && (blocked || g_blockHeld) && !parry && g_cfg.blockReact)
+			SendPlayerAnimEvent("Maxsu_GuardBreakStart", "guardbreak-poise");
 		if(h.victim.isPlayer && (blocked || parry) && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
 			PlayerBlockReact(parry ? "parry" : "block", parryPerfect);
 
@@ -3619,6 +3711,11 @@ namespace
 				}
 				if(isPlayer && attacker && attacker != self && PerilousActive(attacker->formID, now)) { mult *= g_cfg.perilDmgMult; if(why[0] == 0) why = "perilous"; }
 				Unlock();
+				if(g_cfg.diffManage)
+				{
+					if(isPlayer && attacker && attacker != self) mult *= g_cfg.diffNpcMult;
+					else if(!isPlayer && attacker && attacker->formID == 0x14) mult *= g_cfg.diffPlayerMult;
+				}
 				result = amount * mult;
 			}
 			if(!isPlayer && result < 0.0f && ModOn())
@@ -4750,7 +4847,8 @@ namespace
 			g_blockReactStopAt = now + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
 		}
 		PlayBlockSound(isParry, isPerfect);
-		EmitParryFX(isParry, isPerfect);
+		// Efeito visual apenas no parry; bloqueio normal nao tem faiscas.
+		if(isParry) EmitParryFX(true, isPerfect);
 	}
 	void TickBlockReact(DWORD now)
 	{
@@ -6041,6 +6139,7 @@ namespace
 				BuildWeaponTable();
 				InstallHealthHook();
 				InstallHitHook();
+				InstallProjectileHook();
 				InstallFrameHook();
 				InstallAttackInputHook();
 				TryHud();	// v0.30.0: os Game Settings so se aplicam depois de carregar um save (e so com o mod ligado)
@@ -6088,10 +6187,63 @@ bool SKSEPlugin_Query(const SKSEInterface * skse, PluginInfo * info)
 	return true;
 }
 
+static void KhaosOnConfigChanged() { LoadConfig(); }
+static void KhaosOnRecoverGame()
+{
+	Lock();
+	g_states.clear();
+	g_exhaustBlockUntil = 0;
+	g_deflectOn = 0;
+	g_blockHeld = 0;
+	Unlock();
+	ParryCore::ClearAll();
+	_MESSAGE("KHA-OS: jogo recuperado / estados limpos");
+}
+static void KhaosOnApplyProfile(int profile)
+{
+	if(profile == 0) // Easy
+	{
+		KhaosHost::WriteIniF("Posture", "Difficulty", 0.70f);
+		KhaosHost::WriteIniF("Difficulty", "PlayerDamageMult", 1.25f);
+		KhaosHost::WriteIniF("Difficulty", "NpcDamageMult", 0.75f);
+		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.0f);
+	}
+	else if(profile == 2) // Hard
+	{
+		KhaosHost::WriteIniF("Posture", "Difficulty", 1.35f);
+		KhaosHost::WriteIniF("Difficulty", "PlayerDamageMult", 0.85f);
+		KhaosHost::WriteIniF("Difficulty", "NpcDamageMult", 1.30f);
+		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.35f);
+	}
+	else // Normal
+	{
+		KhaosHost::WriteIniF("Posture", "Difficulty", 1.0f);
+		KhaosHost::WriteIniF("Difficulty", "PlayerDamageMult", 1.0f);
+		KhaosHost::WriteIniF("Difficulty", "NpcDamageMult", 1.0f);
+		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.1f);
+	}
+	LoadConfig();
+}
+static void KhaosOnResetDefaults()
+{
+	KhaosHost::WriteIniI("Interruptores", "Mod", 1);
+	KhaosHost::WriteIniI("Interruptores", "Parry", 1);
+	KhaosHost::WriteIniI("Interruptores", "Deflect", 1);
+	KhaosHost::WriteIniI("Magic", "DeflectRecast", 1);
+	KhaosHost::WriteIniI("Parry", "WindowMs", 1000);
+	KhaosHost::WriteIniI("Parry", "AttackerStagger", 1);
+	KhaosHost::WriteIniI("Parry", "BlockReactEvents", 1);
+	KhaosHost::WriteIniI("Difficulty", "Profile", 1);
+	KhaosHost::WriteIniI("Difficulty", "ManageDamage", 0);
+	KhaosOnApplyProfile(1);
+}
+
 bool SKSEPlugin_Load(const SKSEInterface * skse)
 {
 	g_mainTid = GetCurrentThreadId();
 	ResolveIniPath();
+	KhaosHost::SetIniPath(g_iniPath);
+	KhaosHost::SetCallbacks(&KhaosOnConfigChanged, &KhaosOnRecoverGame, &KhaosOnApplyProfile, &KhaosOnResetDefaults);
 	LoadConfig();
 	g_messaging = (SKSEMessagingInterface *)skse->QueryInterface(kInterface_Messaging);
 	if(!g_messaging || !g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage))
