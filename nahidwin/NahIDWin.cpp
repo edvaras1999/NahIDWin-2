@@ -1828,7 +1828,7 @@ namespace
 	RecentAtk		g_recentAtk[4];
 	volatile LONG	g_ownNotify = 0;		// 1 = chamada vinda do proprio mod (nunca filtrar)
 	void EnsureNotifyHook(TESObjectREFR * ref);
-	void PlayerBlockReact(const char * why);
+	void PlayerBlockReact(const char * why, bool isPerfect);
 	bool CallNotify(void * holder, void * fn, const BSFixedString * name, bool * result)
 	{
 		__try
@@ -3035,7 +3035,7 @@ namespace
 		const bool heavyHit = (h.flags & (TESHitEvent::kFlag_PowerAttack | TESHitEvent::kFlag_Bash)) != 0;
 
 		if(h.attackerIsActor && h.attacker.isPlayer && h.sourceKind == 1) g_plWeaponType = h.weaponType;
-		bool parry = false, immune = false;
+		bool parry = false, immune = false, parryPerfect = false;
 		if(g_cfg.dbgNoParry)
 		{
 			// [Debug] DisableParryWindow: a DLL nao decide nenhum parry
@@ -3052,7 +3052,7 @@ namespace
 				InterlockedIncrement(&g_parryLogged);
 				_MESSAGE("parry check (%s): hit %u ms after press (normal %d ms, perfect %d ms, held=%d, game blocked=%d) -> %s", hasLatch ? "latch" : "fallback", (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0), g_cfg.parryWindowMs, g_cfg.parryPerfectMs, (int)g_blockHeld, blocked ? 1 : 0, (inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) ? ParryCore::TierName(tier) : "normal block");
 			}
-			if(inWin && (hasLatch || blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; }
+			if(inWin && (hasLatch || blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; parryPerfect = (tier == ParryCore::kPerfect); }
 		}
 
 		if(parry)
@@ -3347,8 +3347,8 @@ namespace
 			}
 		}
 
-		if(h.victim.isPlayer && blocked && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
-			PlayerBlockReact(parry ? "parry" : "block");
+		if(h.victim.isPlayer && (blocked || parry) && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
+			PlayerBlockReact(parry ? "parry" : "block", parryPerfect);
 
 		// bloqueio normal (sem parry): o atacante gasta estamina (e nada mais)
 		if(blocked && !parry && !immune && g_cfg.blockDrain && g_cfg.blockDrainBase > 0.0f && h.victim.isPlayer && h.attackerActor && h.attackerIsActor &&
@@ -4682,17 +4682,12 @@ namespace
 		return 0;
 	}
 	// same table the Papyrus DoParryFX used: shield 811, fist 812, dagger 813, mace / 2h axe 814, other 815
-	void PlayBlockSound(bool parry)
+	void PlayBlockSound(bool parry, bool isPerfect)
 	{
 		if(!g_cfg.nativeSound || (!parry && !g_cfg.blockSound)) return;
 		TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
 		if(!pl) return;
-		const int rt = (int)g_plWeaponType;
-		UInt32 local = 0x815;
-		if(g_leftType == 10) local = 0x811;
-		else if(rt == 0) local = 0x812;
-		else if(rt == 2) local = 0x813;
-		else if(rt == 4 || rt == 6) local = 0x814;
+		const UInt32 local = ParryCore::ResolveLocalSoundId(g_leftType, (int)g_plWeaponType, parry, parry && isPerfect);
 		const bool ok = PlaySoundAt(pl, EspSoundId(local));
 		static volatile LONG sl = 0;
 		if(g_cfg.diag && InterlockedIncrement(&sl) <= 60) {
@@ -4714,14 +4709,14 @@ namespace
 		if(g_cfg.diag && InterlockedIncrement(&rl) <= 80) _MESSAGE("BLOCK-REACT: '%s' on the player (%s): %s, graph returned %d", ev, why, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
 	}
-	void PlayerBlockReact(const char * why)
+	void PlayerBlockReact(const char * why, bool isPerfect)
 	{
 		if(g_cfg.blockReact)
 		{
 			SendPlayerAnimEvent(g_cfg.blockHitEvent, why);
 			g_blockReactStopAt = GetTickCount() + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
 		}
-		PlayBlockSound(why[0] == 'p');
+		PlayBlockSound(why[0] == 'p', isPerfect);
 	}
 	void TickBlockReact(DWORD now)
 	{
