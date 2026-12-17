@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.45.0 (Maxsu natural clip, KHA OS diag, Projectile parry hook, DeflectRecast)"
+#define PLUGIN_VERSION_STR	"0.45.2 (NPC block-stuck fix, KHA OS D3D9 fix + quiet Query)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -4240,7 +4240,7 @@ namespace
 					bool held = false;
 					const DWORD hn = GetTickCount();
 					Lock();
-					{ StateMap::iterator hs = g_states.find(hid); if(hs != g_states.end()) held = ((LONG)(hn - hs->second.lockUntil) < 0) || ((LONG)(hn - hs->second.bleedUntil) < 0) || (hs->second.exhaustUntil && (LONG)(hn - hs->second.exhaustUntil) < 0 && _strnicmp(evn->data, "blockStart", 10) != 0); }
+					{ StateMap::iterator hs = g_states.find(hid); if(hs != g_states.end()) held = (hs->second.lockUntil && (LONG)(hn - hs->second.lockUntil) < 0) || (hs->second.bleedUntil && (LONG)(hn - hs->second.bleedUntil) < 0); }
 					Unlock();
 					if(held)
 					{
@@ -6256,7 +6256,7 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 	g_mainTid = GetCurrentThreadId();
 	ResolveIniPath();
 	KhaosHost::SetIniPath(g_iniPath);
-	KhaosHost::SetCallbacks(&KhaosOnConfigChanged, &KhaosOnRecoverGame, &KhaosOnApplyProfile, &KhaosOnResetDefaults);
+	KhaosHost::SetCallbacks(&KhaosOnConfigChanged, &KhaosOnRecoverGame, &KhaosOnApplyProfile, &KhaosOnResetDefaults, [](const char * m) { _MESSAGE("%s", m); });
 	LoadConfig();
 	g_messaging = (SKSEMessagingInterface *)skse->QueryInterface(kInterface_Messaging);
 	if(!g_messaging || !g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage))
@@ -6279,7 +6279,9 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 bool KHAOS_Query(KHAOS_PluginInfo * out)
 {
 	const bool ok = KhaosHost::Query(out);
-	_MESSAGE("KHA-OS: Query called (ok=%d api=%u struct=%u)", (int)ok, out ? out->apiVersion : 0u, out ? out->structSize : 0u);
+	static volatile LONG s_qLogged = 0;
+	if(InterlockedCompareExchange(&s_qLogged, 1, 0) == 0)
+		_MESSAGE("KHA-OS: Query called (ok=%d api=%u struct=%u)", (int)ok, out ? out->apiVersion : 0u, out ? out->structSize : 0u);
 	return ok;
 }
 void KHAOS_SetHosted(bool hosted)

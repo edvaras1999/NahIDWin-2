@@ -19,6 +19,7 @@ namespace KhaosHost
 {
 	typedef void (*VoidFn)();
 	typedef void (*IntFn)(int);
+	typedef void (*LogFn)(const char *);
 
 	struct Callbacks
 	{
@@ -26,11 +27,12 @@ namespace KhaosHost
 		VoidFn	onRecoverGame;
 		IntFn	onApplyProfile;
 		VoidFn	onResetDefaults;
+		LogFn	onLog;
 	};
 
 	inline Callbacks & Cbs()
 	{
-		static Callbacks s = { nullptr, nullptr, nullptr, nullptr };
+		static Callbacks s = { nullptr, nullptr, nullptr, nullptr, nullptr };
 		return s;
 	}
 
@@ -46,14 +48,16 @@ namespace KhaosHost
 		}
 	}
 
-	inline void SetCallbacks(VoidFn onCfg, VoidFn onRecover, IntFn onProfile, VoidFn onReset)
+	inline void SetCallbacks(VoidFn onCfg, VoidFn onRecover, IntFn onProfile, VoidFn onReset, LogFn onLog = nullptr)
 	{
 		Callbacks & c = Cbs();
 		c.onConfigChanged = onCfg;
 		c.onRecoverGame   = onRecover;
 		c.onApplyProfile  = onProfile;
 		c.onResetDefaults = onReset;
+		c.onLog           = onLog;
 	}
+	inline void Log(const char * msg) { if(Cbs().onLog && msg) Cbs().onLog(msg); }
 
 	inline bool Query(KHAOS_PluginInfo * out)
 	{
@@ -505,6 +509,11 @@ namespace KhaosHost
 		HRESULT hr = dev->CreateTexture(texW, texH, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr);
 		if(FAILED(hr) || !tex)
 		{
+			hr = dev->CreateTexture(texW, texH, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &tex, nullptr);
+		}
+		if(FAILED(hr) || !tex)
+		{
+			char ebuf[96]; sprintf_s(ebuf, "KHA-OS: EnsureFont CreateTexture failed hr=0x%08X", (unsigned)hr); Log(ebuf);
 			DeleteObject(bmp);
 			DeleteDC(hdc);
 			return false;
@@ -572,12 +581,32 @@ namespace KhaosHost
 		IDirect3DDevice9 * dev = (IDirect3DDevice9 *)devicePtr;
 
 		IDirect3DStateBlock9 * sb = nullptr;
-		if(FAILED(dev->CreateStateBlock(D3DSBT_ALL, &sb)) || !sb) return;
+		HRESULT hrSb = dev->CreateStateBlock(D3DSBT_ALL, &sb);
+		if(FAILED(hrSb) || !sb)
+		{
+			static volatile LONG s_sbErr = 0;
+			if(InterlockedCompareExchange(&s_sbErr, 1, 0) == 0)
+			{ char ebuf[96]; sprintf_s(ebuf, "KHA-OS: CreateStateBlock failed hr=0x%08X", (unsigned)hrSb); Log(ebuf); }
+			return;
+		}
 		sb->Capture();
 
+		if(width > 0 && height > 0)
+		{
+			D3DVIEWPORT9 vp = { 0, 0, (DWORD)width, (DWORD)height, 0.0f, 1.0f };
+			dev->SetViewport(&vp);
+		}
+		dev->SetVertexDeclaration(nullptr);
 		dev->SetVertexShader(nullptr);
 		dev->SetPixelShader(nullptr);
 		dev->SetRenderState(D3DRS_ZENABLE, FALSE);
+		dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+		dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+		dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+		dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+		dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+		dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+		dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
 		dev->SetRenderState(D3DRS_LIGHTING, FALSE);
 		dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
 		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
