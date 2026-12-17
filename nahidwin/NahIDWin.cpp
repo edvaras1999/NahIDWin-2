@@ -1134,6 +1134,13 @@ namespace
 	static ProjAddImpactFn g_origArrowImpact   = nullptr;
 	static volatile LONG g_projHookInstalled   = 0;
 
+	bool DeflectActive(DWORD now);
+	void NoteMagicAttacker(UInt32 id, DWORD now);
+	void PlayBlockSound(bool parry, bool isPerfect);
+	void EmitParryFX(bool isParry, bool isPerfect);
+	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier);
+	bool SendPlayerAnimEvent(const char * ev, const char * why);
+
 	void * HandleProjectileParry(void * proj, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force, ProjAddImpactFn orig, bool isArrow)
 	{
 		if(proj && target && target->formID == 0x14 && g_cfg.parryEnabled && ModOn())
