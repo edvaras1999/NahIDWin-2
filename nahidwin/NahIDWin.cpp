@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.41.0 (Phase 1.2: MaxsuBlockOverhaul double-trigger fix, ParryFX ModEvent hook, real SNDR)"
+#define PLUGIN_VERSION_STR	"0.42.0 (BlockReact restore + debounce, ParryFX sparks, arrow/spell parry + deflect throttle)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -1828,7 +1828,8 @@ namespace
 	RecentAtk		g_recentAtk[4];
 	volatile LONG	g_ownNotify = 0;		// 1 = chamada vinda do proprio mod (nunca filtrar)
 	void EnsureNotifyHook(TESObjectREFR * ref);
-	void PlayerBlockReact(const char * why, bool isPerfect, bool sendAnimEvent);
+	void EmitParryFX(bool isParry, bool isPerfect);
+	void PlayerBlockReact(const char * why, bool isPerfect);
 	bool CallNotify(void * holder, void * fn, const BSFixedString * name, bool * result)
 	{
 		__try
@@ -2523,7 +2524,13 @@ namespace
 				if(kind) { SendStaggerEvent((TESObjectREFR *)attacker, 0x14, kind); if(kind == 4) _MESSAGE("DEFLECT: posture break -> BLEEDOUT on %08X", as.id); else _MESSAGE("DEFLECT: poise/posture break -> heavy stagger on %08X", as.id); }
 			}
 		}
-		if(g_cfg.diag) { static volatile LONG dl = 0; if(dl < 200) { InterlockedIncrement(&dl); _MESSAGE("DEFLECT: dmg %.1f, magicka -%.1f (%s), returned %.1f to %08X", dmg, cost, shield ? "shield" : "weapon", ret, attacker ? attacker->formID : 0); } }
+		static DWORD s_lastDeflectFx = 0;
+		if(now - s_lastDeflectFx >= 250)
+		{
+			s_lastDeflectFx = now;
+			if(dmg >= 0.5f) { EmitParryFX(true, false); }
+			if(g_cfg.diag) { static volatile LONG dl = 0; if(dl < 200) { InterlockedIncrement(&dl); _MESSAGE("DEFLECT: dmg %.1f, magicka -%.1f (%s), returned %.1f to %08X", dmg, cost, shield ? "shield" : "weapon", ret, attacker ? attacker->formID : 0); } }
+		}
 		return frac;
 	}
 	// Limitador do dano continuo (Chamas, raios...): devolve true se este golpe de magia deve ser ignorado; *sustained = fluxo continuo.
@@ -2978,6 +2985,7 @@ namespace
 						if(g_reflectId[i] == h.attackerId) { slot = i; if(now - g_reflectTick[i] < 1000) fire = false; break; }
 						if(g_reflectTick[i] < g_reflectTick[slot]) slot = i;
 					}
+					EmitParryFX(true, false);
 					if(fire && g_cfg.deflectRecast)
 					{
 						g_reflectId[slot] = h.attackerId; g_reflectTick[slot] = now;
@@ -3348,7 +3356,7 @@ namespace
 		}
 
 		if(h.victim.isPlayer && (blocked || parry) && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
-			PlayerBlockReact(parry ? "parry" : "block", parryPerfect, !blocked);
+			PlayerBlockReact(parry ? "parry" : "block", parryPerfect);
 
 		// bloqueio normal (sem parry): o atacante gasta estamina (e nada mais)
 		if(blocked && !parry && !immune && g_cfg.blockDrain && g_cfg.blockDrainBase > 0.0f && h.victim.isPlayer && h.attackerActor && h.attackerIsActor &&
@@ -3366,8 +3374,13 @@ namespace
 		if(parry)
 		{
 			InterlockedIncrement(&g_parries);
-			_MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
-			if(g_cfg.parryFx) SendStaggerEvent(h.victimRef, h.attackerId, 6);
+			const bool isArrowParry = (h.projId != 0 && h.sourceKind != 2);
+			const bool isSpellParry = (h.sourceKind == 2);
+			if(isArrowParry) _MESSAGE("PARRY [ARROW]: %08X deflected projectile %08X from %08X", h.victim.id, h.projId, h.attackerId);
+			else if(isSpellParry) _MESSAGE("PARRY [SPELL]: %08X deflected spell %08X from %08X", h.victim.id, h.sourceId, h.attackerId);
+			else _MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
+			if(isSpellParry && g_cfg.deflectRecast) SendReflectEvent((TESObjectREFR *)h.attackerActor, h.sourceId);
+			if(g_cfg.parryFx && !isArrowParry) SendStaggerEvent(h.victimRef, h.attackerId, 6);
 			{
 				float c = 0.0f, m = 0.0f;
 				const bool okAV = ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f;
@@ -4709,28 +4722,35 @@ namespace
 		if(g_cfg.diag && InterlockedIncrement(&rl) <= 80) _MESSAGE("BLOCK-REACT: '%s' on the player (%s): %s, graph returned %d", ev, why, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
 	}
-	void PlayerBlockReact(const char * why, bool isPerfect, bool sendAnimEvent)
+	void EmitParryFX(bool isParry, bool isPerfect)
+	{
+		if(!g_messaging) return;
+		static DWORD s_lastFxTick = 0;
+		const DWORD now = GetTickCount();
+		if(now - s_lastFxTick < 100 && !(isParry && isPerfect)) return;
+		s_lastFxTick = now;
+		EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+		if(!d) return;
+		const char * tag = isParry ? (isPerfect ? "perfect" : "normal") : "block";
+		const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
+		PoiseModEvent evn("NahIDWin_ParryFX", tag, explId, (TESForm *)Engine::Player());
+		SafeSend(d, &evn);
+	}
+	void PlayerBlockReact(const char * why, bool isPerfect)
 	{
 		const bool isParry = (why[0] == 'p');
-		// Only inject synthetic blockHitStart/Stop when the game did not already block the hit (early parries).
-		// When blocked==true, Skyrim + MaxsuBlockOverhaul already emit blockHitStart (own=0), avoiding double triggers.
-		if(g_cfg.blockReact && sendAnimEvent)
+		const DWORD now = GetTickCount();
+		static DWORD s_lastReactTick = 0;
+		// Always emit blockHitStart on blocked hits and parries (v0.41.0 log proved Skyrim does not emit it reliably alone).
+		// Debounce at 120 ms so rapid hits never spam duplicate transitions.
+		if(g_cfg.blockReact && (now - s_lastReactTick >= 120 || isParry))
 		{
+			s_lastReactTick = now;
 			SendPlayerAnimEvent(g_cfg.blockHitEvent, why);
-			g_blockReactStopAt = GetTickCount() + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
+			g_blockReactStopAt = now + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
 		}
 		PlayBlockSound(isParry, isPerfect);
-		if(g_messaging)
-		{
-			EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
-			if(d)
-			{
-				const char * tag = isParry ? (isPerfect ? "perfect" : "normal") : "block";
-				const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
-				PoiseModEvent evn("NahIDWin_ParryFX", tag, explId, (TESForm *)Engine::Player());
-				SafeSend(d, &evn);
-			}
-		}
+		EmitParryFX(isParry, isPerfect);
 	}
 	void TickBlockReact(DWORD now)
 	{

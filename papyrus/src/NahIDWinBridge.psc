@@ -12,6 +12,10 @@ Scriptname NahIDWinBridge extends Quest
 Spell sp1
 Spell sp2
 Spell sp3
+Explosion exParryPerf
+Explosion exParryNorm
+Explosion exBlock
+float lastFxAt = 0.0
 
 Event OnInit()
 	RegisterForModEvent("NahIDWin_Stagger", "OnNahStagger")
@@ -27,6 +31,7 @@ Event OnInit()
 	RegisterForModEvent("NahIDWin_Mark", "OnNahMark")
 	RegisterForModEvent("NahIDWin_Recover", "OnNahRecover")
 	RegisterForModEvent("NahIDWin_Switch", "OnNahSwitch")
+	RegisterForModEvent("NahIDWin_ParryFX", "OnNahParryFX")
 	RegisterForSleep()
 	RegisterInputs()
 	RegisterForSingleUpdate(0.5)
@@ -43,7 +48,7 @@ float sInitAt = 0.0
 Function LateInit()
 	RegisterInputs()
 	ZeroVanillaCosts()
-	NahIDWinNative.Log("bridge 0.24.4: late init pass " + sInitStage)
+	NahIDWinNative.Log("bridge 0.42.0: late init pass " + sInitStage)
 EndFunction
 
 ; A DLL avisa quando um save e carregado: os registos de animacao perdem-se, entao registamos de novo.
@@ -64,6 +69,7 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	RegisterForModEvent("NahIDWin_Mark", "OnNahMark")
 	RegisterForModEvent("NahIDWin_Recover", "OnNahRecover")
 	RegisterForModEvent("NahIDWin_Switch", "OnNahSwitch")
+	RegisterForModEvent("NahIDWin_ParryFX", "OnNahParryFX")
 	RegisterForSleep()
 	NahIDWinNative.SetLivesUsed(livesUsed)
 	executing = false
@@ -98,7 +104,7 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	sInitStage = 2
 	RegisterInputs()
 	RegisterForSingleUpdate(0.5)
-	NahIDWinNative.Log("bridge 0.24.4: eventos de mod e de animacao registados")
+	NahIDWinNative.Log("bridge 0.42.0: eventos de mod e de animacao registados")
 	; o Inpa reaplica os Game Settings dele ao carregar (bloqueio dos NPCs a 0.60); depois disso repomos o valor escolhido no menu
 	Utility.Wait(8.0)
 	ApplyNpcBlock()
@@ -1131,10 +1137,48 @@ Function DoModelStagger(Actor victim, float mag, float dir, int packed, int kind
 EndFunction
 
 ; Faiscas e som do parry: formas proprias do NahIDWin.esp (os ficheiros .nif/.wav vem do pacote de efeitos).
-Function DoParryFX(Actor victim)
-	Explosion ex = Game.GetFormFromFile(0x00000810, "NahIDWin.esp") as Explosion
+Function OnNahParryFX(string eventName, string strArg, float numArg, Form sender)
+	Actor victim = sender as Actor
+	if !victim
+		victim = Game.GetPlayer()
+	endif
+	float nowT = Utility.GetCurrentRealTime()
+	if (nowT - lastFxAt) < 0.08 && strArg != "perfect"
+		return
+	endif
+	lastFxAt = nowT
+	Explosion ex = None
+	if strArg == "perfect"
+		if !exParryPerf
+			exParryPerf = Game.GetFormFromFile(0x00F39874, "NahIDWin.esp") as Explosion
+		endif
+		ex = exParryPerf
+	elseif strArg == "block"
+		if !exBlock
+			exBlock = Game.GetFormFromFile(0x00579A83, "NahIDWin.esp") as Explosion
+		endif
+		ex = exBlock
+	else
+		if !exParryNorm
+			exParryNorm = Game.GetFormFromFile(0x0014D503, "NahIDWin.esp") as Explosion
+		endif
+		ex = exParryNorm
+	endif
 	if ex
 		victim.PlaceAtMe(ex)
+	endif
+EndFunction
+
+Function DoParryFX(Actor victim)
+	float nowT = Utility.GetCurrentRealTime()
+	if (nowT - lastFxAt) >= 0.25
+		lastFxAt = nowT
+		if !exParryNorm
+			exParryNorm = Game.GetFormFromFile(0x0014D503, "NahIDWin.esp") as Explosion
+		endif
+		if exParryNorm
+			victim.PlaceAtMe(exParryNorm)
+		endif
 	endif
 	; v0.26.4: with [Parry] NativeSound=1 (Mode 0) the DLL plays the parry sound itself: do not play it twice
 	if NahIDWinNative.IniGetF("Parry", "NativeSound", 1.0) >= 0.5
