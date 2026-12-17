@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.44.0 (KHA OS menu, Projectile parry hook, Maxsu/DBH, DeflectRecast)"
+#define PLUGIN_VERSION_STR	"0.45.0 (Maxsu natural clip, KHA OS diag, Projectile parry hook, DeflectRecast)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -651,7 +651,7 @@ namespace
 		c.nativeSound		= IniI("Parry", "NativeSound", 1);
 		c.blockSound		= IniI("Parry", "NativeBlockSound", 1);
 		c.blockReact		= IniI("Parry", "BlockReactEvents", 1);
-		c.blockReactStopMs	= IniI("Parry", "BlockReactStopMs", 250);
+		c.blockReactStopMs	= IniI("Parry", "BlockReactStopMs", 0);
 		GetPrivateProfileStringA("Parry", "BlockHitEvent", "blockHitStart", c.blockHitEvent, sizeof(c.blockHitEvent), g_iniPath);
 		GetPrivateProfileStringA("Parry", "BlockHitStopEvent", "blockHitStop", c.blockHitStopEvent, sizeof(c.blockHitStopEvent), g_iniPath);
 		c.parryAttackerPosture = IniF("Parry", "AttackerPostureFraction", 0.10f);
@@ -4208,6 +4208,8 @@ namespace
 				}
 				// v0.26.1: how long the block button took to reach the graph (and the release). Values above ~150 ms mean the game thread was late.
 				static volatile LONG lagLogged = 0;
+				if(*(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14 && !g_ownNotify && _stricmp(evn->data, g_cfg.blockHitEvent) == 0)
+					g_lastNativeBlockHitTick = GetTickCount();
 				if(lagLogged < 150 && *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14 && !g_ownNotify)
 				{
 					const DWORD tl = GetTickCount();
@@ -4727,6 +4729,7 @@ namespace
 	// v0.26.3 (Mode 0, DLL owns the block): a blocked hit on the player sends the same animation events Inpa's scripts use (blockHitStart, later blockHitStop)
 	// so the block-hit animations of the player's graph play. Only behavior events through the animation graph; no engine addresses.
 	DWORD g_blockReactStopAt = 0;
+	volatile DWORD g_lastNativeBlockHitTick = 0;
 
 	// ---- v0.26.4: native sound (TESV.exe 1.9.32, same call sequence as Papyrus Sound.Play at 0x9172B0 and as the Valhalla Combat mod)
 	// 0xB9A5D0 audio manager getter | 0xB9D1A0 build(handle, soundFormId, 0x10) | 0xB9A0F0 position(x,y,z) | 0xB9A2E0 node | 0xB99ED0 play
@@ -4845,13 +4848,16 @@ namespace
 		const bool isParry = (why[0] == 'p');
 		const DWORD now = GetTickCount();
 		static DWORD s_lastReactTick = 0;
-		// Always emit blockHitStart on blocked hits and parries (v0.41.0 log proved Skyrim does not emit it reliably alone).
-		// Debounce at 120 ms so rapid hits never spam duplicate transitions.
-		if(g_cfg.blockReact && (now - s_lastReactTick >= 120 || isParry))
+		// v0.45.0: Let Maxsu/Dynamic Block Hit clips finish naturally (no forced blockHitStop when BlockReactStopMs <= 0).
+		// On normal blocks, skip our blockHitStart if Skyrim already fired a native one recently so we do not double-trigger/restart the clip.
+		const bool nativeRecent = (!isParry && g_lastNativeBlockHitTick && (now - g_lastNativeBlockHitTick < 350));
+		const DWORD minGap = isParry ? 200u : 350u;
+		if(g_cfg.blockReact && !nativeRecent && (now - s_lastReactTick >= minGap))
 		{
 			s_lastReactTick = now;
 			SendPlayerAnimEvent(g_cfg.blockHitEvent, why);
-			g_blockReactStopAt = now + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
+			if(g_cfg.blockReactStopMs > 0)
+				g_blockReactStopAt = now + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
 		}
 		PlayBlockSound(isParry, isPerfect);
 		// Efeito visual apenas no parry; bloqueio normal nao tem faiscas.
@@ -6270,11 +6276,30 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 }
 
 // ---- KHA-OS API v2 exports (Fase 1)
-bool KHAOS_Query(KHAOS_PluginInfo * out) { return KhaosHost::Query(out); }
-void KHAOS_SetHosted(bool hosted) { KhaosHost::SetHosted(hosted); }
-void KHAOS_ToggleMenu() { KhaosHost::ToggleMenu(); }
+bool KHAOS_Query(KHAOS_PluginInfo * out)
+{
+	const bool ok = KhaosHost::Query(out);
+	_MESSAGE("KHA-OS: Query called (ok=%d api=%u struct=%u)", (int)ok, out ? out->apiVersion : 0u, out ? out->structSize : 0u);
+	return ok;
+}
+void KHAOS_SetHosted(bool hosted)
+{
+	KhaosHost::SetHosted(hosted);
+	_MESSAGE("KHA-OS: SetHosted(%d)", (int)hosted);
+}
+void KHAOS_ToggleMenu()
+{
+	KhaosHost::ToggleMenu();
+	_MESSAGE("KHA-OS: ToggleMenu -> open=%d", (int)KhaosHost::IsMenuOpen());
+}
 bool KHAOS_IsMenuOpen() { return KhaosHost::IsMenuOpen(); }
-void KHAOS_RenderFrame(void * device, void * hwnd, int width, int height) { KhaosHost::RenderFrame(device, hwnd, width, height); }
+void KHAOS_RenderFrame(void * device, void * hwnd, int width, int height)
+{
+	static volatile LONG s_logged = 0;
+	if(KhaosHost::IsMenuOpen() && InterlockedCompareExchange(&s_logged, 1, 0) == 0)
+		_MESSAGE("KHA-OS: first RenderFrame (dev=%p %dx%d)", device, width, height);
+	KhaosHost::RenderFrame(device, hwnd, width, height);
+}
 bool KHAOS_ProcessWndProc(void * hwnd, unsigned int msg, uintptr_t wParam, intptr_t lParam) { return KhaosHost::ProcessWndProc(hwnd, msg, wParam, lParam); }
 
 };
