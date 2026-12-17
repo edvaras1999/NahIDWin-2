@@ -954,6 +954,7 @@ namespace
 	UInt32			g_reflectId[4];
 	volatile DWORD	g_mainTid = 0;			// thread principal do jogo (os eventos do proprio jogo vem daqui; os do Papyrus vem da VM)
 	volatile DWORD	g_blockDownTick = 0;	// ultima vez que o botao de bloqueio foi premido (parry nativo do modo Inpa)
+	volatile DWORD	g_lastNativeBlockHitTick = 0;	// ultima vez que o motor disparou blockHitStart nativo no jogador
 	volatile DWORD	g_lastSwingTick = 0;	// ultimo golpe do jogador (regeneracao em combate)
 	volatile LONG	g_regenResend = 1;		// v0.29.12: reenviar a regeneracao ao script (novo save carregado)
 	volatile LONG	g_blockHeld = 0;		// impede rearmar o parry enquanto o botao continua premido
@@ -4729,7 +4730,6 @@ namespace
 	// v0.26.3 (Mode 0, DLL owns the block): a blocked hit on the player sends the same animation events Inpa's scripts use (blockHitStart, later blockHitStop)
 	// so the block-hit animations of the player's graph play. Only behavior events through the animation graph; no engine addresses.
 	DWORD g_blockReactStopAt = 0;
-	volatile DWORD g_lastNativeBlockHitTick = 0;
 
 	// ---- v0.26.4: native sound (TESV.exe 1.9.32, same call sequence as Papyrus Sound.Play at 0x9172B0 and as the Valhalla Combat mod)
 	// 0xB9A5D0 audio manager getter | 0xB9D1A0 build(handle, soundFormId, 0x10) | 0xB9A0F0 position(x,y,z) | 0xB9A2E0 node | 0xB99ED0 play
