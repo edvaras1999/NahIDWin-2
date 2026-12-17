@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.45.3 (KHA OS BeginScene/EndScene fix)"
+#define PLUGIN_VERSION_STR	"0.45.4 (KHA OS RenderFrame hwnd/device order fix)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -6295,12 +6295,12 @@ void KHAOS_ToggleMenu()
 	_MESSAGE("KHA-OS: ToggleMenu -> open=%d", (int)KhaosHost::IsMenuOpen());
 }
 bool KHAOS_IsMenuOpen() { return KhaosHost::IsMenuOpen(); }
-void KHAOS_RenderFrame(void * device, void * hwnd, int width, int height)
+void KHAOS_RenderFrame(void * hwnd, void * device, int width, int height)
 {
 	static volatile LONG s_logged = 0;
 	if(KhaosHost::IsMenuOpen() && InterlockedCompareExchange(&s_logged, 1, 0) == 0)
-		_MESSAGE("KHA-OS: first RenderFrame (dev=%p %dx%d)", device, width, height);
-	KhaosHost::RenderFrame(device, hwnd, width, height);
+		_MESSAGE("KHA-OS: first RenderFrame (hwnd=%p dev=%p %dx%d)", hwnd, device, width, height);
+	KhaosHost::RenderFrame(hwnd, device, width, height);
 }
 bool KHAOS_ProcessWndProc(void * hwnd, unsigned int msg, uintptr_t wParam, intptr_t lParam) { return KhaosHost::ProcessWndProc(hwnd, msg, wParam, lParam); }
 

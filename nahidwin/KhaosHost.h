@@ -575,7 +575,7 @@ namespace KhaosHost
 		}
 	}
 
-	inline void RenderFrame(void * devicePtr, void * /*hwnd*/, int width, int height)
+	inline void RenderFrame(void * /*hwnd*/, void * devicePtr, int width, int height)
 	{
 		if(!IsMenuOpen() || !devicePtr) return;
 		IDirect3DDevice9 * dev = (IDirect3DDevice9 *)devicePtr;
