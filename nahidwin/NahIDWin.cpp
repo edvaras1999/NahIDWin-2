@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.2 (bow event fix, Resist toggle+pct, stamina regen states)"
+#define PLUGIN_VERSION_STR	"0.47.3 (link fix: use ReadPlayerHand for bow detection)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -4425,6 +4425,7 @@ namespace
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
 
+	void ReadPlayerHand(int right, float * w, int * ty);
 	void NativePlayerSwing(const char * ev);
 	bool __fastcall HookNotify(void * holder, void *, const BSFixedString * evn)
 	{
@@ -4457,16 +4458,8 @@ namespace
 						if(!isBowDraw && _stricmp(ename, "attackStart") == 0)
 						{
 							float bw = 0.0f; int bty = 0;
-							PlayerCharacter * bpl0 = Engine::Player();
-							if(bpl0)
-							{
-								TESForm * wf = bpl0->GetEquippedObject(false);
-								if(wf && wf->formType == kFormType_Weapon)
-								{
-									bty = ((TESObjectWEAP *)wf)->gameData.type;
-									if(bty == 7 || bty == 9) isBowDraw = true;
-								}
-							}
+							ReadPlayerHand(1, &bw, &bty);
+							if(bty == 7 || bty == 9) isBowDraw = true;
 						}
 						if(isBowDraw)
 						{
