@@ -46,6 +46,9 @@
 #include "skse/PapyrusNativeFunctions.h"
 #include "Log.h"
 #include "Engine.h"
+#include <math.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
 #include "ParryCore.h"
 #include "KhaosHost.h"
 
@@ -64,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.7 (forward declare PlayerArmor)"
+#define PLUGIN_VERSION_STR	"0.48.0 (Kocho RPG HUD, native Perilous slow-mo, 2H PA and POISE tier stagger fix)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -322,8 +325,13 @@ namespace
 		float	regenBlockMult, regenNeutralMult;
 		int		manageResist;
 		float	kokusenCritMult, kokusenLethalHpFrac;
-		int		perilEnabled, perilChance, perilWindowMs;
-		float	perilCooldown, perilDmgMult, perilParryPosture, perilRange;
+		int		perilEnabled, perilChance, perilBossChance, perilWindowMs;
+		float	perilCooldown, perilDmgMult, perilBossDmgMult, perilPoiseMult, perilBossPoiseMult, perilPostureMult, perilBossPostureMult;
+		float	perilParryPosture, perilRange;
+		int		perilSound, perilSlowMo, perilSlowMoMs;
+		float	perilSlowMoMult;
+		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset;
+		float	kochoDmgBonusPct, kochoHudX, kochoHudY, kochoHudScale;
 		float	magicDotMult;
 		float	bossHealthPct, bossInvuln;
 		int		bossLevelRule;
@@ -812,12 +820,29 @@ namespace
 		c.deflectPostureFactor = IniF("Magic", "DeflectPostureFactor", 1.0f);
 		c.deflectWindowMs = IniF("Magic", "DeflectWindowMs", 2500.0f);
 		c.perilEnabled	= IniI("Interruptores", "Perilous", 1);
-		c.perilChance	= IniI("Perilous", "ChancePercent", 25);
+		c.perilChance	= IniI("Perilous", "ChancePercent", 15);
+		c.perilBossChance	= IniI("Perilous", "BossChancePercent", 35);
 		c.perilWindowMs	= IniI("Perilous", "WindowMs", 1300);
-		c.perilCooldown	= IniF("Perilous", "CooldownSeconds", 12.0f);
+		c.perilCooldown	= IniF("Perilous", "CooldownSeconds", 10.0f);
 		c.perilDmgMult	= IniF("Perilous", "DamageMult", 1.5f);
+		c.perilBossDmgMult	= IniF("Perilous", "BossDamageMult", 2.0f);
+		c.perilPoiseMult	= IniF("Perilous", "PoiseMult", 1.5f);
+		c.perilBossPoiseMult	= IniF("Perilous", "BossPoiseMult", 2.0f);
+		c.perilPostureMult	= IniF("Perilous", "PostureMult", 1.5f);
+		c.perilBossPostureMult	= IniF("Perilous", "BossPostureMult", 2.0f);
 		c.perilParryPosture = IniF("Perilous", "ParryPosture", 0.5f);
 		c.perilRange	= IniF("Perilous", "Range", 700.0f);
+		c.perilSound	= IniI("Perilous", "SoundEnabled", 1);
+		c.perilSlowMo	= IniI("Perilous", "SlowMoEnabled", 1);
+		c.perilSlowMoMult	= IniF("Perilous", "SlowMoMult", 0.35f);
+		c.perilSlowMoMs	= IniI("Perilous", "SlowMoMs", 450);
+		c.kochoAutoOd	= IniI("Kocho", "AutoOverdrive", 0);
+		c.kochoDmgBonusPct	= IniF("Kocho", "DamageBonusPercent", 35.0f);
+		c.kochoHudEnabled	= IniI("Kocho", "HudEnabled", 1);
+		c.kochoHudPreset	= IniI("Kocho", "HudPreset", 0);
+		c.kochoHudX		= IniF("Kocho", "HudPosX", 84.0f);
+		c.kochoHudY		= IniF("Kocho", "HudPosY", 76.0f);
+		c.kochoHudScale	= IniF("Kocho", "HudScale", 100.0f);
 		c.bossHealthPct	= IniF("Bosses", "HealthPercent", 100.0f);
 		c.bossInvuln	= IniF("Bosses", "InvulnSeconds", 3.0f);
 		c.bossLevelRule	= IniI("Bosses", "UseLevelRule", 0);
@@ -961,9 +986,38 @@ namespace
 	volatile DWORD	g_parryUntil = 0;		// janela do parry: o jogador carregou no bloqueio ha pouco
 	volatile DWORD	g_parryReadyAt = 0;		// ate quando a janela esta em recarga
 	volatile LONG	g_parryHitDone = 0;		// o parry desta janela ja foi confirmado
-	struct PerilSlot { int prev; DWORD ready; DWORD until; };
+	struct PerilSlot { int prev; DWORD ready; DWORD until; DWORD startAt; bool isBoss; };
 	std::map<UInt32, PerilSlot> g_peril;
 	DWORD g_perilTick = 0;
+	DWORD g_perilSlowUntil = 0;
+	int   g_sgtmState = 0; // 0=unchecked, 1=ok, -1=mismatch
+	volatile DWORD g_m1DownTick = 0;
+	// v0.48.0: Kocho (CombatFlow core + Ranks F..Z + HUD unificado)
+	struct KochoRuntime
+	{
+		float flow;
+		int   tier;
+		int   rank;
+		int   combo;
+		int   lastAction; // 1=light,2=power,3=bash,4=spell,5=parry,6=dodge
+		int   repeatCount;
+		DWORD lastActionAt;
+		DWORD graceUntil;
+		DWORD lastTick;
+		int   odActive;
+		float odRemain;
+		float odMax;
+		float odCooldown;
+		int   swordHits;
+		int   daggerChain;
+		int   bowStreak;
+		int   spellswordArmed;
+		int   weaponCls; // 0=none,1=sword,2=dagger,3=axe,4=mace,5=bow,6=spellsword
+		char  alert[64];
+		int   alertNeg;
+		DWORD alertUntil;
+	};
+	KochoRuntime g_kocho = {};
 	std::map<UInt32, DWORD> g_hostile;		// inimigos do jogador: id -> ultimo golpe trocado com o jogador
 	volatile DWORD	g_execTick = 0;			// ultima execucao pedida (vigia da vida do jogador)
 	struct FleeSlot { int combat; DWORD lastLog; int seen; };
@@ -2359,7 +2413,7 @@ namespace
 		g_parryHitDone = 0;
 		g_blockHeld = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilSlowUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -2853,17 +2907,215 @@ namespace
 	float g_parryCapVal = 0.0f, g_parryBefore = 0.0f, g_parryCapMax = 0.0f, g_parryCapPeak = 0.0f;
 	Actor * ActorFromFormId(UInt32 id);
 	// ---- ataque perigoso (bosses e criaturas grandes): aviso, ignora o bloqueio; esquivar ou fazer parry
-	bool PerilousActive(UInt32 id, DWORD now)
+	void ReadPlayerHand(int right, float * w, int * ty);
+	bool AnyMenuOpen();
+	bool PerilousActiveEx(UInt32 id, DWORD now, bool * outIsBoss)
 	{
 		if(!g_cfg.perilEnabled) return false;
-		bool r = false;
+		bool r = false, b = false;
 		Lock();
 		{
 			std::map<UInt32, PerilSlot>::iterator it = g_peril.find(id);
-			if(it != g_peril.end() && now < it->second.until) r = true;
+			if(it != g_peril.end() && now < it->second.until) { r = true; b = it->second.isBoss; }
 		}
 		Unlock();
+		if(outIsBoss) *outIsBoss = b;
 		return r;
+	}
+	bool PerilousActive(UInt32 id, DWORD now) { return PerilousActiveEx(id, now, NULL); }
+	bool SgtmCheck()
+	{
+		if(g_sgtmState) return g_sgtmState > 0;
+		static const UInt8 sig[11] = { 0x80, 0x79, 0x2C, 0x00, 0x74, 0x18, 0x80, 0x7C, 0x24, 0x08, 0x00 };
+		__try
+		{
+			const UInt8 * p = (const UInt8 *)0x00A4B150;
+			bool match = true;
+			for(int i = 0; i < 11; i++) if(p[i] != sig[i]) { match = false; break; }
+			g_sgtmState = match ? 1 : -1;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { g_sgtmState = -1; }
+		if(g_sgtmState < 0) _MESSAGE("PERILOUS slow-mo: disabled (0x00A4B150 bytes mismatch)");
+		return g_sgtmState > 0;
+	}
+	void SetGlobalTimeMultSafe(float mult)
+	{
+		if(!SgtmCheck()) return;
+		if(mult < 0.1f) mult = 0.1f;
+		if(mult > 1.0f) mult = 1.0f;
+		__try
+		{
+			typedef void (__thiscall * SetTimeFn)(void *, float, int);
+			((SetTimeFn)0x00A4B150)((void *)0x01B4ADD0, mult, 0);
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+	void PlayPerilousWav()
+	{
+		if(!g_cfg.perilSound) return;
+		__try
+		{
+			char exePath[MAX_PATH] = {0};
+			GetModuleFileNameA(NULL, exePath, MAX_PATH);
+			char * slash = strrchr(exePath, '\\');
+			if(slash) *(slash + 1) = 0;
+			char wavPath[MAX_PATH] = {0};
+			_snprintf_s(wavPath, sizeof(wavPath), _TRUNCATE, "%sData\\sound\\fx\\inpa_sekiro\\PerilousAttack.wav", exePath);
+			PlaySoundA(wavPath, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+	void KochoSetAlert(const char * msg, bool neg, DWORD now)
+	{
+		_snprintf_s(g_kocho.alert, sizeof(g_kocho.alert), _TRUNCATE, "%s", msg ? msg : "");
+		g_kocho.alertNeg = neg ? 1 : 0;
+		g_kocho.alertUntil = now + 1500;
+	}
+	int KochoComputeTier(float flow)
+	{
+		if(flow >= 85.0f) return 3;
+		if(flow >= 55.0f) return 2;
+		if(flow >= 25.0f) return 1;
+		return 0;
+	}
+	int KochoComputeRank(float flow, int combo)
+	{
+		const float s = flow + (float)combo * 1.2f;
+		if(s >= 120.0f) return 9; // Z
+		if(s >= 100.0f) return 8; // SSS
+		if(s >= 85.0f)  return 7; // SS
+		if(s >= 72.0f)  return 6; // S
+		if(s >= 58.0f)  return 5; // A
+		if(s >= 45.0f)  return 4; // B
+		if(s >= 32.0f)  return 3; // C
+		if(s >= 20.0f)  return 2; // D
+		if(s >= 10.0f)  return 1; // E
+		return 0;                 // F
+	}
+	void KochoAddFlow(float base, int actionKind, bool countCombo, DWORD now)
+	{
+		if(!g_cfg.momEnabled || !ModOn()) return;
+		float mult = 1.0f;
+		if(actionKind > 0 && actionKind == g_kocho.lastAction)
+		{
+			g_kocho.repeatCount++;
+			mult = (g_kocho.repeatCount >= 2) ? 0.75f : 1.0f;
+		}
+		else if(actionKind > 0 && g_kocho.lastAction > 0)
+		{
+			g_kocho.repeatCount = 0;
+			mult = 1.50f; // Variety Bonus
+		}
+		if(actionKind > 0) g_kocho.lastAction = actionKind;
+		g_kocho.flow += base * mult;
+		if(g_kocho.flow > 100.0f) g_kocho.flow = 100.0f;
+		if(g_kocho.flow < 0.0f) g_kocho.flow = 0.0f;
+		if(countCombo) g_kocho.combo++;
+		g_kocho.lastActionAt = now;
+		g_kocho.graceUntil = now + 4500;
+		const int oldTier = g_kocho.tier;
+		g_kocho.tier = KochoComputeTier(g_kocho.flow);
+		g_kocho.rank = KochoComputeRank(g_kocho.flow, g_kocho.combo);
+		if(g_kocho.tier > oldTier)
+		{
+			if(g_kocho.tier == 1) KochoSetAlert("KINDLED", false, now);
+			else if(g_kocho.tier == 2) KochoSetAlert("SURGING - PASSIVE ON", false, now);
+			else if(g_kocho.tier == 3) KochoSetAlert("APEX KOCHO", false, now);
+		}
+		if(g_cfg.kochoAutoOd && !g_kocho.odActive && g_kocho.odCooldown <= 0.0f && g_kocho.flow >= 85.0f)
+		{
+			g_kocho.odActive = 1;
+			g_kocho.odMax = 8.0f;
+			g_kocho.odRemain = 8.0f;
+			KochoSetAlert("OVERDRIVE!", false, now);
+		}
+	}
+	int DetectKochoWeaponClass()
+	{
+		float wr = 0.0f, wl = 0.0f; int tr = 0, tl = 0;
+		ReadPlayerHand(1, &wr, &tr);
+		ReadPlayerHand(0, &wl, &tl);
+		if(tr >= 1 && tr <= 6 && tl == 8) return 6; // Spellsword (weapon + spell)
+		if(tr == 1 || tr == 5) return 1;            // Sword / Greatsword
+		if(tr == 2) return 2;                       // Dagger
+		if(tr == 3 || tr == 6) return 3;            // Axe / Battleaxe
+		if(tr == 4) return 4;                       // Mace / Warhammer
+		if(tr == 7 || tr == 9) return 5;            // Bow / Crossbow
+		return 0;
+	}
+	void TickKocho(DWORD now)
+	{
+		if(!g_kocho.lastTick) { g_kocho.lastTick = now; return; }
+		float dt = (float)(now - g_kocho.lastTick) * 0.001f;
+		g_kocho.lastTick = now;
+		if(dt <= 0.0f || dt > 0.5f) dt = 0.016f;
+		if(!g_cfg.momEnabled || !ModOn())
+		{
+			g_kocho.flow = 0.0f; g_kocho.tier = 0; g_kocho.rank = 0; g_kocho.combo = 0; g_kocho.odActive = 0;
+		}
+		else
+		{
+			g_kocho.weaponCls = DetectKochoWeaponClass();
+			if(g_kocho.odCooldown > 0.0f) { g_kocho.odCooldown -= dt; if(g_kocho.odCooldown < 0.0f) g_kocho.odCooldown = 0.0f; }
+			if(g_kocho.odActive)
+			{
+				g_kocho.odRemain -= dt;
+				if(g_kocho.odRemain <= 0.0f)
+				{
+					g_kocho.odActive = 0;
+					g_kocho.odCooldown = 12.0f;
+					g_kocho.flow = 30.0f;
+					KochoSetAlert("OVERDRIVE END", true, now);
+				}
+			}
+			else if(now > g_kocho.graceUntil && g_kocho.flow > 0.0f)
+			{
+				PlayerCharacter * pc = Engine::Player();
+				const bool inCombat = pc && ((Actor *)pc)->IsInCombat();
+				const float decay = inCombat ? 8.0f : 18.0f;
+				g_kocho.flow -= decay * dt;
+				if(g_kocho.flow <= 0.0f) { g_kocho.flow = 0.0f; g_kocho.combo = 0; g_kocho.swordHits = 0; g_kocho.daggerChain = 0; g_kocho.bowStreak = 0; }
+			}
+			g_kocho.tier = KochoComputeTier(g_kocho.flow);
+			g_kocho.rank = KochoComputeRank(g_kocho.flow, g_kocho.combo);
+		}
+		// Atualiza HUD unificado
+		KhaosHost::HudState hs;
+		memset(&hs, 0, sizeof(hs));
+		hs.show = (g_cfg.kochoHudEnabled && ModOn()) ? 1 : 0;
+		hs.preset = g_cfg.kochoHudPreset;
+		hs.posX = g_cfg.kochoHudX;
+		hs.posY = g_cfg.kochoHudY;
+		hs.scale = g_cfg.kochoHudScale / 100.0f;
+		hs.kochoActive = (g_cfg.momEnabled && (g_kocho.flow > 0.5f || g_kocho.odActive)) ? 1 : 0;
+		hs.flow = g_kocho.flow;
+		hs.tier = g_kocho.tier;
+		hs.rank = g_kocho.rank;
+		hs.combo = g_kocho.combo;
+		hs.overdrive = g_kocho.odActive;
+		hs.odRemain = g_kocho.odRemain;
+		hs.odMax = g_kocho.odMax;
+		hs.weaponCls = g_kocho.weaponCls;
+		if(g_kocho.alertUntil && (LONG)(now - g_kocho.alertUntil) < 0)
+		{
+			_snprintf_s(hs.alert, sizeof(hs.alert), _TRUNCATE, "%s", g_kocho.alert);
+			hs.alertNeg = g_kocho.alertNeg;
+			const float rem = (float)(g_kocho.alertUntil - now) / 1500.0f;
+			hs.alertAlpha = rem > 1.0f ? 1.0f : (rem < 0.0f ? 0.0f : rem);
+		}
+		Lock();
+		for(std::map<UInt32, PerilSlot>::iterator it = g_peril.begin(); it != g_peril.end(); ++it)
+		{
+			if(now < it->second.until)
+			{
+				hs.perilActive = 1;
+				hs.perilIsBoss = it->second.isBoss ? 1 : 0;
+				hs.perilFrac = g_cfg.perilWindowMs > 0 ? (float)(it->second.until - now) / (float)g_cfg.perilWindowMs : 0.5f;
+				break;
+			}
+		}
+		Unlock();
+		KhaosHost::SetHudState(hs);
 	}
 	void PerilousClear(UInt32 id)
 	{
@@ -2875,7 +3127,7 @@ namespace
 		Unlock();
 	}
 	// Estado de ataque do NPC (0 nada, 1 preparar, 2 golpe...) se for boss/grande e estiver perto do jogador; -1 caso contrario.
-	int ReadPerilousCandidate(UInt32 id)
+	int ReadPerilousCandidate(UInt32 id, bool * outIsBoss)
 	{
 		__try
 		{
@@ -2885,7 +3137,7 @@ namespace
 			if(Engine::LifeState(a) != 0) return -1;
 			ActorStats st;
 			if(!ReadActorStats(a, &st)) return -1;
-			if(!st.boss && !(st.mass >= g_cfg.giantMass)) return -1;
+			if(outIsBoss) *outIsBoss = (st.boss || st.mass >= g_cfg.giantMass);
 			const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
 			if(dx * dx + dy * dy > g_cfg.perilRange * g_cfg.perilRange) return -1;
 			return (int)((a->actorState.flags08 >> 28) & 0xF);
@@ -2904,6 +3156,11 @@ namespace
 	}
 	void TickPerilous(DWORD now)
 	{
+		if(g_perilSlowUntil && ((LONG)(now - g_perilSlowUntil) >= 0 || !g_cfg.perilEnabled || !ModOn() || AnyMenuOpen()))
+		{
+			g_perilSlowUntil = 0;
+			SetGlobalTimeMultSafe(1.0f);
+		}
 		if(!g_cfg.perilEnabled || now - g_perilTick < 60) return;
 		g_perilTick = now;
 		UInt32 ids[256]; int n = 0;
@@ -2912,17 +3169,21 @@ namespace
 		Unlock();
 		for(int i = 0; i < n; i++)
 		{
-			const int as = ReadPerilousCandidate(ids[i]);
+			bool isBoss = false;
+			const int as = ReadPerilousCandidate(ids[i], &isBoss);
 			if(as < 0) continue;
+			const int chance = isBoss ? g_cfg.perilBossChance : g_cfg.perilChance;
 			bool start = false;
 			Lock();
 			{
 				PerilSlot & sl = g_peril[ids[i]];
 				const bool attacking = (as == 1 || as == 2);
-				if(attacking && sl.prev == 0 && now >= sl.ready && (rand() % 100) < g_cfg.perilChance)
+				if(attacking && sl.prev == 0 && now >= sl.ready && chance > 0 && (rand() % 100) < chance)
 				{
+					sl.startAt = now;
 					sl.until = now + (DWORD)g_cfg.perilWindowMs;
 					sl.ready = now + (DWORD)(g_cfg.perilCooldown * 1000.0f);
+					sl.isBoss = isBoss;
 					start = true;
 				}
 				sl.prev = (as == 0) ? 0 : (attacking ? 1 : sl.prev);
@@ -2932,7 +3193,14 @@ namespace
 			Unlock();
 			if(start)
 			{
-				_MESSAGE("PERILOUS attack: %08X (warning)", ids[i]);
+				_MESSAGE("PERILOUS attack: %08X (boss=%d, chance=%d)", ids[i], isBoss ? 1 : 0, chance);
+				PlayPerilousWav();
+				if(g_cfg.perilSlowMo && g_cfg.perilSlowMoMs > 0 && g_cfg.perilSlowMoMult < 0.99f && !AnyMenuOpen())
+				{
+					g_perilSlowUntil = now + (DWORD)g_cfg.perilSlowMoMs;
+					SetGlobalTimeMultSafe(g_cfg.perilSlowMoMult);
+				}
+				KochoSetAlert(isBoss ? "PERILOUS BOSS!" : "PERILOUS!", true, now);
 				SendPerilousEvent(ids[i]);
 			}
 		}
@@ -3172,8 +3440,9 @@ namespace
 			float sc = 0.0f, sm = 0.0f;
 			if(ReadAV((Actor *)h.victimRef, 26, &sc, &sm) && sm > 0.0f && sc / sm < g_cfg.lowStamZone) dmg *= g_cfg.lowStamPoise;	// estamina baixa: poise mais fragil
 		}
-		const bool perilHit = h.victim.isPlayer && h.attackerIsActor && h.sourceKind != 2 && PerilousActive(h.attackerId, now);
-		if(perilHit) dmg *= g_cfg.perilDmgMult;
+		bool perilBoss = false;
+		const bool perilHit = h.victim.isPlayer && h.attackerIsActor && h.sourceKind != 2 && PerilousActiveEx(h.attackerId, now, &perilBoss);
+		if(perilHit) dmg *= (perilBoss ? g_cfg.perilBossPoiseMult : g_cfg.perilPoiseMult);
 		bool blocked = !perilHit && (h.flags & TESHitEvent::kFlag_Blocked) != 0;	// o ataque perigoso ignora o bloqueio
 		if(blocked && !h.victim.isPlayer && g_cfg.npcGuardRules && NpcBlockInvalid(h.victim.id, now))
 		{
@@ -3218,8 +3487,29 @@ namespace
 
 		if(perilHit)
 		{
-			if(!parry && !immune) _MESSAGE("PERILOUS attack landed on player (block ignored) by %08X", h.attackerId);
-			if(parry) _MESSAGE("PERILOUS attack parried: %08X takes extra posture", h.attackerId);
+			if(!parry && !immune) { _MESSAGE("PERILOUS attack landed on player (block ignored) by %08X (boss=%d)", h.attackerId, perilBoss ? 1 : 0); KochoAddFlow(-15.0f, 0, false, now); }
+			if(parry) { _MESSAGE("PERILOUS attack parried: %08X takes extra posture", h.attackerId); KochoAddFlow(28.0f, 5, true, now); KochoSetAlert("PERILOUS PARRY!", false, now); }
+		}
+		else if(parry && h.victim.isPlayer)
+		{
+			KochoAddFlow(parryPerfect ? 22.0f : 12.0f, 5, true, now);
+			KochoSetAlert(parryPerfect ? "PERFECT PARRY!" : "PARRY", false, now);
+		}
+		else if(h.victim.isPlayer && h.attackerIsActor)
+		{
+			KochoAddFlow(blocked ? -6.0f : -20.0f, 0, false, now);
+		}
+		else if(h.attacker.isPlayer && h.attackerIsActor && !h.victim.isPlayer)
+		{
+			const bool isPA = (h.flags & TESHitEvent::kFlag_PowerAttack) != 0;
+			const bool isBash = (h.flags & TESHitEvent::kFlag_Bash) != 0;
+			const int ak = isBash ? 3 : (isPA ? 2 : (h.sourceKind == 2 ? 4 : 1));
+			const float gain = isBash ? 12.0f : (isPA ? 14.0f : (h.sourceKind == 2 ? 10.0f : 8.0f));
+			KochoAddFlow(gain, ak, true, now);
+			if(g_kocho.weaponCls == 1) g_kocho.swordHits++;
+			else if(g_kocho.weaponCls == 2 && g_kocho.daggerChain < 5) g_kocho.daggerChain++;
+			else if(g_kocho.weaponCls == 5 && g_kocho.bowStreak < 5) g_kocho.bowStreak++;
+			if(g_kocho.weaponCls == 6 && ak == 4) g_kocho.spellswordArmed = 1;
 		}
 		const int atkCls = AttackClass(h);
 		if(h.victim.isPlayer) RefreshWornFromGame(now);	// v0.28.0: a classe de defesa do jogador nao depende do Papyrus
@@ -3780,7 +4070,36 @@ namespace
 						InterlockedIncrement(&g_hdBleed);
 					}
 				}
-				if(isPlayer && attacker && attacker != self && PerilousActive(attacker->formID, now)) { mult *= g_cfg.perilDmgMult; if(why[0] == 0) why = "perilous"; }
+				{
+					bool pBoss = false;
+					if(isPlayer && attacker && attacker != self && PerilousActiveEx(attacker->formID, now, &pBoss))
+					{
+						mult *= (pBoss ? g_cfg.perilBossDmgMult : g_cfg.perilDmgMult);
+						if(why[0] == 0) why = pBoss ? "perilous boss" : "perilous";
+					}
+				}
+				if(!isPlayer && attacker && attacker->formID == 0x14 && g_cfg.momEnabled && (g_kocho.tier > 0 || g_kocho.odActive))
+				{
+					const float maxPct = g_cfg.kochoDmgBonusPct * 0.01f;
+					float kBonus = 0.0f;
+					if(g_kocho.odActive) kBonus = maxPct;
+					else if(g_kocho.tier == 3) kBonus = maxPct * 0.57f;
+					else if(g_kocho.tier == 2) kBonus = maxPct * 0.34f;
+					else if(g_kocho.tier == 1) kBonus = maxPct * 0.17f;
+					// Passivas de classe ativas em Tier 2+ / Overdrive
+					if(g_kocho.tier >= 2 || g_kocho.odActive)
+					{
+						if(g_kocho.weaponCls == 1 && g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0)
+						{ kBonus += 0.18f; RestoreAV((Actor *)Engine::Player(), 26, 15.0f); }
+						else if(g_kocho.weaponCls == 2)
+						{ kBonus += (float)g_kocho.daggerChain * 0.06f; }
+						else if(g_kocho.weaponCls == 5)
+						{ kBonus += (float)g_kocho.bowStreak * 0.05f; }
+						else if(g_kocho.weaponCls == 6 && g_kocho.spellswordArmed)
+						{ kBonus += 0.25f; g_kocho.spellswordArmed = 0; }
+					}
+					if(kBonus > 0.0f) { mult *= (1.0f + kBonus); if(why[0] == 0) why = "kocho"; }
+				}
 				Unlock();
 				// v0.47.0: dificuldade e controlada EXCLUSIVAMENTE pelos GMSTs fDiffMultHPToPC*/ByPC* em ApplyHealthGMST()
 				if(!isPlayer && attacker && attacker->formID == 0x14 && g_bowShotMult > 1.01f && (LONG)(now - g_bowShotUntil) < 0)
@@ -4300,7 +4619,7 @@ namespace
 				}
 			}
 			// golpe forte: os "attackPowerStart*" sao ENTRADAS do grafo (o Papyrus nao as ve); o gancho ve-as no jogador e nos NPC
-			if(evn && evn->data && (_strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0) && holder)
+			if(evn && evn->data && (_strnicmp(evn->data, "attackPower", 11) == 0 || _strnicmp(evn->data, "bashPower", 9) == 0 || _strnicmp(evn->data, "paStart", 7) == 0 || _strnicmp(evn->data, "powerAttack", 11) == 0) && holder)
 			{
 				const UInt32 pid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
 				const DWORD pnow = GetTickCount();
@@ -5255,11 +5574,12 @@ namespace
 			{ std::map<UInt32, LockJob>::iterator jf = g_lockJobs.find(ids[i]); if(jf != g_lockJobs.end()) { jt = jf->second.tier; jatk = jf->second.atk; } }
 			Unlock();
 			if(!a || Engine::LifeState(a) != 0) drop = true;
-			else if(jt > 0 && g_cfg.behavior)
+			else if(g_cfg.behavior)
 			{
 				TESObjectREFR * atkRef = NULL;
 				if(jatk) { TESForm * af = LookupFormByID(jatk); if(af && af->formType == kFormType_Character) atkRef = (TESObjectREFR *)af; }
-				ok = NativeStaggerTier((TESObjectREFR *)a, jt, atkRef) || NativeStagger((TESObjectREFR *)a);
+				const int poiseTier = (jt >= 3 && jt <= 4) ? jt : (IsBossActor(a) ? 4 : 3);
+				ok = NativeStaggerSize((TESObjectREFR *)a, poiseTier, atkRef);
 			}
 			else ok = NativeStagger((TESObjectREFR *)a);
 			Lock();
@@ -5268,8 +5588,8 @@ namespace
 			{
 				if(drop) g_lockJobs.erase(it);
 				else if(ok) { it->second.fails = 0; it->second.nextAt = now + (DWORD)g_cfg.lockRepeatMs; }
-				else if(++it->second.fails > g_cfg.lockMaxRetries) g_lockJobs.erase(it);
-				else it->second.nextAt = now + (DWORD)g_cfg.lockRetryMs;
+				else if(++it->second.fails >= 2) g_lockJobs.erase(it);
+				else it->second.nextAt = now + (DWORD)(g_cfg.lockRetryMs > 350 ? g_cfg.lockRetryMs : 350);
 			}
 			Unlock();
 		}
@@ -5788,7 +6108,13 @@ namespace
 		g_lastSwingTick = GetTickCount();
 		if(!ModOn() || !g_cfg.stamEnabled || g_cfg.swingCostPlayer <= 0.0f) return 0.0f;
 		const DWORD now = GetTickCount();
-		if(mode == 0 && g_powerIntent && now - g_powerIntent < 1500) { mode = 1; g_powerIntent = 0; }	// golpe forte visto pelo gancho
+		if(mode == 0 && g_powerIntent && now - g_powerIntent < 2000) { mode = 1; g_powerIntent = 0; }	// golpe forte visto pelo gancho
+		if(mode == 0 && g_m1DownTick && now - g_m1DownTick >= 220)
+		{
+			PlayerCharacter * p2 = Engine::Player();
+			const UInt32 ast = p2 ? ((((Actor *)p2)->actorState.flags08 >> 28) & 0xF) : 0;
+			if(ast == 1 || ast == 2 || rightType == 5 || rightType == 6) { mode = 1; }
+		}
 		if(mode == 0 && now < g_powerUntil) return 0.0f;	// o golpe forte ja pagou
 		int ty = rightType;
 		if(ty < 0 || ty > 12) ty = 1;
@@ -5800,13 +6126,13 @@ namespace
 			else
 			{
 				c = WeightCost(weight) * g_cfg.typeMult[ty];
-				if(mode == 1) { c *= g_cfg.powerMult2; g_powerUntil = now + 350; }
+				if(mode == 1) { c *= g_cfg.powerMult2; g_powerUntil = now + 900; }
 			}
 		}
 		else
 		{
 			c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty];
-			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 350; }
+			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 900; }
 			else if(mode == 2) c = g_cfg.swingCostPlayer * g_cfg.bashCostMult;
 			c *= 1.0f + (PlayerArmor() / 100.0f) * g_cfg.armorCostFactor;
 		}
@@ -6284,7 +6610,9 @@ namespace
 			TickRecover(now);
 			TickParryCap(now);
 			TickBlockReact(now);
+			if((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) { if(!g_m1DownTick) g_m1DownTick = now; } else { g_m1DownTick = 0; }
 			TickPerilous(now);
+			TickKocho(now);
 			ModStateTick();
 			TickFleeWatch(now);
 			if(g_cfg.diag)

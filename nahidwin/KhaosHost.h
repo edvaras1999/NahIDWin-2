@@ -294,7 +294,44 @@ namespace KhaosHost
 		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
 	}
 
-	inline int TabCount() { return 5; }
+	inline const char * const * ChoicesHudPreset()
+	{
+		static const char * en[] = { "RPG Classic" };
+		return en;
+	}
+
+	// v0.48.0: Estado ao vivo do HUD unificado Kocho + Perilous (preenchido pela DLL)
+	struct HudState
+	{
+		int		show;			// 1 = HUD ligado no INI
+		int		preset;			// 0 = RPG Classic
+		float	posX;			// 0..100 % da largura
+		float	posY;			// 0..100 % da altura
+		float	scale;			// 0.6..1.8
+		int		kochoActive;	// 1 = mostrar barra Kocho
+		float	flow;			// 0..100
+		int		tier;			// 0..3 (Kindled/Surging/Apex)
+		int		rank;			// 0..9 (F..Z)
+		int		combo;			// hits
+		int		overdrive;		// 1 = ativo
+		float	odRemain;		// segundos
+		float	odMax;			// segundos
+		int		weaponCls;		// 0=Unarmed, 1=Sword, 2=Dagger, 3=Axe, 4=Mace, 5=Bow, 6=Spellsword
+		char	alert[64];		// alerta curto flutuante
+		int		alertNeg;		// 1 = vermelho/negativo
+		float	alertAlpha;		// 0..1
+		int		perilActive;	// 1 = aviso Perilous ativo
+		int		perilIsBoss;	// 1 = Perilous de Boss
+		float	perilFrac;		// 0..1 progresso do aviso
+	};
+	inline HudState & Hud()
+	{
+		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f };
+		return h;
+	}
+	inline void SetHudState(const HudState & s) { Hud() = s; }
+
+	inline int TabCount() { return 6; }
 	inline const char * TabName(int tab)
 	{
 		switch(tab)
@@ -304,6 +341,7 @@ namespace KhaosHost
 			case 2: return Tr("Poise/Posture", "Poise/Postura", "Poise/Postura");
 			case 3: return Tr("Stamina",       "Estamina",      "Estamina");
 			case 4: return Tr("Advanced",      "Avancado",      "Avanzado");
+			case 5: return Tr("Special",       "Especial",      "Especial");
 		}
 		return "";
 	}
@@ -380,6 +418,27 @@ namespace KhaosHost
 		list.push_back({ 4, kToggle, Tr("Deflect needs prior parry", "Deflect exige parry antes", "Deflect exige parry"),     "Magic",         "DeflectRequireParry", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 4, kToggle, Tr("Diagnostic logging",        "Diagnostico no log",        "Diagnostico en log"),      "Diagnostics",   "Enabled",             0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 4, kAction, Tr("Reset INI defaults",        "Repor padroes do INI",      "Restablecer INI"),         "",              "",                    0, 0, 0, 0, nullptr, nullptr, 0, kActReset });
+
+		// Tab 5: Special (Kocho + HUD unificado + Perilous)
+		list.push_back({ 5, kToggle, Tr("Kocho enabled",             "Kocho ativo",               "Kocho activo"),            "Interruptores", "Kocho",               0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kToggle, Tr("Kocho auto-overdrive",      "Kocho overdrive auto",      "Kocho overdrive auto"),    "Kocho",         "AutoOverdrive",       0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("Kocho max damage bonus (%)", "Kocho bonus dano max (%)",  "Kocho bono dano max (%)"), "Kocho",         "DamageBonusPercent",  0.0f, 100.0f, 5.0f, 35.0f, "%.0f", nullptr, 0, kActNone });
+		list.push_back({ 5, kToggle, Tr("Unified HUD",               "HUD unificado",             "HUD unificado"),           "Kocho",         "HudEnabled",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kChoice, Tr("HUD preset",                "Preset do HUD",             "Preset del HUD"),          "Kocho",         "HudPreset",           0, 0, 1, 0, nullptr, ChoicesHudPreset(), 1, kActNone });
+		list.push_back({ 5, kFloat,  Tr("HUD X (%)",                 "HUD X (%)",                 "HUD X (%)"),               "Kocho",         "HudPosX",             5.0f, 95.0f, 1.0f, 84.0f, "%.0f", nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("HUD Y (%)",                 "HUD Y (%)",                 "HUD Y (%)"),               "Kocho",         "HudPosY",             5.0f, 95.0f, 1.0f, 76.0f, "%.0f", nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("HUD scale (%)",             "Escala do HUD (%)",         "Escala del HUD (%)"),      "Kocho",         "HudScale",            60.0f, 180.0f, 5.0f, 100.0f, "%.0f", nullptr, 0, kActNone });
+		list.push_back({ 5, kToggle, Tr("Perilous attacks",          "Ataques Perilous",          "Ataques Perilous"),        "Interruptores", "Perilous",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kInt,    Tr("Perilous NPC chance (%)",   "Chance Perilous NPC (%)",   "Prob Perilous NPC (%)"),   "Perilous",      "ChancePercent",       0, 100, 1, 15, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kInt,    Tr("Perilous boss chance (%)",  "Chance Perilous boss (%)",  "Prob Perilous jefe (%)"),  "Perilous",      "BossChancePercent",   0, 100, 1, 35, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("Perilous dmg mult",         "Perilous mult dano",        "Perilous mult dano"),      "Perilous",      "DamageMult",          1.0f, 4.0f, 0.1f, 1.5f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("Perilous boss dmg mult",    "Perilous dano boss",        "Perilous dano jefe"),      "Perilous",      "BossDamageMult",      1.0f, 5.0f, 0.1f, 2.0f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("Perilous poise mult",       "Perilous mult poise",       "Perilous mult poise"),     "Perilous",      "PoiseMult",           1.0f, 4.0f, 0.1f, 1.5f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("Perilous posture mult",     "Perilous mult postura",     "Perilous mult postura"),   "Perilous",      "PostureMult",         1.0f, 4.0f, 0.1f, 1.5f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 5, kToggle, Tr("Perilous sound",            "Som Perilous",              "Sonido Perilous"),         "Perilous",      "SoundEnabled",        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kToggle, Tr("Perilous slow-mo",          "Slow-mo Perilous",          "Slow-mo Perilous"),        "Perilous",      "SlowMoEnabled",       0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kFloat,  Tr("Slow-mo speed",             "Velocidade slow-mo",        "Velocidad slow-mo"),       "Perilous",      "SlowMoMult",          0.15f, 1.0f, 0.05f, 0.35f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 5, kInt,    Tr("Slow-mo duration (ms)",     "Duracao slow-mo (ms)",      "Duracion slow-mo (ms)"),   "Perilous",      "SlowMoMs",            100, 1500, 50, 450, nullptr, nullptr, 0, kActNone });
 
 		return list;
 	}
@@ -1081,14 +1140,170 @@ namespace KhaosHost
 		}
 	}
 
+	inline unsigned int RankColor(int rank, int overdrive)
+	{
+		if(overdrive) return 0xFFFFD166u;
+		switch(rank)
+		{
+			case 0: return 0xFFB0B8C4u; // F
+			case 1: return 0xFF9EC5ABu; // E
+			case 2: return 0xFF66BB6Au; // D
+			case 3: return 0xFF4FC3F7u; // C
+			case 4: return 0xFF42A5F5u; // B
+			case 5: return 0xFFAB47BCu; // A
+			case 6: return 0xFFFFCA28u; // S
+			case 7: return 0xFFFF9800u; // SS
+			case 8: return 0xFFFF5252u; // SSS
+			default: return 0xFFFFE082u; // Z
+		}
+	}
+
+	inline const char * RankLabel(int rank)
+	{
+		static const char * kRanks[10] = { "F", "E", "D", "C", "B", "A", "S", "SS", "SSS", "Z" };
+		if(rank < 0) rank = 0;
+		if(rank > 9) rank = 9;
+		return kRanks[rank];
+	}
+
+	inline const char * WeaponPassiveLabel(int cls)
+	{
+		switch(cls)
+		{
+			case 1: return "RIPOSTE";
+			case 2: return "LETHAL CHAIN";
+			case 3: return "HEMORRHAGE";
+			case 4: return "SUNDER";
+			case 5: return "DEADEYE";
+			case 6: return "ARCANE SURGE";
+			default: return "";
+		}
+	}
+
+	inline void DrawUnifiedHud(int width, int height, bool preview)
+	{
+		const HudState & h = Hud();
+		if(!preview && !h.show) return;
+
+		const float sc = (h.scale >= 0.6f && h.scale <= 1.8f) ? h.scale : 1.0f;
+		const float cx = (h.posX / 100.0f) * (float)width;
+		const float cy = (h.posY / 100.0f) * (float)height;
+
+		const bool drawKocho = preview || (h.kochoActive != 0) || (h.flow > 0.5f) || (h.alertAlpha > 0.01f);
+		if(drawKocho)
+		{
+			const float bw = 228.0f * sc;
+			const float bh = 68.0f * sc;
+			const float x0 = cx - bw * 0.5f;
+			const float y0 = cy - bh * 0.5f;
+
+			const int rank = preview ? 6 : h.rank;
+			const int od = preview ? 0 : h.overdrive;
+			const float flow = preview ? 72.0f : (h.flow < 0.0f ? 0.0f : (h.flow > 100.0f ? 100.0f : h.flow));
+			const int combo = preview ? 12 : h.combo;
+			const int tier = preview ? 2 : h.tier;
+			const int wcls = preview ? 1 : h.weaponCls;
+			const unsigned int rc = RankColor(rank, od);
+			const unsigned int gold = od ? 0xFFFFD166u : 0xFFC6A15Bu;
+			const unsigned int panelBg = 0xCC111318u;
+
+			// Sombra + fundo RPG escuro + moldura dupla bronze/dourada
+			AddRect(x0 + 3.0f * sc, y0 + 3.0f * sc, bw, bh, 0x77000000u);
+			AddRect(x0, y0, bw, bh, panelBg);
+			AddBorder(x0, y0, bw, bh, 1.5f * sc, gold);
+			AddBorder(x0 + 3.0f * sc, y0 + 3.0f * sc, bw - 6.0f * sc, bh - 6.0f * sc, 1.0f, 0x55C6A15Bu);
+
+			// Medalhao do rank a esquerda (F..Z)
+			const float rx = x0 + 8.0f * sc;
+			const float ry = y0 + 8.0f * sc;
+			const float rs = 52.0f * sc;
+			AddRect(rx, ry, rs, rs, 0xDD1A1E26u);
+			AddBorder(rx, ry, rs, rs, 1.5f * sc, rc);
+			const char * rlbl = RankLabel(rank);
+			const float rfs = (rank >= 7 ? 20.0f : 26.0f) * sc;
+			const float rw = MeasureText(rlbl, rfs);
+			AddText(rx + (rs - rw) * 0.5f, ry + (rs - rfs) * 0.48f, rc, rlbl, rfs);
+
+			// Titulo "KOCHO" + Combo hits
+			const float tx = rx + rs + 10.0f * sc;
+			const float barW = bw - (tx - x0) - 12.0f * sc;
+			AddText(tx, y0 + 9.0f * sc, gold, od ? "KOCHO OVERDRIVE" : "KOCHO", 11.0f * sc);
+			char cbuf[32];
+			_snprintf_s(cbuf, sizeof(cbuf), _TRUNCATE, "%d HIT", combo);
+			const float cw = MeasureText(cbuf, 13.0f * sc);
+			AddText(tx + barW - cw, y0 + 8.0f * sc, 0xFFF2F4F8u, cbuf, 13.0f * sc);
+
+			// Barra de progresso RPG (0..100) com divisores de tier (25 / 55 / 85)
+			const float bx = tx;
+			const float by = y0 + 29.0f * sc;
+			const float bhh = 12.0f * sc;
+			AddRect(bx, by, barW, bhh, 0xFF232732u);
+			const float frac = od ? (h.odMax > 0.01f ? (h.odRemain / h.odMax) : 1.0f) : (flow / 100.0f);
+			const float clamped = frac < 0.0f ? 0.0f : (frac > 1.0f ? 1.0f : frac);
+			AddRect(bx, by, barW * clamped, bhh, rc);
+			AddRect(bx + barW * 0.25f, by, 1.0f, bhh, 0x99000000u);
+			AddRect(bx + barW * 0.55f, by, 1.0f, bhh, 0x99000000u);
+			AddRect(bx + barW * 0.85f, by, 1.0f, bhh, 0x99000000u);
+			AddBorder(bx, by, barW, bhh, 1.0f, 0xAA8C7343u);
+
+			// Rodape: nome do tier + passiva ativa
+			const char * tname = od ? "OVERDRIVE" : (tier >= 3 ? "APEX" : (tier == 2 ? "SURGING" : (tier == 1 ? "KINDLED" : "CALM")));
+			AddText(tx, y0 + 46.0f * sc, 0xFFD0D6E0u, tname, 10.5f * sc);
+			const char * wname = (tier >= 2 || od) ? WeaponPassiveLabel(wcls) : "";
+			if(wname[0])
+			{
+				const float ww = MeasureText(wname, 10.0f * sc);
+				AddText(tx + barW - ww, y0 + 46.0f * sc, gold, wname, 10.0f * sc);
+			}
+
+			// Alerta curto flutuante acima do painel
+			if(!preview && h.alertAlpha > 0.02f && h.alert[0])
+			{
+				const unsigned int aByte = (unsigned int)(h.alertAlpha * 255.0f) & 0xFFu;
+				const unsigned int aCol = (aByte << 24) | (h.alertNeg ? 0x00FF5252u : 0x00FFD166u);
+				const float aw = MeasureText(h.alert, 13.0f * sc);
+				AddText(cx - aw * 0.5f, y0 - 20.0f * sc, aCol, h.alert, 13.0f * sc);
+			}
+		}
+
+		// Aviso Perilous pulsante (losango + faixa vermelha no topo-centro)
+		if(!preview && h.perilActive)
+		{
+			const float px = (float)width * 0.5f;
+			const float py = (float)height * 0.19f;
+			const unsigned int red = h.perilIsBoss ? 0xFFFF2222u : 0xFFE53935u;
+			const float pulse = 0.85f + 0.15f * sinf((float)GetTickCount() * 0.022f);
+			const float d = 24.0f * sc * pulse;
+			AddTri(px, py - d, px + d, py, px, py + d, red);
+			AddTri(px, py - d, px, py + d, px - d, py, red);
+			AddTri(px, py - d * 0.62f, px + d * 0.62f, py, px, py + d * 0.62f, 0xEE180808u);
+			AddTri(px, py - d * 0.62f, px, py + d * 0.62f, px - d * 0.62f, py, 0xEE180808u);
+			const char * excl = "!";
+			const float ew = MeasureText(excl, 24.0f * sc);
+			AddText(px - ew * 0.5f, py - 12.0f * sc, 0xFFFFF3E0u, excl, 24.0f * sc);
+			const char * plbl = h.perilIsBoss ? "PERILOUS BOSS" : "PERILOUS";
+			const float pw = MeasureText(plbl, 14.0f * sc);
+			AddRect(px - pw * 0.5f - 8.0f * sc, py + d + 4.0f * sc, pw + 16.0f * sc, 20.0f * sc, 0xCC1A0808u);
+			AddText(px - pw * 0.5f, py + d + 7.0f * sc, 0xFFFFD166u, plbl, 14.0f * sc);
+		}
+	}
+
 	inline void RenderFrame(void * hwnd, void * devicePtr, int width, int height)
 	{
-		if(!IsMenuOpen() || !devicePtr || width < 320 || height < 240) return;
+		if(!devicePtr || width < 320 || height < 240) return;
+		const HudState & hud = Hud();
+		const bool wantHud = hud.show && (hud.kochoActive || hud.flow > 0.5f || hud.alertAlpha > 0.02f || hud.perilActive);
+		const bool menuOpen = IsMenuOpen();
+		if(!menuOpen && !wantHud) return;
 
-		RefreshTheme();
-		ClampPanel(width, height);
-		PollInputs(hwnd, width, height);
-		if(!IsMenuOpen()) return;
+		if(menuOpen)
+		{
+			RefreshTheme();
+			ClampPanel(width, height);
+			PollInputs(hwnd, width, height);
+		}
+		const bool drawMenu = IsMenuOpen();
+		if(!drawMenu && !wantHud) return;
 
 		IDirect3DDevice9 * dev = (IDirect3DDevice9 *)devicePtr;
 		if(!BuildAtlas(dev)) return;
@@ -1100,6 +1315,13 @@ namespace KhaosHost
 		MenuState & st = St();
 		const Theme & t = Thm();
 		Verts().clear();
+
+		if(!drawMenu)
+		{
+			DrawUnifiedHud(width, height, false);
+		}
+		else
+		{
 
 		const float px = (float)st.panelX;
 		const float py = (float)st.panelY;
@@ -1236,8 +1458,12 @@ namespace KhaosHost
 		// Grip de redimensionamento no canto inferior direito
 		AddTri(px + pw - 16.0f, py + ph - 2.0f, px + pw - 2.0f, py + ph - 2.0f, px + pw - 2.0f, py + ph - 16.0f, t.accent);
 
+		// Preview ao vivo do HUD na aba Especial
+		if(st.tab == 5) DrawUnifiedHud(width, height, true);
+
 		// Cursor proprio sempre por cima
 		AddCursor((float)st.mouseX, (float)st.mouseY);
+		}
 
 		// Render em unico lote D3D9 dentro de BeginScene/EndScene
 		const HRESULT hrBegin = dev->BeginScene();
