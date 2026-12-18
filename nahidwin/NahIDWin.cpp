@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.3 (link fix: use ReadPlayerHand for bow detection)"
+#define PLUGIN_VERSION_STR	"0.47.4 (bowAttackStart, native DLL stamina regen tick, Kokusen E-key 30 pct rule)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -4454,7 +4454,7 @@ namespace
 							static volatile LONG bowLogCnt = 0;
 							if(InterlockedIncrement(&bowLogCnt) <= 40) _MESSAGE("BOW-EVENT: %s", ename);
 						}
-						bool isBowDraw = (_stricmp(ename, "bowDraw") == 0 || _stricmp(ename, "bowDrawStart") == 0 || _stricmp(ename, "arrowAttach") == 0 || _stricmp(ename, "bowZoomStart") == 0);
+						bool isBowDraw = (_stricmp(ename, "bowAttackStart") == 0 || _stricmp(ename, "bowDraw") == 0 || _stricmp(ename, "bowDrawStart") == 0 || _stricmp(ename, "arrowAttach") == 0 || _stricmp(ename, "bowZoomStart") == 0);
 						if(!isBowDraw && _stricmp(ename, "attackStart") == 0)
 						{
 							float bw = 0.0f; int bty = 0;
@@ -5302,6 +5302,49 @@ namespace
 		}
 	}
 
+	// v0.47.4: controlo nativo de regeneracao de estamina frame-a-frame (sem depender de Papyrus)
+	void TickStaminaRegen(DWORD now)
+	{
+		if(!g_cfg.stamEnabled || !ModOn() || AnyMenuOpen()) return;
+		PlayerCharacter * p = Engine::Player();
+		if(!p || Engine::LifeState((Actor *)p) != 0) return;
+		static DWORD lastTick = 0;
+		static float lastStam = -1.0f;
+		const DWORD dtMs = lastTick ? (now - lastTick) : 0;
+		if(lastTick && dtMs < 20) return;
+		float cur = 0.0f, mx = 0.0f;
+		if(!ReadAV((Actor *)p, 26, &cur, &mx) || mx <= 0.0f) return;
+		const float gain = (lastStam >= 0.0f && cur > lastStam && dtMs > 0 && dtMs < 500) ? (cur - lastStam) : 0.0f;
+		const bool paused = (g_bowDrawing != 0) ||
+			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
+			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
+		float adj = 0.0f;
+		if(paused)
+		{
+			if(gain > 0.001f) adj = -gain;
+		}
+		else if(g_blockHeld)
+		{
+			if(gain > 0.001f && g_cfg.regenBlockMult < 1.0f)
+				adj = -gain * (1.0f - g_cfg.regenBlockMult);
+		}
+		else
+		{
+			const bool sprinting = ((p->actorState.flags04 & 0x0100) != 0);
+			if(!sprinting && gain > 0.001f && g_cfg.regenNeutralMult > 1.0f)
+				adj = gain * (g_cfg.regenNeutralMult - 1.0f);
+		}
+		if(adj != 0.0f)
+		{
+			RestoreAV((Actor *)p, 26, adj);
+			cur += adj;
+			if(cur < 0.0f) cur = 0.0f;
+			if(cur > mx) cur = mx;
+		}
+		lastStam = cur;
+		lastTick = now;
+	}
+
 	void TickBlockResend(DWORD now)
 	{
 		const bool suppressed = (g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0) ||
@@ -5435,15 +5478,24 @@ namespace
 			Lock(); g_states.erase(best); Unlock();
 			return;
 		}
+		bool kokusenNonLethal = false;
+		if(g_cfg.execMode == 4 && hm > 0.0f && (hc / hm) > g_cfg.kokusenLethalHpFrac)
+			kokusenNonLethal = true;
 		Lock();
 		{
 			StateMap::iterator ie = g_states.find(best);
-			if(ie != g_states.end()) { ie->second.lastExec = now; ie->second.lethalUntil = 0; ie->second.lethalFrom = 0; }
+			if(ie != g_states.end())
+			{
+				ie->second.lastExec = now;
+				ie->second.lethalUntil = 0;
+				ie->second.lethalFrom = 0;
+				if(kokusenNonLethal) ie->second.kokusenCritUntil = now + 5000;
+			}
 		}
 		Unlock();
 		g_execAtk = 0x14;
-		_MESSAGE("execute key: Activate pressed near posture-broken %08X", best);
-		SendExecuteEvent((TESObjectREFR *)f, (big && !g_cfg.execBigKill) ? "script" : "kokusen", hc, hm);
+		_MESSAGE("execute key: Activate pressed near posture-broken %08X (hp %.0f/%.0f, %s)", best, hc, hm, kokusenNonLethal ? "kokusen crit 3x" : "lethal");
+		SendExecuteEvent((TESObjectREFR *)f, (kokusenNonLethal || (big && !g_cfg.execBigKill)) ? "script" : "kokusen", hc, hm);
 	}
 
 	void OnInput(InputEvent * first)
@@ -6193,6 +6245,7 @@ namespace
 			TickLockJobs(now);
 			TickBlockResend(now);
 			TickBowCharge(now);
+			TickStaminaRegen(now);
 			TickNpcSwings(now);
 			TickNpcSwingEvents(now);
 			TickRegenHold(now);
