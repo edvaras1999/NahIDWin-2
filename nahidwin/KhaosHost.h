@@ -600,10 +600,9 @@ namespace KhaosHost
 		if(px < 5.0f) px = 5.0f; if(px > 95.0f) px = 95.0f;
 		if(py < 5.0f) py = 5.0f; if(py > 95.0f) py = 95.0f;
 		if(scPct < 60.0f) scPct = 60.0f; if(scPct > 180.0f) scPct = 180.0f;
-		char buf[32];
-		sprintf_s(buf, sizeof(buf), "%.1f", px); WritePrivateProfileStringA("Kocho", "HudPosX", buf, IniPath());
-		sprintf_s(buf, sizeof(buf), "%.1f", py); WritePrivateProfileStringA("Kocho", "HudPosY", buf, IniPath());
-		sprintf_s(buf, sizeof(buf), "%.0f", scPct); WritePrivateProfileStringA("Kocho", "HudScale", buf, IniPath());
+		WriteIniF("Kocho", "HudPosX", px);
+		WriteIniF("Kocho", "HudPosY", py);
+		WriteIniF("Kocho", "HudScale", scPct);
 		Hud().posX = px;
 		Hud().posY = py;
 		Hud().scale = scPct / 100.0f;
@@ -623,7 +622,7 @@ namespace KhaosHost
 		Hud().posY = st.hudBackupY;
 		Hud().scale = st.hudBackupScale / 100.0f;
 		Hud().show = 1;
-		WritePrivateProfileStringA("Kocho", "HudEnabled", "1", IniPath());
+		WriteIniI("Kocho", "HudEnabled", 1);
 		NotifyChanged();
 	}
 
