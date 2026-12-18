@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.0 (Kocho RPG HUD, native Perilous slow-mo, 2H PA and POISE tier stagger fix)"
+#define PLUGIN_VERSION_STR	"0.48.1 (independent RPG HUD with fade and translucent glass)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -1016,6 +1016,7 @@ namespace
 		char  alert[64];
 		int   alertNeg;
 		DWORD alertUntil;
+		float hudAlpha;
 	};
 	KochoRuntime g_kocho = {};
 	std::map<UInt32, DWORD> g_hostile;		// inimigos do jogador: id -> ultimo golpe trocado com o jogador
@@ -3082,7 +3083,13 @@ namespace
 		// Atualiza HUD unificado
 		KhaosHost::HudState hs;
 		memset(&hs, 0, sizeof(hs));
-		hs.show = (g_cfg.kochoHudEnabled && ModOn()) ? 1 : 0;
+		const bool hudAllowed = (g_cfg.kochoHudEnabled && ModOn() && !AnyMenuOpen());
+		const bool hasActiveState = (g_cfg.momEnabled && (g_kocho.flow > 0.5f || g_kocho.combo > 0 || g_kocho.odActive));
+		const float targetAlpha = (hudAllowed && hasActiveState) ? 1.0f : 0.0f;
+		if(g_kocho.hudAlpha < targetAlpha) { g_kocho.hudAlpha += dt * 4.5f; if(g_kocho.hudAlpha > targetAlpha) g_kocho.hudAlpha = targetAlpha; }
+		else if(g_kocho.hudAlpha > targetAlpha) { g_kocho.hudAlpha -= dt * 1.2f; if(g_kocho.hudAlpha < targetAlpha) g_kocho.hudAlpha = targetAlpha; }
+		hs.show = hudAllowed ? 1 : 0;
+		hs.hudAlpha = g_kocho.hudAlpha;
 		hs.preset = g_cfg.kochoHudPreset;
 		hs.posX = g_cfg.kochoHudX;
 		hs.posY = g_cfg.kochoHudY;
@@ -6612,6 +6619,13 @@ namespace
 			TickBlockReact(now);
 			if((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) { if(!g_m1DownTick) g_m1DownTick = now; } else { g_m1DownTick = 0; }
 			TickPerilous(now);
+			static bool s_presentTried = false;
+			if(!s_presentTried && g_cfg.kochoHudEnabled)
+			{
+				s_presentTried = true;
+				const bool ok = KhaosHost::InstallPresentHookFromDummy();
+				_MESSAGE("HUD Present hook: %s", ok ? "installed (independent of KHA OS)" : "waiting for KHA OS device");
+			}
 			TickKocho(now);
 			ModStateTick();
 			TickFleeWatch(now);

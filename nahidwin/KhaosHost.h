@@ -323,10 +323,11 @@ namespace KhaosHost
 		int		perilActive;	// 1 = aviso Perilous ativo
 		int		perilIsBoss;	// 1 = Perilous de Boss
 		float	perilFrac;		// 0..1 progresso do aviso
+		float	hudAlpha;		// 0..1 fade global do painel Kocho
 	};
 	inline HudState & Hud()
 	{
-		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f };
+		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f, 0.0f };
 		return h;
 	}
 	inline void SetHudState(const HudState & s) { Hud() = s; }
@@ -1180,44 +1181,57 @@ namespace KhaosHost
 		}
 	}
 
-	inline void DrawUnifiedHud(int width, int height, bool preview)
+	inline unsigned int ScaleAlpha(unsigned int col, float mult)
+	{
+		if(mult < 0.0f) mult = 0.0f;
+		if(mult > 1.0f) mult = 1.0f;
+		const unsigned int a = (col >> 24) & 0xFFu;
+		const unsigned int na = (unsigned int)((float)a * mult) & 0xFFu;
+		return (na << 24) | (col & 0x00FFFFFFu);
+	}
+
+	inline void DrawUnifiedHud(int width, int height, bool /*preview*/)
 	{
 		const HudState & h = Hud();
-		if(!preview && !h.show) return;
+		if(!h.show) return;
 
 		const float sc = (h.scale >= 0.6f && h.scale <= 1.8f) ? h.scale : 1.0f;
 		const float cx = (h.posX / 100.0f) * (float)width;
 		const float cy = (h.posY / 100.0f) * (float)height;
+		const float ha = h.hudAlpha < 0.0f ? 0.0f : (h.hudAlpha > 1.0f ? 1.0f : h.hudAlpha);
 
-		const bool drawKocho = preview || (h.kochoActive != 0) || (h.flow > 0.5f) || (h.alertAlpha > 0.01f);
-		if(drawKocho)
+		// Painel Kocho real (com fade suave e 100% invisivel quando zerado/fora de combate)
+		if(ha > 0.01f)
 		{
 			const float bw = 228.0f * sc;
 			const float bh = 68.0f * sc;
 			const float x0 = cx - bw * 0.5f;
 			const float y0 = cy - bh * 0.5f;
 
-			const int rank = preview ? 6 : h.rank;
-			const int od = preview ? 0 : h.overdrive;
-			const float flow = preview ? 72.0f : (h.flow < 0.0f ? 0.0f : (h.flow > 100.0f ? 100.0f : h.flow));
-			const int combo = preview ? 12 : h.combo;
-			const int tier = preview ? 2 : h.tier;
-			const int wcls = preview ? 1 : h.weaponCls;
-			const unsigned int rc = RankColor(rank, od);
-			const unsigned int gold = od ? 0xFFFFD166u : 0xFFC6A15Bu;
-			const unsigned int panelBg = 0xCC111318u;
+			const int rank = h.rank;
+			const int od = h.overdrive;
+			const float flow = h.flow < 0.0f ? 0.0f : (h.flow > 100.0f ? 100.0f : h.flow);
+			const int combo = h.combo;
+			const int tier = h.tier;
+			const int wcls = h.weaponCls;
+			const unsigned int rc = ScaleAlpha(RankColor(rank, od), ha);
+			const unsigned int gold = ScaleAlpha(od ? 0xEEFFD166u : 0xCCC6A15Bu, ha);
+			const unsigned int goldSoft = ScaleAlpha(0x55C6A15Bu, ha);
+			// Fundo vidro semi-transparente (nao preto solido)
+			const unsigned int panelBg = ScaleAlpha(0x66141923u, ha);
+			const unsigned int medalBg = ScaleAlpha(0x701B2230u, ha);
+			const unsigned int shadowBg = ScaleAlpha(0x33000000u, ha);
 
-			// Sombra + fundo RPG escuro + moldura dupla bronze/dourada
-			AddRect(x0 + 3.0f * sc, y0 + 3.0f * sc, bw, bh, 0x77000000u);
+			AddRect(x0 + 2.0f * sc, y0 + 2.0f * sc, bw, bh, shadowBg);
 			AddRect(x0, y0, bw, bh, panelBg);
 			AddBorder(x0, y0, bw, bh, 1.5f * sc, gold);
-			AddBorder(x0 + 3.0f * sc, y0 + 3.0f * sc, bw - 6.0f * sc, bh - 6.0f * sc, 1.0f, 0x55C6A15Bu);
+			AddBorder(x0 + 3.0f * sc, y0 + 3.0f * sc, bw - 6.0f * sc, bh - 6.0f * sc, 1.0f, goldSoft);
 
-			// Medalhao do rank a esquerda (F..Z)
+			// Medalhao do rank (F..Z)
 			const float rx = x0 + 8.0f * sc;
 			const float ry = y0 + 8.0f * sc;
 			const float rs = 52.0f * sc;
-			AddRect(rx, ry, rs, rs, 0xDD1A1E26u);
+			AddRect(rx, ry, rs, rs, medalBg);
 			AddBorder(rx, ry, rs, rs, 1.5f * sc, rc);
 			const char * rlbl = RankLabel(rank);
 			const float rfs = (rank >= 7 ? 20.0f : 26.0f) * sc;
@@ -1231,68 +1245,210 @@ namespace KhaosHost
 			char cbuf[32];
 			_snprintf_s(cbuf, sizeof(cbuf), _TRUNCATE, "%d HIT", combo);
 			const float cw = MeasureText(cbuf, 13.0f * sc);
-			AddText(tx + barW - cw, y0 + 8.0f * sc, 0xFFF2F4F8u, cbuf, 13.0f * sc);
+			AddText(tx + barW - cw, y0 + 8.0f * sc, ScaleAlpha(0xFFF2F4F8u, ha), cbuf, 13.0f * sc);
 
-			// Barra de progresso RPG (0..100) com divisores de tier (25 / 55 / 85)
+			// Barra de progresso real (0..100) com divisores de tier (25 / 55 / 85)
 			const float bx = tx;
 			const float by = y0 + 29.0f * sc;
 			const float bhh = 12.0f * sc;
-			AddRect(bx, by, barW, bhh, 0xFF232732u);
+			AddRect(bx, by, barW, bhh, ScaleAlpha(0x66232732u, ha));
 			const float frac = od ? (h.odMax > 0.01f ? (h.odRemain / h.odMax) : 1.0f) : (flow / 100.0f);
 			const float clamped = frac < 0.0f ? 0.0f : (frac > 1.0f ? 1.0f : frac);
-			AddRect(bx, by, barW * clamped, bhh, rc);
-			AddRect(bx + barW * 0.25f, by, 1.0f, bhh, 0x99000000u);
-			AddRect(bx + barW * 0.55f, by, 1.0f, bhh, 0x99000000u);
-			AddRect(bx + barW * 0.85f, by, 1.0f, bhh, 0x99000000u);
-			AddBorder(bx, by, barW, bhh, 1.0f, 0xAA8C7343u);
+			if(clamped > 0.005f) AddRect(bx, by, barW * clamped, bhh, rc);
+			AddRect(bx + barW * 0.25f, by, 1.0f, bhh, ScaleAlpha(0x88000000u, ha));
+			AddRect(bx + barW * 0.55f, by, 1.0f, bhh, ScaleAlpha(0x88000000u, ha));
+			AddRect(bx + barW * 0.85f, by, 1.0f, bhh, ScaleAlpha(0x88000000u, ha));
+			AddBorder(bx, by, barW, bhh, 1.0f, ScaleAlpha(0x998C7343u, ha));
 
 			// Rodape: nome do tier + passiva ativa
 			const char * tname = od ? "OVERDRIVE" : (tier >= 3 ? "APEX" : (tier == 2 ? "SURGING" : (tier == 1 ? "KINDLED" : "CALM")));
-			AddText(tx, y0 + 46.0f * sc, 0xFFD0D6E0u, tname, 10.5f * sc);
+			AddText(tx, y0 + 46.0f * sc, ScaleAlpha(0xFFD0D6E0u, ha), tname, 10.5f * sc);
 			const char * wname = (tier >= 2 || od) ? WeaponPassiveLabel(wcls) : "";
 			if(wname[0])
 			{
 				const float ww = MeasureText(wname, 10.0f * sc);
 				AddText(tx + barW - ww, y0 + 46.0f * sc, gold, wname, 10.0f * sc);
 			}
-
-			// Alerta curto flutuante acima do painel
-			if(!preview && h.alertAlpha > 0.02f && h.alert[0])
-			{
-				const unsigned int aByte = (unsigned int)(h.alertAlpha * 255.0f) & 0xFFu;
-				const unsigned int aCol = (aByte << 24) | (h.alertNeg ? 0x00FF5252u : 0x00FFD166u);
-				const float aw = MeasureText(h.alert, 13.0f * sc);
-				AddText(cx - aw * 0.5f, y0 - 20.0f * sc, aCol, h.alert, 13.0f * sc);
-			}
 		}
 
-		// Aviso Perilous pulsante (losango + faixa vermelha no topo-centro)
-		if(!preview && h.perilActive)
+		// Alerta curto flutuante acima da area do painel (ex: PERFECT PARRY, OVERDRIVE)
+		if(h.alertAlpha > 0.02f && h.alert[0])
+		{
+			const float y0 = cy - (34.0f * sc);
+			const unsigned int aCol = ScaleAlpha(h.alertNeg ? 0xFFFF5252u : 0xFFFFD166u, h.alertAlpha);
+			const float aw = MeasureText(h.alert, 13.0f * sc);
+			AddText(cx - aw * 0.5f, y0 - 20.0f * sc, aCol, h.alert, 13.0f * sc);
+		}
+
+		// Aviso Perilous pulsante (losango + faixa vermelha semi-transparente no topo-centro)
+		if(h.perilActive)
 		{
 			const float px = (float)width * 0.5f;
 			const float py = (float)height * 0.19f;
-			const unsigned int red = h.perilIsBoss ? 0xFFFF2222u : 0xFFE53935u;
+			const unsigned int red = h.perilIsBoss ? 0xEEFF2222u : 0xDDE53935u;
 			const float pulse = 0.85f + 0.15f * sinf((float)GetTickCount() * 0.022f);
 			const float d = 24.0f * sc * pulse;
 			AddTri(px, py - d, px + d, py, px, py + d, red);
 			AddTri(px, py - d, px, py + d, px - d, py, red);
-			AddTri(px, py - d * 0.62f, px + d * 0.62f, py, px, py + d * 0.62f, 0xEE180808u);
-			AddTri(px, py - d * 0.62f, px, py + d * 0.62f, px - d * 0.62f, py, 0xEE180808u);
+			AddTri(px, py - d * 0.62f, px + d * 0.62f, py, px, py + d * 0.62f, 0x88180808u);
+			AddTri(px, py - d * 0.62f, px, py + d * 0.62f, px - d * 0.62f, py, 0x88180808u);
 			const char * excl = "!";
 			const float ew = MeasureText(excl, 24.0f * sc);
 			AddText(px - ew * 0.5f, py - 12.0f * sc, 0xFFFFF3E0u, excl, 24.0f * sc);
 			const char * plbl = h.perilIsBoss ? "PERILOUS BOSS" : "PERILOUS";
 			const float pw = MeasureText(plbl, 14.0f * sc);
-			AddRect(px - pw * 0.5f - 8.0f * sc, py + d + 4.0f * sc, pw + 16.0f * sc, 20.0f * sc, 0xCC1A0808u);
+			AddRect(px - pw * 0.5f - 8.0f * sc, py + d + 4.0f * sc, pw + 16.0f * sc, 20.0f * sc, 0x771A0808u);
 			AddText(px - pw * 0.5f, py + d + 7.0f * sc, 0xFFFFD166u, plbl, 14.0f * sc);
 		}
+	}
+
+	// v0.48.1: Hook independente de IDirect3DDevice9::Present (slot 17)
+	// Renderiza o HUD real mesmo sem abrir o menu KHA OS nem menus do jogo.
+	typedef HRESULT (WINAPI * PresentFnT)(IDirect3DDevice9 *, const RECT *, const RECT *, HWND, const RGNDATA *);
+	inline PresentFnT & OrigPresent() { static PresentFnT fn = nullptr; return fn; }
+	inline void ** & HookedVtbl() { static void ** vt = nullptr; return vt; }
+	inline bool & InHudPresent() { static bool b = false; return b; }
+
+	inline void RenderHudIndependent(IDirect3DDevice9 * dev)
+	{
+		if(!dev || IsMenuOpen()) return;
+		const HudState & h = Hud();
+		if(!h.show) return;
+		if(h.hudAlpha <= 0.01f && !h.perilActive && h.alertAlpha <= 0.02f) return;
+		if(dev->TestCooperativeLevel() != D3D_OK) return;
+
+		IDirect3DSurface9 * bb = nullptr;
+		if(FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return;
+		D3DSURFACE_DESC desc;
+		const HRESULT hd = bb->GetDesc(&desc);
+		bb->Release();
+		if(FAILED(hd) || desc.Width < 320 || desc.Height < 240) return;
+
+		if(!BuildAtlas(dev)) return;
+		IDirect3DStateBlock9 * sb = nullptr;
+		if(FAILED(dev->CreateStateBlock(D3DSBT_ALL, &sb)) || !sb) return;
+		sb->Capture();
+
+		Verts().clear();
+		DrawUnifiedHud((int)desc.Width, (int)desc.Height, false);
+
+		if(!Verts().empty())
+		{
+			const HRESULT hrBegin = dev->BeginScene();
+			const bool began = SUCCEEDED(hrBegin);
+			D3DVIEWPORT9 vp = { 0, 0, desc.Width, desc.Height, 0.0f, 1.0f };
+			dev->SetViewport(&vp);
+			dev->SetVertexDeclaration(nullptr);
+			dev->SetVertexShader(nullptr);
+			dev->SetPixelShader(nullptr);
+			dev->SetFVF(kFvf);
+			dev->SetTexture(0, St().atlas);
+			dev->SetTexture(1, nullptr);
+			dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+			dev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+			dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+			dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+			dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+			dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+			dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+			dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+			dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+			dev->SetRenderState(D3DRS_ZENABLE, FALSE);
+			dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+			dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+			dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+			dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+			dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+			dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+			dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+			dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
+			dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+			dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+			dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+			dev->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
+			dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+			dev->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+			dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(Verts().size() / 3), Verts().data(), sizeof(Vert));
+			if(began) dev->EndScene();
+		}
+
+		sb->Apply();
+		sb->Release();
+	}
+
+	inline HRESULT WINAPI HookPresent(IDirect3DDevice9 * dev, const RECT * src, const RECT * dst, HWND hwnd, const RGNDATA * dirty)
+	{
+		if(!InHudPresent() && dev)
+		{
+			InHudPresent() = true;
+			__try { RenderHudIndependent(dev); } __except(EXCEPTION_EXECUTE_HANDLER) {}
+			InHudPresent() = false;
+		}
+		return OrigPresent() ? OrigPresent()(dev, src, dst, hwnd, dirty) : D3D_OK;
+	}
+
+	inline bool PatchVtblPresent(void ** vtbl)
+	{
+		if(!vtbl || vtbl == HookedVtbl() || vtbl[17] == (void *)&HookPresent) return false;
+		DWORD oldProt = 0;
+		if(!VirtualProtect(&vtbl[17], sizeof(void *), PAGE_EXECUTE_READWRITE, &oldProt)) return false;
+		if(!OrigPresent()) OrigPresent() = (PresentFnT)vtbl[17];
+		vtbl[17] = (void *)&HookPresent;
+		DWORD tmp = 0;
+		VirtualProtect(&vtbl[17], sizeof(void *), oldProt, &tmp);
+		HookedVtbl() = vtbl;
+		return true;
+	}
+
+	inline bool InstallPresentHookFromDummy()
+	{
+		if(OrigPresent()) return true;
+		__try
+		{
+			HMODULE d3d = GetModuleHandleA("d3d9.dll");
+			if(!d3d) return false;
+			typedef IDirect3D9 * (WINAPI * CreateFn)(UINT);
+			CreateFn create9 = (CreateFn)GetProcAddress(d3d, "Direct3DCreate9");
+			if(!create9) return false;
+			IDirect3D9 * pD3D = create9(D3D_SDK_VERSION);
+			if(!pD3D) return false;
+			HWND hWnd = CreateWindowExA(0, "STATIC", "NHW", WS_OVERLAPPED, 0, 0, 16, 16, HWND_MESSAGE, nullptr, GetModuleHandleA(nullptr), nullptr);
+			if(!hWnd) { pD3D->Release(); return false; }
+			D3DPRESENT_PARAMETERS pp;
+			memset(&pp, 0, sizeof(pp));
+			pp.Windowed = TRUE;
+			pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+			pp.hDeviceWindow = hWnd;
+			pp.BackBufferFormat = D3DFMT_UNKNOWN;
+			IDirect3DDevice9 * pDev = nullptr;
+			HRESULT hr = pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hWnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_DISABLE_DRIVER_MANAGEMENT, &pp, &pDev);
+			if(FAILED(hr) || !pDev)
+				hr = pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_NULLREF, hWnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &pDev);
+			bool ok = false;
+			if(SUCCEEDED(hr) && pDev)
+			{
+				ok = PatchVtblPresent(*(void ***)pDev);
+				pDev->Release();
+			}
+			pD3D->Release();
+			DestroyWindow(hWnd);
+			return ok;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
 
 	inline void RenderFrame(void * hwnd, void * devicePtr, int width, int height)
 	{
 		if(!devicePtr || width < 320 || height < 240) return;
 		const HudState & hud = Hud();
-		const bool wantHud = hud.show && (hud.kochoActive || hud.flow > 0.5f || hud.alertAlpha > 0.02f || hud.perilActive);
+		const bool wantHud = hud.show && (hud.hudAlpha > 0.01f || hud.alertAlpha > 0.02f || hud.perilActive);
 		const bool menuOpen = IsMenuOpen();
 		if(!menuOpen && !wantHud) return;
 
@@ -1306,6 +1462,7 @@ namespace KhaosHost
 		if(!drawMenu && !wantHud) return;
 
 		IDirect3DDevice9 * dev = (IDirect3DDevice9 *)devicePtr;
+		PatchVtblPresent(*(void ***)dev);
 		if(!BuildAtlas(dev)) return;
 
 		IDirect3DStateBlock9 * sb = nullptr;
@@ -1458,8 +1615,7 @@ namespace KhaosHost
 		// Grip de redimensionamento no canto inferior direito
 		AddTri(px + pw - 16.0f, py + ph - 2.0f, px + pw - 2.0f, py + ph - 2.0f, px + pw - 2.0f, py + ph - 16.0f, t.accent);
 
-		// Preview ao vivo do HUD na aba Especial
-		if(st.tab == 5) DrawUnifiedHud(width, height, true);
+		// Sem preview falso: o HUD mostra apenas a evolucao real em combate
 
 		// Cursor proprio sempre por cima
 		AddCursor((float)st.mouseX, (float)st.mouseY);
