@@ -346,16 +346,20 @@ namespace KhaosHost
 		list.push_back({ 2, kFloat,  Tr("Posture difficulty",        "Dificuldade de postura",    "Dificultad de postura"),   "Posture",       "Difficulty",      0.25f, 3.0f, 0.05f, 1.0f, "x%.2f", nullptr, 0, kActNone });
 		list.push_back({ 2, kFloat,  Tr("Guard break damage",        "Dano de guard break",       "Dano de guard break"),     "GuardBreak",    "DamageMult",      1.0f, 3.0f, 0.05f, 1.1f, "x%.2f", nullptr, 0, kActNone });
 		list.push_back({ 2, kFloat,  Tr("Bleedout / break time",     "Bleedout / exaustao",       "Bleedout / agotamiento"),  "Posture",       "BleedOutSeconds", 1.0f, 10.0f, 0.5f, 4.0f, "%.1f s", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  Tr("Max magic/elem resist",     "Resist. magica/elem max",   "Resist. magica max"),      "Resist",        "MaxResistance",   -1.0f, 100.0f, 1.0f, -1.0f, "%.0f%%", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  Tr("Max armor rating",          "Armadura maxima",           "Armadura maxima"),         "Resist",        "MaxArmorRating",  -1.0f, 100.0f, 1.0f, -1.0f, "%.0f%%", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  Tr("Shield block base",         "Base bloq. escudo",         "Base bloq. escudo"),       "Resist",        "ShieldBlockBase", -1.0f, 1.0f, 0.05f, -1.0f, "%.2f", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  Tr("Weapon block base",         "Base bloq. arma",           "Base bloq. arma"),         "Resist",        "WeaponBlockBase", -1.0f, 1.0f, 0.05f, -1.0f, "%.2f", nullptr, 0, kActNone });
-		list.push_back({ 2, kFloat,  Tr("Block cap (max)",           "Teto de bloqueio (max)",    "Limite bloqueo (max)"),    "Resist",        "BlockMax",        -1.0f, 1.0f, 0.05f, -1.0f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 2, kToggle, Tr("Manage resistances",        "Gerir resistencias",        "Gestionar resistencias"),  "Resist",        "ManageResistances", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 2, kInt,    Tr("Max magic/elem resist",     "Resist. magica/elem max",   "Resist. magica max"),      "Resist",        "MaxResistance",     0, 100, 1, 85, "%d%%", nullptr, 0, kActNone });
+		list.push_back({ 2, kInt,    Tr("Max armor rating",          "Armadura maxima",           "Armadura maxima"),         "Resist",        "MaxArmorRating",    0, 100, 1, 80, "%d%%", nullptr, 0, kActNone });
+		list.push_back({ 2, kInt,    Tr("Shield block base",         "Base bloq. escudo",         "Base bloq. escudo"),       "Resist",        "ShieldBlockBase",   0, 100, 5, 20, "%d%%", nullptr, 0, kActNone });
+		list.push_back({ 2, kInt,    Tr("Weapon block base",         "Base bloq. arma",           "Base bloq. arma"),         "Resist",        "WeaponBlockBase",   0, 100, 5, 10, "%d%%", nullptr, 0, kActNone });
+		list.push_back({ 2, kInt,    Tr("Block cap (max)",           "Teto de bloqueio (max)",    "Limite bloqueo (max)"),    "Resist",        "BlockMax",          0, 100, 5, 80, "%d%%", nullptr, 0, kActNone });
 
 		// Tab 3: Stamina & Bow Charge
 		list.push_back({ 3, kToggle, Tr("Stamina system",            "Sistema de estamina",       "Sistema de estamina"),     "Interruptores", "Stamina",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 3, kToggle, Tr("Own regen",                 "Regeneracao propria",       "Regeneracion propia"),     "Stamina",       "OwnRegen",         0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 3, kFloat,  Tr("Player regen rate",         "Taxa regen jogador",        "Tasa regen jugador"),      "Stamina",       "PlayerStaminaRate",0.5f, 20.0f, 0.5f, 5.0f, "%.1f/s", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Neutral regen mult",        "Regen neutro (mult)",       "Regen neutro (mult)"),     "Stamina",       "RegenNeutralMult", 1.0f, 2.5f, 0.05f, 1.40f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 3, kFloat,  Tr("Blocking regen mult",       "Regen a bloquear (mult)",   "Regen bloqueando (mult)"), "Stamina",       "RegenBlockMult",   0.0f, 1.0f, 0.05f, 0.35f, "x%.2f", nullptr, 0, kActNone });
+		list.push_back({ 3, kInt,    Tr("Post-attack regen pause",   "Pausa regen pos-ataque",    "Pausa regen tras golpe"),  "Stamina",       "RegenPostAttackMs",0, 3000, 100, 1000, "%d ms", nullptr, 0, kActNone });
 		list.push_back({ 3, kToggle, Tr("Weapon weight cost",        "Custo por peso da arma",    "Costo por peso arma"),     "Stamina",       "WeightCost",       0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 3, kFloat,  Tr("Base swing cost",           "Custo base por golpe",      "Costo base por golpe"),    "Stamina",       "SwingBase",        0.0f, 30.0f, 0.5f, 5.0f, "%.1f", nullptr, 0, kActNone });
 		list.push_back({ 3, kFloat,  Tr("Cost per weight",           "Custo por peso",            "Costo por peso"),          "Stamina",       "SwingPerWeight",   0.0f, 3.0f, 0.05f, 0.75f, "%.2f", nullptr, 0, kActNone });

@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.1 (compile fix, Easy/Normal/Hard profile table, Resist menu options)"
+#define PLUGIN_VERSION_STR	"0.47.2 (bow event fix, Resist toggle+pct, stamina regen states)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -318,6 +318,9 @@ namespace
 		int		diffPlayerPct, diffNpcPct;
 		int		bowEnabled, bowChargeDelayMs;
 		float	bowDrawCost, bowDrainPerSec, bowMaxChargeSec, bowMaxDmgMult;
+		int		regenPostAttackMs;
+		float	regenBlockMult, regenNeutralMult;
+		int		manageResist;
 		float	kokusenCritMult, kokusenLethalHpFrac;
 		int		perilEnabled, perilChance, perilWindowMs;
 		float	perilCooldown, perilDmgMult, perilParryPosture, perilRange;
@@ -492,6 +495,12 @@ namespace
 		if(c.bowChargeDelayMs < 0) c.bowChargeDelayMs = 0;
 		if(c.bowMaxChargeSec < 0.2f) c.bowMaxChargeSec = 0.2f;
 		if(c.bowMaxDmgMult < 1.0f) c.bowMaxDmgMult = 1.0f;
+		c.regenPostAttackMs = IniI("Stamina", "RegenPostAttackMs", 1000);
+		if(c.regenPostAttackMs < 0) c.regenPostAttackMs = 0;
+		c.regenBlockMult = IniF("Stamina", "RegenBlockMult", 0.35f);
+		if(c.regenBlockMult < 0.0f) c.regenBlockMult = 0.0f;
+		c.regenNeutralMult = IniF("Stamina", "RegenNeutralMult", 1.40f);
+		if(c.regenNeutralMult < 0.1f) c.regenNeutralMult = 0.1f;
 		c.npcSwingCharge = IniI("Stamina", "NpcSwingCharge", 1);
 		c.npcSwingRange	= IniF("Stamina", "NpcSwingRange", 3000.0f);
 		c.zeroVanilla	= IniI("Stamina", "ZeroVanillaCosts", 1);
@@ -838,11 +847,12 @@ namespace
 		c.hudFlash		= IniI("TrueHUD", "FlashOnBreak", 1);
 		c.language		= IniI("Menu", "Language", 0);
 		c.healthEnabled	= IniI("Interruptores", "Health", 1);
-		c.resMaxRes		= IniF("Resist", "MaxResistance", -1.0f);	// fPlayerMaxResistance
-		c.resMaxArmor	= IniF("Resist", "MaxArmorRating", -1.0f);	// fMaxArmorRating
-		c.resShield		= IniF("Resist", "ShieldBlockBase", -1.0f);	// fShieldBaseFactor
-		c.resWeapon		= IniF("Resist", "WeaponBlockBase", -1.0f);	// fBlockWeaponBase
-		c.resBlockMax	= IniF("Resist", "BlockMax", -1.0f);		// fBlockMax (teto da fracao de dano que o bloqueio absorve)
+		c.manageResist	= IniI("Resist", "ManageResistances", 0);
+		c.resMaxRes		= IniF("Resist", "MaxResistance", 85.0f);	// fPlayerMaxResistance (%)
+		c.resMaxArmor	= IniF("Resist", "MaxArmorRating", 80.0f);	// fMaxArmorRating
+		c.resShield		= IniF("Resist", "ShieldBlockBase", 20.0f);	// fShieldBaseFactor
+		c.resWeapon		= IniF("Resist", "WeaponBlockBase", 10.0f);	// fBlockWeaponBase
+		c.resBlockMax	= IniF("Resist", "BlockMax", 80.0f);		// fBlockMax (teto da fracao de dano que o bloqueio absorve)
 		c.healthTaken	= IniF("Health", "TakenMult", 1.0f);
 		c.healthDealt	= IniF("Health", "DealtMult", 1.0f);
 		c.bleedDamageMult = IniF("Health", "BleedOutDamageMult", 1.0f);
@@ -4438,10 +4448,30 @@ namespace
 					if(isBash || g_cfg.nativeSwing == 1) NativePlayerSwing(ename);
 					if(g_cfg.bowEnabled && g_cfg.stamEnabled)
 					{
-						if(_stricmp(ename, "bowDraw") == 0 || _stricmp(ename, "bowDrawStart") == 0)
+						if(g_cfg.diag && (_strnicmp(ename, "bow", 3) == 0 || _strnicmp(ename, "arrow", 5) == 0 || _strnicmp(ename, "crossbow", 8) == 0))
+						{
+							static volatile LONG bowLogCnt = 0;
+							if(InterlockedIncrement(&bowLogCnt) <= 40) _MESSAGE("BOW-EVENT: %s", ename);
+						}
+						bool isBowDraw = (_stricmp(ename, "bowDraw") == 0 || _stricmp(ename, "bowDrawStart") == 0 || _stricmp(ename, "arrowAttach") == 0 || _stricmp(ename, "bowZoomStart") == 0);
+						if(!isBowDraw && _stricmp(ename, "attackStart") == 0)
+						{
+							float bw = 0.0f; int bty = 0;
+							PlayerCharacter * bpl0 = Engine::Player();
+							if(bpl0)
+							{
+								TESForm * wf = bpl0->GetEquippedObject(false);
+								if(wf && wf->formType == kFormType_Weapon)
+								{
+									bty = ((TESObjectWEAP *)wf)->gameData.type;
+									if(bty == 7 || bty == 9) isBowDraw = true;
+								}
+							}
+						}
+						if(isBowDraw)
 						{
 							const DWORD bn = GetTickCount();
-							if(bn - g_lastBowDrawChargeTick > 250)
+							if(!g_bowDrawing && bn - g_lastBowDrawChargeTick > 250)
 							{
 								g_lastBowDrawChargeTick = bn;
 								g_bowDrawing = 1;
@@ -4450,9 +4480,10 @@ namespace
 								g_bowChargeDmgMult = 1.0f;
 								PlayerCharacter * bpl = Engine::Player();
 								if(bpl && g_cfg.bowDrawCost > 0.0f) RestoreAV((Actor *)bpl, 26, -g_cfg.bowDrawCost);
+								if(g_cfg.diag) _MESSAGE("BOW-DRAW started (%s), cost=%.1f", ename, g_cfg.bowDrawCost);
 							}
 						}
-						else if(_stricmp(ename, "arrowRelease") == 0 || _stricmp(ename, "bowReset") == 0 || _stricmp(ename, "arrowDetach") == 0 || _stricmp(ename, "bowEnd") == 0)
+						else if(_stricmp(ename, "arrowRelease") == 0 || _stricmp(ename, "bowReset") == 0 || _stricmp(ename, "arrowDetach") == 0 || _stricmp(ename, "bowEnd") == 0 || _stricmp(ename, "attackStop") == 0)
 						{
 							if(g_bowDrawing)
 							{
@@ -4582,16 +4613,27 @@ namespace
 	{
 		if(!g_dataLoaded || !ModOn()) return;
 		struct Row { const char * name; float v; };
+		// Valores no INI/menu em percentagem (0-100); Shield/Weapon/BlockMax sao fracoes 0..1 no motor
+		const float sVal = (g_cfg.resShield > 1.0f) ? g_cfg.resShield * 0.01f : g_cfg.resShield;
+		const float wVal = (g_cfg.resWeapon > 1.0f) ? g_cfg.resWeapon * 0.01f : g_cfg.resWeapon;
+		const float bVal = (g_cfg.resBlockMax > 1.0f) ? g_cfg.resBlockMax * 0.01f : g_cfg.resBlockMax;
 		const Row rows[5] = {
 			{ "fPlayerMaxResistance", g_cfg.resMaxRes }, { "fMaxArmorRating", g_cfg.resMaxArmor },
-			{ "fShieldBaseFactor", g_cfg.resShield }, { "fBlockWeaponBase", g_cfg.resWeapon }, { "fBlockMax", g_cfg.resBlockMax } };
-		static float last[5] = { -2.0f, -2.0f, -2.0f, -2.0f, -2.0f };
+			{ "fShieldBaseFactor", sVal }, { "fBlockWeaponBase", wVal }, { "fBlockMax", bVal } };
 		for(int i = 0; i < 5; i++)
 		{
-			if(rows[i].v < 0.0f) continue;
-			const bool ok = SetGMSTFloat(rows[i].name, rows[i].v);
-			if(last[i] != rows[i].v) { last[i] = rows[i].v; _MESSAGE("resist: %s = %.3f (%s)", rows[i].name, rows[i].v, ok ? "applied" : "NOT FOUND"); }
+			if(g_cfg.manageResist)
+			{
+				if(rows[i].v >= 0.0f) SetGMSTFloat(rows[i].name, rows[i].v);
+			}
+			else
+			{
+				std::map<std::string, float>::iterator it = g_gmstOrig.find(rows[i].name);
+				if(it != g_gmstOrig.end()) WriteGMSTRaw(rows[i].name, it->second);
+			}
 		}
+		_MESSAGE("resist GMST: manage=%s (maxRes=%.0f maxArmor=%.0f shield=%.2f weapon=%.2f blockMax=%.2f)",
+			g_cfg.manageResist ? "ON" : "game", g_cfg.resMaxRes, g_cfg.resMaxArmor, sVal, wVal, bVal);
 	}
 
 	bool GetGMSTFloat(const char * name, float * out)
@@ -5740,9 +5782,23 @@ namespace
 		}
 		else if(g_cfg.armorRegenEnabled) { base = 100.0f / (1.0f + (PlayerArmor() / 100.0f) * g_cfg.armorRegenFactor); if(base < 10.0f) base = 10.0f; }
 		else if(!g_cfg.regenEnabled) return -1.0f;
-		// v0.29.13: a unica reducao da velocidade de recuperacao e a armadura. Sem fatores de poise, estamina baixa, pausa apos golpe nem bloqueio.
-		if(g_cfg.regenEnabled && inCombat && g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f) return g_cfg.classRegenCombat[cls];
-		return base;
+		// v0.47.2: regras de regeneracao confirmadas pelo utilizador
+		if(g_bowDrawing) return 0.0f;	// pausa total enquanto o arco esta tensionado
+		if(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs)
+			return 0.0f;	// pausa de 1s (configuravel) depois de atacar/bash
+		float mult = 1.0f;
+		if(g_blockHeld)
+			mult = g_cfg.regenBlockMult;	// reduzida enquanto bloqueia (ex: 0.35x)
+		else
+		{
+			bool sprinting = false;
+			PlayerCharacter * rpl = Engine::Player();
+			if(rpl && (rpl->actorState.flags04 & 0x0100)) sprinting = true;	// ActorState sprint bit
+			if(!sprinting) mult = g_cfg.regenNeutralMult;	// aumentado em estado neutro (ex: 1.40x)
+		}
+		if(g_cfg.regenEnabled && inCombat && g_cfg.classRegen && g_cfg.classRegenCombat[cls] > 0.0f)
+			return g_cfg.classRegenCombat[cls] * mult;
+		return base * mult;
 	}
 	bool N_ModActive(StaticFunctionTag *) { ModSwitchTick(GetTickCount()); return ModOn(); }
 	// v0.35.0: o clique do menu passa primeiro por aqui. A DLL escreve ela propria o interruptor (o global do save) e regista o pedido no log,
