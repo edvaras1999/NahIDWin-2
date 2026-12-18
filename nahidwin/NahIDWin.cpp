@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.0 (GMST difficulty, Bash+Bow charge stamina, 3 Exec modes, KHA OS i18n, block resend fix)"
+#define PLUGIN_VERSION_STR	"0.47.1 (compile fix, Easy/Normal/Hard profile table, Resist menu options)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -997,6 +997,17 @@ namespace
 	volatile DWORD	g_playerShieldUntil = 0;
 	volatile DWORD	g_lastPlayerBlockedTick = 0;
 	volatile DWORD	g_playerBrokenUntil = 0;	// player posture broke: damage multiplier, stamina 0, no blocking	// while the player's poise is above the floor his vanilla hit reactions are suppressed (until this tick)
+	// v0.47.0: Charge Bow (custo ao puxar + dreno continuo + bonus de dano) e Bash nativo com debounce.
+	volatile LONG g_bowDrawing = 0;
+	volatile DWORD g_bowDrawTick = 0;
+	volatile DWORD g_bowDrainTick = 0;
+	volatile float g_bowChargeDmgMult = 1.0f;
+	volatile float g_bowShotMult = 1.0f;
+	volatile DWORD g_bowShotUntil = 0;
+	volatile DWORD g_lastBowDrawChargeTick = 0;
+	volatile DWORD g_lastBashChargeTick = 0;
+	volatile LONG g_wasBlockSuppressed = 0;
+	void TickBowCharge(DWORD now);
 	bool			g_vtableDumped = false;
 
 	void Lock()		{ EnterCriticalSection(&g_lockHolder.cs); }
@@ -4509,6 +4520,20 @@ namespace
 		}
 	}
 
+	bool WriteGMSTRaw(const char * name, float v)
+	{
+		__try
+		{
+			SettingCollectionMap * c = *g_gmstColl;
+			if(!c) return false;
+			Setting * st = c->items.Get(name);
+			if(!st || !st->name || st->name[0] != 'f') return false;
+			st->data.f32 = v;
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
 	void ApplyHealthGMST()
 	{
 		if(!g_dataLoaded || !ModOn()) return;
@@ -4545,19 +4570,6 @@ namespace
 
 	// v0.29.9: resistencias e bloqueio (antes so o Papyrus mexia nestes game settings, e so ao mexer no menu). Agora a DLL aplica-os ao carregar o jogo e
 	// sempre que o .ini muda; o teto do bloqueio (fBlockMax, 0.8 no jogo) tambem e uma opcao: sem subi-lo, a base do escudo/arma a 1.0 nunca passa de 80%.
-	bool WriteGMSTRaw(const char * name, float v)
-	{
-		__try
-		{
-			SettingCollectionMap * c = *g_gmstColl;
-			if(!c) return false;
-			Setting * st = c->items.Get(name);
-			if(!st || !st->name || st->name[0] != 'f') return false;
-			st->data.f32 = v;
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-	}
 	void RestoreAllGMST()
 	{
 		int n = 0;
@@ -5228,19 +5240,10 @@ namespace
 		}
 	}
 
-	// v0.47.0: Charge Bow (custo ao puxar + dreno continuo + bonus de dano) e Bash nativo com debounce.
-	volatile LONG g_bowDrawing = 0;
-	volatile DWORD g_bowDrawTick = 0;
-	volatile DWORD g_bowDrainTick = 0;
-	volatile float g_bowChargeDmgMult = 1.0f;
-	volatile float g_bowShotMult = 1.0f;
-	volatile DWORD g_bowShotUntil = 0;
-	volatile DWORD g_lastBowDrawChargeTick = 0;
-	volatile DWORD g_lastBashChargeTick = 0;
-	volatile LONG g_wasBlockSuppressed = 0;
-	void TickBowCharge(DWORD now);
 	// v0.29.16 (M2): reenvia o blockStart quando um stagger do jogador acabou e o botao do bloqueio continua premido.
 	bool AnyMenuOpen();
+	bool N_TryExhaust(StaticFunctionTag *);
+	void SendExhaustEvent();
 	void TickBowCharge(DWORD now)
 	{
 		if(!g_bowDrawing || !g_cfg.bowEnabled || !g_cfg.stamEnabled || !ModOn() || AnyMenuOpen()) return;
@@ -6379,24 +6382,66 @@ static void KhaosOnApplyProfile(int profile)
 {
 	if(profile == 0) // Easy
 	{
-		KhaosHost::WriteIniF("Posture", "Difficulty", 0.70f);
-		KhaosHost::WriteIniI("Difficulty", "PlayerDamagePercent", 75);
-		KhaosHost::WriteIniI("Difficulty", "NpcDamagePercent", 125);
-		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.0f);
+		KhaosHost::WriteIniF("Stamina",    "SwingBase",                    4.0f);
+		KhaosHost::WriteIniF("Stamina",    "SwingPerWeight",               0.60f);
+		KhaosHost::WriteIniF("Stamina",    "PowerMult",                    1.30f);
+		KhaosHost::WriteIniF("Stamina",    "BashWeightMult",               1.20f);
+		KhaosHost::WriteIniF("Stamina",    "BlockCostFactor",              0.20f);
+		KhaosHost::WriteIniF("Stamina",    "GuardBreakPosturePercent",     15.0f);
+		KhaosHost::WriteIniF("Exhaustion", "Seconds",                      2.0f);
+		KhaosHost::WriteIniF("Exhaustion", "MaxSeconds",                   6.0f);
+		KhaosHost::WriteIniF("Exhaustion", "TargetPercent",                30.0f);
+		KhaosHost::WriteIniF("Exhaustion", "RegenFactor",                  0.80f);
+		KhaosHost::WriteIniF("Parry",      "DefenderStaminaRecoverFraction", 0.50f);
+		KhaosHost::WriteIniF("Stamina",    "ClassRegenPenalty",            0.05f);
+		KhaosHost::WriteIniF("Stamina",    "LowZoneRegenMult",             0.80f);
+		KhaosHost::WriteIniF("Stamina",    "LowZonePoiseDamageMult",       1.10f);
+		KhaosHost::WriteIniF("Stamina",    "PoiseMidRegenMult",            0.85f);
+		KhaosHost::WriteIniF("Stamina",    "PoiseLowRegenMult",            0.70f);
+		KhaosHost::WriteIniF("Posture",    "Difficulty",                   0.70f);
+		KhaosHost::WriteIniF("GuardBreak", "DamageMult",                   1.00f);
 	}
 	else if(profile == 2) // Hard
 	{
-		KhaosHost::WriteIniF("Posture", "Difficulty", 1.35f);
-		KhaosHost::WriteIniI("Difficulty", "PlayerDamagePercent", 130);
-		KhaosHost::WriteIniI("Difficulty", "NpcDamagePercent", 85);
-		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.35f);
+		KhaosHost::WriteIniF("Stamina",    "SwingBase",                    6.0f);
+		KhaosHost::WriteIniF("Stamina",    "SwingPerWeight",               0.90f);
+		KhaosHost::WriteIniF("Stamina",    "PowerMult",                    2.20f);
+		KhaosHost::WriteIniF("Stamina",    "BashWeightMult",               1.50f);
+		KhaosHost::WriteIniF("Stamina",    "BlockCostFactor",              0.35f);
+		KhaosHost::WriteIniF("Stamina",    "GuardBreakPosturePercent",     25.0f);
+		KhaosHost::WriteIniF("Exhaustion", "Seconds",                      4.0f);
+		KhaosHost::WriteIniF("Exhaustion", "MaxSeconds",                   8.0f);
+		KhaosHost::WriteIniF("Exhaustion", "TargetPercent",                40.0f);
+		KhaosHost::WriteIniF("Exhaustion", "RegenFactor",                  0.60f);
+		KhaosHost::WriteIniF("Parry",      "DefenderStaminaRecoverFraction", 0.15f);
+		KhaosHost::WriteIniF("Stamina",    "ClassRegenPenalty",            0.10f);
+		KhaosHost::WriteIniF("Stamina",    "LowZoneRegenMult",             0.60f);
+		KhaosHost::WriteIniF("Stamina",    "LowZonePoiseDamageMult",       1.25f);
+		KhaosHost::WriteIniF("Stamina",    "PoiseMidRegenMult",            0.75f);
+		KhaosHost::WriteIniF("Stamina",    "PoiseLowRegenMult",            0.50f);
+		KhaosHost::WriteIniF("Posture",    "Difficulty",                   1.35f);
+		KhaosHost::WriteIniF("GuardBreak", "DamageMult",                   1.35f);
 	}
 	else // Normal
 	{
-		KhaosHost::WriteIniF("Posture", "Difficulty", 1.0f);
-		KhaosHost::WriteIniI("Difficulty", "PlayerDamagePercent", 100);
-		KhaosHost::WriteIniI("Difficulty", "NpcDamagePercent", 100);
-		KhaosHost::WriteIniF("GuardBreak", "DamageMult", 1.1f);
+		KhaosHost::WriteIniF("Stamina",    "SwingBase",                    5.0f);
+		KhaosHost::WriteIniF("Stamina",    "SwingPerWeight",               0.75f);
+		KhaosHost::WriteIniF("Stamina",    "PowerMult",                    1.50f);
+		KhaosHost::WriteIniF("Stamina",    "BashWeightMult",               1.35f);
+		KhaosHost::WriteIniF("Stamina",    "BlockCostFactor",              0.28f);
+		KhaosHost::WriteIniF("Stamina",    "GuardBreakPosturePercent",     20.0f);
+		KhaosHost::WriteIniF("Exhaustion", "Seconds",                      3.0f);
+		KhaosHost::WriteIniF("Exhaustion", "MaxSeconds",                   7.0f);
+		KhaosHost::WriteIniF("Exhaustion", "TargetPercent",                35.0f);
+		KhaosHost::WriteIniF("Exhaustion", "RegenFactor",                  0.70f);
+		KhaosHost::WriteIniF("Parry",      "DefenderStaminaRecoverFraction", 0.30f);
+		KhaosHost::WriteIniF("Stamina",    "ClassRegenPenalty",            0.08f);
+		KhaosHost::WriteIniF("Stamina",    "LowZoneRegenMult",             0.70f);
+		KhaosHost::WriteIniF("Stamina",    "LowZonePoiseDamageMult",       1.20f);
+		KhaosHost::WriteIniF("Stamina",    "PoiseMidRegenMult",            0.80f);
+		KhaosHost::WriteIniF("Stamina",    "PoiseLowRegenMult",            0.60f);
+		KhaosHost::WriteIniF("Posture",    "Difficulty",                   1.00f);
+		KhaosHost::WriteIniF("GuardBreak", "DamageMult",                   1.10f);
 	}
 	LoadConfig();
 }

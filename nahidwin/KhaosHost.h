@@ -346,6 +346,11 @@ namespace KhaosHost
 		list.push_back({ 2, kFloat,  Tr("Posture difficulty",        "Dificuldade de postura",    "Dificultad de postura"),   "Posture",       "Difficulty",      0.25f, 3.0f, 0.05f, 1.0f, "x%.2f", nullptr, 0, kActNone });
 		list.push_back({ 2, kFloat,  Tr("Guard break damage",        "Dano de guard break",       "Dano de guard break"),     "GuardBreak",    "DamageMult",      1.0f, 3.0f, 0.05f, 1.1f, "x%.2f", nullptr, 0, kActNone });
 		list.push_back({ 2, kFloat,  Tr("Bleedout / break time",     "Bleedout / exaustao",       "Bleedout / agotamiento"),  "Posture",       "BleedOutSeconds", 1.0f, 10.0f, 0.5f, 4.0f, "%.1f s", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Max magic/elem resist",     "Resist. magica/elem max",   "Resist. magica max"),      "Resist",        "MaxResistance",   -1.0f, 100.0f, 1.0f, -1.0f, "%.0f%%", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Max armor rating",          "Armadura maxima",           "Armadura maxima"),         "Resist",        "MaxArmorRating",  -1.0f, 100.0f, 1.0f, -1.0f, "%.0f%%", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Shield block base",         "Base bloq. escudo",         "Base bloq. escudo"),       "Resist",        "ShieldBlockBase", -1.0f, 1.0f, 0.05f, -1.0f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Weapon block base",         "Base bloq. arma",           "Base bloq. arma"),         "Resist",        "WeaponBlockBase", -1.0f, 1.0f, 0.05f, -1.0f, "%.2f", nullptr, 0, kActNone });
+		list.push_back({ 2, kFloat,  Tr("Block cap (max)",           "Teto de bloqueio (max)",    "Limite bloqueo (max)"),    "Resist",        "BlockMax",        -1.0f, 1.0f, 0.05f, -1.0f, "%.2f", nullptr, 0, kActNone });
 
 		// Tab 3: Stamina & Bow Charge
 		list.push_back({ 3, kToggle, Tr("Stamina system",            "Sistema de estamina",       "Sistema de estamina"),     "Interruptores", "Stamina",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
