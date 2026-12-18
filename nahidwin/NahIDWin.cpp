@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.6 (PowerMult window fix, no regen running/sprinting, armor tier regen)"
+#define PLUGIN_VERSION_STR	"0.47.7 (forward declare PlayerArmor)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -5322,6 +5322,7 @@ namespace
 	}
 
 	// v0.47.4: controlo nativo de regeneracao de estamina frame-a-frame (sem depender de Papyrus)
+	float PlayerArmor();
 	void TickStaminaRegen(DWORD now)
 	{
 		if(!g_cfg.stamEnabled || !ModOn() || AnyMenuOpen()) return;
