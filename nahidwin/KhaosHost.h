@@ -1190,7 +1190,7 @@ namespace KhaosHost
 		return (na << 24) | (col & 0x00FFFFFFu);
 	}
 
-	inline void DrawUnifiedHud(int width, int height, bool /*preview*/)
+	inline void DrawUnifiedHud(int width, int height, bool preview)
 	{
 		const HudState & h = Hud();
 		if(!h.show) return;
@@ -1198,9 +1198,9 @@ namespace KhaosHost
 		const float sc = (h.scale >= 0.6f && h.scale <= 1.8f) ? h.scale : 1.0f;
 		const float cx = (h.posX / 100.0f) * (float)width;
 		const float cy = (h.posY / 100.0f) * (float)height;
-		const float ha = h.hudAlpha < 0.0f ? 0.0f : (h.hudAlpha > 1.0f ? 1.0f : h.hudAlpha);
+		const float ha = preview ? 0.85f : (h.hudAlpha < 0.0f ? 0.0f : (h.hudAlpha > 1.0f ? 1.0f : h.hudAlpha));
 
-		// Painel Kocho real (com fade suave e 100% invisivel quando zerado/fora de combate)
+		// Painel Kocho real (com fade suave e 100% invisivel quando zerado/fora de combate; vazio em modo preview)
 		if(ha > 0.01f)
 		{
 			const float bw = 228.0f * sc;
@@ -1208,13 +1208,13 @@ namespace KhaosHost
 			const float x0 = cx - bw * 0.5f;
 			const float y0 = cy - bh * 0.5f;
 
-			const int rank = h.rank;
-			const int od = h.overdrive;
-			const float flow = h.flow < 0.0f ? 0.0f : (h.flow > 100.0f ? 100.0f : h.flow);
-			const int combo = h.combo;
-			const int tier = h.tier;
-			const int wcls = h.weaponCls;
-			const unsigned int rc = ScaleAlpha(RankColor(rank, od), ha);
+			const int rank = preview ? 0 : h.rank;
+			const int od = preview ? 0 : h.overdrive;
+			const float flow = preview ? 0.0f : (h.flow < 0.0f ? 0.0f : (h.flow > 100.0f ? 100.0f : h.flow));
+			const int combo = preview ? 0 : h.combo;
+			const int tier = preview ? 0 : h.tier;
+			const int wcls = preview ? 0 : h.weaponCls;
+			const unsigned int rc = ScaleAlpha(preview ? 0x99A0A8B8u : RankColor(rank, od), ha);
 			const unsigned int gold = ScaleAlpha(od ? 0xEEFFD166u : 0xCCC6A15Bu, ha);
 			const unsigned int goldSoft = ScaleAlpha(0x55C6A15Bu, ha);
 			// Fundo vidro semi-transparente (nao preto solido)
@@ -1227,14 +1227,14 @@ namespace KhaosHost
 			AddBorder(x0, y0, bw, bh, 1.5f * sc, gold);
 			AddBorder(x0 + 3.0f * sc, y0 + 3.0f * sc, bw - 6.0f * sc, bh - 6.0f * sc, 1.0f, goldSoft);
 
-			// Medalhao do rank (F..Z)
+			// Medalhao do rank (F..Z ou '--' vazio no preview)
 			const float rx = x0 + 8.0f * sc;
 			const float ry = y0 + 8.0f * sc;
 			const float rs = 52.0f * sc;
 			AddRect(rx, ry, rs, rs, medalBg);
 			AddBorder(rx, ry, rs, rs, 1.5f * sc, rc);
-			const char * rlbl = RankLabel(rank);
-			const float rfs = (rank >= 7 ? 20.0f : 26.0f) * sc;
+			const char * rlbl = preview ? "--" : RankLabel(rank);
+			const float rfs = (rank >= 7 ? 20.0f : (preview ? 22.0f : 26.0f)) * sc;
 			const float rw = MeasureText(rlbl, rfs);
 			AddText(rx + (rs - rw) * 0.5f, ry + (rs - rfs) * 0.48f, rc, rlbl, rfs);
 
@@ -1252,7 +1252,7 @@ namespace KhaosHost
 			const float by = y0 + 29.0f * sc;
 			const float bhh = 12.0f * sc;
 			AddRect(bx, by, barW, bhh, ScaleAlpha(0x66232732u, ha));
-			const float frac = od ? (h.odMax > 0.01f ? (h.odRemain / h.odMax) : 1.0f) : (flow / 100.0f);
+			const float frac = preview ? 0.0f : (od ? (h.odMax > 0.01f ? (h.odRemain / h.odMax) : 1.0f) : (flow / 100.0f));
 			const float clamped = frac < 0.0f ? 0.0f : (frac > 1.0f ? 1.0f : frac);
 			if(clamped > 0.005f) AddRect(bx, by, barW * clamped, bhh, rc);
 			AddRect(bx + barW * 0.25f, by, 1.0f, bhh, ScaleAlpha(0x88000000u, ha));
@@ -1260,8 +1260,8 @@ namespace KhaosHost
 			AddRect(bx + barW * 0.85f, by, 1.0f, bhh, ScaleAlpha(0x88000000u, ha));
 			AddBorder(bx, by, barW, bhh, 1.0f, ScaleAlpha(0x998C7343u, ha));
 
-			// Rodape: nome do tier + passiva ativa
-			const char * tname = od ? "OVERDRIVE" : (tier >= 3 ? "APEX" : (tier == 2 ? "SURGING" : (tier == 1 ? "KINDLED" : "CALM")));
+			// Rodape: nome do tier (ou PREVIEW) + passiva ativa
+			const char * tname = preview ? "PREVIEW" : (od ? "OVERDRIVE" : (tier >= 3 ? "APEX" : (tier == 2 ? "SURGING" : (tier == 1 ? "KINDLED" : "CALM"))));
 			AddText(tx, y0 + 46.0f * sc, ScaleAlpha(0xFFD0D6E0u, ha), tname, 10.5f * sc);
 			const char * wname = (tier >= 2 || od) ? WeaponPassiveLabel(wcls) : "";
 			if(wname[0])
@@ -1664,6 +1664,9 @@ namespace KhaosHost
 		dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
 		dev->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
 		dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+
+		if(drawMenu && st.tab == 5 && hud.show)
+			DrawUnifiedHud(width, height, true);
 
 		if(!Verts().empty())
 			dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(Verts().size() / 3), Verts().data(), sizeof(Vert));

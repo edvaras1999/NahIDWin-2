@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.1 (independent RPG HUD with fade and translucent glass)"
+#define PLUGIN_VERSION_STR	"0.48.2 (NPC hold cap, empty HUD preview, Kocho diag)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -3911,7 +3911,7 @@ namespace
 				SendStaggerEvent(h.victimRef, h.attackerId, kind);
 				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
 			}
-			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7)
+			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && (!g_cfg.behavior || kind == 3 || h.victim.isPlayer))
 			{
 				const bool okS = NativeStagger(h.victimRef);
 				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
@@ -4105,7 +4105,14 @@ namespace
 						else if(g_kocho.weaponCls == 6 && g_kocho.spellswordArmed)
 						{ kBonus += 0.25f; g_kocho.spellswordArmed = 0; }
 					}
-					if(kBonus > 0.0f) { mult *= (1.0f + kBonus); if(why[0] == 0) why = "kocho"; }
+					if(kBonus > 0.0f)
+					{
+						mult *= (1.0f + kBonus);
+						if(why[0] == 0) why = "kocho";
+						static volatile LONG kDiagLogged = 0;
+						if(g_cfg.diag && InterlockedIncrement(&kDiagLogged) <= 40)
+							_MESSAGE("KOCHO: tier=%d od=%d rank=%d wcls=%d bonus=+%.0f pct -> x%.2f", g_kocho.tier, g_kocho.odActive, g_kocho.rank, g_kocho.weaponCls, kBonus * 100.0f, 1.0f + kBonus);
+					}
 				}
 				Unlock();
 				// v0.47.0: dificuldade e controlada EXCLUSIVAMENTE pelos GMSTs fDiffMultHPToPC*/ByPC* em ApplyHealthGMST()
@@ -4645,7 +4652,15 @@ namespace
 					bool held = false;
 					const DWORD hn = GetTickCount();
 					Lock();
-					{ StateMap::iterator hs = g_states.find(hid); if(hs != g_states.end()) held = (hs->second.lockUntil && (LONG)(hn - hs->second.lockUntil) < 0) || (hs->second.bleedUntil && (LONG)(hn - hs->second.bleedUntil) < 0); }
+					{
+						StateMap::iterator hs = g_states.find(hid);
+						if(hs != g_states.end())
+						{
+							const LONG remBleed = hs->second.bleedUntil ? (LONG)(hs->second.bleedUntil - hn) : 0;
+							const LONG remLock  = hs->second.lockUntil  ? (LONG)(hs->second.lockUntil  - hn) : 0;
+							held = (remBleed > 0 && remBleed <= 4500) || (hs->second.lockTier >= 3 && remLock > 0 && remLock <= 900);
+						}
+					}
 					Unlock();
 					if(held)
 					{
