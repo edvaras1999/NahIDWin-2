@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.4 (bowAttackStart, native DLL stamina regen tick, Kokusen E-key 30 pct rule)"
+#define PLUGIN_VERSION_STR	"0.47.5 (fix stuck bow draw via M1 release + weapon check)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -5281,10 +5281,29 @@ namespace
 	void SendExhaustEvent();
 	void TickBowCharge(DWORD now)
 	{
-		if(!g_bowDrawing || !g_cfg.bowEnabled || !g_cfg.stamEnabled || !ModOn() || AnyMenuOpen()) return;
+		if(!g_bowDrawing) return;
+		if(!g_cfg.bowEnabled || !g_cfg.stamEnabled || !ModOn() || AnyMenuOpen())
+		{ g_bowDrawing = 0; g_bowChargeDmgMult = 1.0f; return; }
 		PlayerCharacter * p = Engine::Player();
-		if(!p || Engine::LifeState((Actor *)p) != 0) { g_bowDrawing = 0; g_bowChargeDmgMult = 1.0f; return; }
+		if(!p || Engine::LifeState((Actor *)p) != 0 || !((Actor *)p)->actorState.IsWeaponDrawn())
+		{ g_bowDrawing = 0; g_bowChargeDmgMult = 1.0f; return; }
+		float bw = 0.0f; int bty = 0;
+		ReadPlayerHand(1, &bw, &bty);
+		const bool holdingM1 = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+		if((bty != 7 && bty != 9) || !holdingM1)
+		{
+			if(g_bowChargeDmgMult > 1.01f && (bty == 7 || bty == 9))
+			{
+				g_bowShotMult = g_bowChargeDmgMult;
+				g_bowShotUntil = now + 3500;
+			}
+			if(g_cfg.diag) _MESSAGE("BOW-DRAW ended (m1=%d type=%d shotMult=%.2f)", holdingM1 ? 1 : 0, bty, g_bowShotMult);
+			g_bowDrawing = 0;
+			g_bowChargeDmgMult = 1.0f;
+			return;
+		}
 		const DWORD elapsed = now - g_bowDrawTick;
+		// Tempo de pausa antes do drain continuo (Charge Bow)
 		if(elapsed < (DWORD)g_cfg.bowChargeDelayMs) { g_bowDrainTick = now; return; }
 		const DWORD dtMs = now - g_bowDrainTick;
 		if(dtMs < 50) return;
@@ -5315,7 +5334,7 @@ namespace
 		float cur = 0.0f, mx = 0.0f;
 		if(!ReadAV((Actor *)p, 26, &cur, &mx) || mx <= 0.0f) return;
 		const float gain = (lastStam >= 0.0f && cur > lastStam && dtMs > 0 && dtMs < 500) ? (cur - lastStam) : 0.0f;
-		const bool paused = (g_bowDrawing != 0) ||
+		const bool paused = (g_bowDrawing != 0 && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
 			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
 			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
 		float adj = 0.0f;
