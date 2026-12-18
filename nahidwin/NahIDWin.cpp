@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.2 (NPC hold cap, empty HUD preview, Kocho diag)"
+#define PLUGIN_VERSION_STR	"0.48.3 (HUD edit mode, sprint-only regen, dmg order, staggerlock)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -3719,13 +3719,13 @@ namespace
 				}
 				else if(!blocked && g_cfg.lightEnabled && (h.victim.isPlayer ? ((g_cfg.legacyStagger || g_cfg.behavior) && g_cfg.lightPlayer) : g_cfg.lightNpc))
 				{
-					// escalao do poise (depois do golpe) e diferenca de classe decidem o stagger
-					const float f2 = (mx > 0.0f) ? before / mx : 1.0f;	// escalao pelo poise ANTES do golpe
-					const int d = diffEff;
+					// v0.48.3: escalao do poise e classe decidem o stagger (abaixo de tierMid usa diferenca bruta para staggerlock real)
+					const float f2 = (mx > 0.0f) ? before / mx : 1.0f;
+					const int d = (f2 > g_cfg.tierMid) ? diffEff : (atkCls - defCls);
 					int k = 0;
 					if(f2 > g_cfg.tierMid) { if(d >= 2) k = 2; else if(d == 1) k = 1; }
-					else if(f2 > g_cfg.tierLow) { if(d >= 1 && g_cfg.mediumOnPower) k = 2; else if(d >= 0) k = 1; }
-					else { if(d >= -1) k = 2; else k = 1; }
+					else if(f2 > g_cfg.tierLow) { if((d >= 1 || heavyAtk) && g_cfg.mediumOnPower) k = 2; else if(d >= -1) k = 1; }
+					else { if(d >= -1 || heavyAtk) k = 2; else k = 1; }
 					if(k && now >= st.lightUntil)
 					{
 						kind = k;
@@ -3911,7 +3911,7 @@ namespace
 				SendStaggerEvent(h.victimRef, h.attackerId, kind);
 				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
 			}
-			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && (!g_cfg.behavior || kind == 3 || h.victim.isPlayer))
+			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && (!g_cfg.behavior || kind >= 2 || h.victim.isPlayer))
 			{
 				const bool okS = NativeStagger(h.victimRef);
 				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
@@ -4064,66 +4064,8 @@ namespace
 			}
 			else
 			{
-				float mult = 1.0f;
-				Lock();
-				StateMap::iterator it = g_states.find(id);
-				if(it != g_states.end())
-				{
-					const PoiseState & st = it->second;
-					if(now < st.bleedUntil && g_cfg.bleedDamageMult != 1.0f)
-					{
-						mult *= g_cfg.bleedDamageMult;
-						why = "bleedout";
-						InterlockedIncrement(&g_hdBleed);
-					}
-				}
-				{
-					bool pBoss = false;
-					if(isPlayer && attacker && attacker != self && PerilousActiveEx(attacker->formID, now, &pBoss))
-					{
-						mult *= (pBoss ? g_cfg.perilBossDmgMult : g_cfg.perilDmgMult);
-						if(why[0] == 0) why = pBoss ? "perilous boss" : "perilous";
-					}
-				}
-				if(!isPlayer && attacker && attacker->formID == 0x14 && g_cfg.momEnabled && (g_kocho.tier > 0 || g_kocho.odActive))
-				{
-					const float maxPct = g_cfg.kochoDmgBonusPct * 0.01f;
-					float kBonus = 0.0f;
-					if(g_kocho.odActive) kBonus = maxPct;
-					else if(g_kocho.tier == 3) kBonus = maxPct * 0.57f;
-					else if(g_kocho.tier == 2) kBonus = maxPct * 0.34f;
-					else if(g_kocho.tier == 1) kBonus = maxPct * 0.17f;
-					// Passivas de classe ativas em Tier 2+ / Overdrive
-					if(g_kocho.tier >= 2 || g_kocho.odActive)
-					{
-						if(g_kocho.weaponCls == 1 && g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0)
-						{ kBonus += 0.18f; RestoreAV((Actor *)Engine::Player(), 26, 15.0f); }
-						else if(g_kocho.weaponCls == 2)
-						{ kBonus += (float)g_kocho.daggerChain * 0.06f; }
-						else if(g_kocho.weaponCls == 5)
-						{ kBonus += (float)g_kocho.bowStreak * 0.05f; }
-						else if(g_kocho.weaponCls == 6 && g_kocho.spellswordArmed)
-						{ kBonus += 0.25f; g_kocho.spellswordArmed = 0; }
-					}
-					if(kBonus > 0.0f)
-					{
-						mult *= (1.0f + kBonus);
-						if(why[0] == 0) why = "kocho";
-						static volatile LONG kDiagLogged = 0;
-						if(g_cfg.diag && InterlockedIncrement(&kDiagLogged) <= 40)
-							_MESSAGE("KOCHO: tier=%d od=%d rank=%d wcls=%d bonus=+%.0f pct -> x%.2f", g_kocho.tier, g_kocho.odActive, g_kocho.rank, g_kocho.weaponCls, kBonus * 100.0f, 1.0f + kBonus);
-					}
-				}
-				Unlock();
-				// v0.47.0: dificuldade e controlada EXCLUSIVAMENTE pelos GMSTs fDiffMultHPToPC*/ByPC* em ApplyHealthGMST()
-				if(!isPlayer && attacker && attacker->formID == 0x14 && g_bowShotMult > 1.01f && (LONG)(now - g_bowShotUntil) < 0)
-				{
-					mult *= g_bowShotMult;
-					g_bowShotMult = 1.0f;
-					g_bowShotUntil = 0;
-					if(why[0] == 0) why = "charged bow";
-				}
-				result = amount * mult;
+				// v0.48.3: bonus especiais (bleedout, perilous, kocho, arco carregado) sao aplicados DEPOIS das reducoes base (poise/exaustao)
+				result = amount;
 			}
 			if(!isPlayer && result < 0.0f && ModOn())
 			{
@@ -4224,6 +4166,70 @@ namespace
 			{
 				result *= g_cfg.exhAtkDmgMult;	// exhausted player deals less damage
 				why = "exhausted attack";
+			}
+			// v0.48.3: aplica bonus especiais SOBRE o dano final pos-reducao (ex: 5.0 + 30% = 6.5)
+			if(result < 0.0f && ModOn())
+			{
+				const float postRed = -result;
+				float specMult = 1.0f;
+				const char * specWhy = "";
+				Lock();
+				StateMap::iterator itSp = g_states.find(id);
+				if(itSp != g_states.end() && now < itSp->second.bleedUntil && g_cfg.bleedDamageMult != 1.0f)
+				{
+					specMult *= g_cfg.bleedDamageMult;
+					specWhy = "bleedout";
+					InterlockedIncrement(&g_hdBleed);
+				}
+				{
+					bool pBoss = false;
+					if(isPlayer && attacker && attacker != self && PerilousActiveEx(attacker->formID, now, &pBoss))
+					{
+						specMult *= (pBoss ? g_cfg.perilBossDmgMult : g_cfg.perilDmgMult);
+						if(specWhy[0] == 0) specWhy = pBoss ? "perilous boss" : "perilous";
+					}
+				}
+				float kBonus = 0.0f;
+				if(!isPlayer && attacker && attacker->formID == 0x14 && g_cfg.momEnabled && (g_kocho.tier > 0 || g_kocho.odActive) && postRed >= 0.5f)
+				{
+					const float maxPct = g_cfg.kochoDmgBonusPct * 0.01f;
+					if(g_kocho.odActive) kBonus = maxPct;
+					else if(g_kocho.tier == 3) kBonus = maxPct * 0.57f;
+					else if(g_kocho.tier == 2) kBonus = maxPct * 0.34f;
+					else if(g_kocho.tier == 1) kBonus = maxPct * 0.17f;
+					if(g_kocho.tier >= 2 || g_kocho.odActive)
+					{
+						if(g_kocho.weaponCls == 1 && g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0)
+						{ kBonus += 0.18f; RestoreAV((Actor *)Engine::Player(), 26, 15.0f); }
+						else if(g_kocho.weaponCls == 2)
+						{ kBonus += (float)g_kocho.daggerChain * 0.06f; }
+						else if(g_kocho.weaponCls == 5)
+						{ kBonus += (float)g_kocho.bowStreak * 0.05f; }
+						else if(g_kocho.weaponCls == 6 && g_kocho.spellswordArmed)
+						{ kBonus += 0.25f; g_kocho.spellswordArmed = 0; }
+					}
+					if(kBonus > 0.0f)
+					{
+						specMult *= (1.0f + kBonus);
+						if(specWhy[0] == 0) specWhy = "kocho";
+					}
+				}
+				Unlock();
+				if(!isPlayer && attacker && attacker->formID == 0x14 && g_bowShotMult > 1.01f && (LONG)(now - g_bowShotUntil) < 0)
+				{
+					specMult *= g_bowShotMult;
+					g_bowShotMult = 1.0f;
+					g_bowShotUntil = 0;
+					if(specWhy[0] == 0) specWhy = "charged bow";
+				}
+				if(specMult != 1.0f)
+				{
+					result *= specMult;
+					if(specWhy[0]) why = specWhy;
+					static volatile LONG kDiagLogged = 0;
+					if(g_cfg.diag && postRed >= 0.5f && InterlockedIncrement(&kDiagLogged) <= 60)
+						_MESSAGE("DMG-FINAL: %s base=%.1f postRed=%.1f -> final=%.1f (x%.2f, kocho t%d od%d r%d w%d)", specWhy[0] ? specWhy : "special", -amount, postRed, -result, specMult, g_kocho.tier, g_kocho.odActive, g_kocho.rank, g_kocho.weaponCls);
+				}
 			}
 			// v0.30.0: execucao vanilla / VioLens (modos 1, 3 e Inpa original): o golpe que leva o NPC para a vida baixa ou o mata chega ao motor INTACTO.
 			// So assim o jogo (ou o VioLens) decide a animacao de execucao pela vida do alvo; nenhuma reducao nossa (poise, exaustao...) lhe mexe.
@@ -4642,6 +4648,27 @@ namespace
 				if(pid == 0x14) g_powerIntent = pnow;
 
 			}
+			// v0.48.3: gancho de FIM forcado da privacao de ataques (staggerStop / bleedoutStop) para NPCs e jogador
+			if(!g_ownNotify && evn && evn->data && holder && (_stricmp(evn->data, "staggerStop") == 0 || _stricmp(evn->data, "bleedoutStop") == 0))
+			{
+				const UInt32 eid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+				if(eid == 0x14)
+				{
+					if(_stricmp(evn->data, "staggerStop") == 0 && g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0)
+						g_playerBrokenUntil = 0;
+				}
+				else if(eid != 0)
+				{
+					Lock();
+					StateMap::iterator es = g_states.find(eid);
+					if(es != g_states.end())
+					{
+						if(_stricmp(evn->data, "bleedoutStop") == 0) es->second.bleedUntil = 0;
+						if(_stricmp(evn->data, "staggerStop") == 0) { es->second.lockUntil = 0; es->second.lockTier = 0; es->second.staggerUntil = 0; }
+					}
+					Unlock();
+				}
+			}
 			// v0.29.18: um NPC com poise/postura quebrados nao ataca nem levanta a guarda ate o tempo acabar (sem parar o movimento nem Papyrus)
 			// v0.37.0: o mesmo vale para o NPC exausto (antes recebia um stagger que o atirava ao chao)
 			if(!g_ownNotify && evn && evn->data && holder && (_strnicmp(evn->data, "attackStart", 11) == 0 || _strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0 || _strnicmp(evn->data, "blockStart", 10) == 0))
@@ -4658,7 +4685,7 @@ namespace
 						{
 							const LONG remBleed = hs->second.bleedUntil ? (LONG)(hs->second.bleedUntil - hn) : 0;
 							const LONG remLock  = hs->second.lockUntil  ? (LONG)(hs->second.lockUntil  - hn) : 0;
-							held = (remBleed > 0 && remBleed <= 4500) || (hs->second.lockTier >= 3 && remLock > 0 && remLock <= 900);
+							held = (remBleed > 0 && remBleed <= 4500) || (hs->second.lockTier >= 3 && remLock > 0 && remLock <= 800);
 						}
 					}
 					Unlock();
@@ -5677,7 +5704,7 @@ namespace
 		float cur = 0.0f, mx = 0.0f;
 		if(!ReadAV((Actor *)p, 26, &cur, &mx) || mx <= 0.0f) return;
 		const float gain = (lastStam >= 0.0f && cur > lastStam && dtMs > 0 && dtMs < 500) ? (cur - lastStam) : 0.0f;
-		const bool movingFast = ((p->actorState.flags04 & (0x0080 | 0x0100)) != 0);	// running (0x80) or sprinting (0x100)
+		const bool movingFast = ((p->actorState.flags04 & 0x0100) != 0);	// v0.48.3: sprinting only (0x100), allow regen while jogging in combat
 		const bool paused = movingFast ||
 			(g_bowDrawing != 0 && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
 			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
@@ -6112,10 +6139,15 @@ namespace
 		bool unpaid = false;	// v0.29.1: o golpe so custa poise se a estamina nao chegava para o pagar
 		if(cost > 0.0f)
 		{
-			{ float c0 = 1.0f, m0 = 0.0f; if(ReadAV((Actor *)pl, 26, &c0, &m0) && c0 < cost) unpaid = true; }
+			float c0 = 1.0f, m0 = 0.0f;
+			if(ReadAV((Actor *)pl, 26, &c0, &m0) && c0 < cost) unpaid = true;
 			RestoreAV((Actor *)pl, 26, -cost);
 			float cur = 1.0f, mx = 0.0f;
-			if(ReadAV((Actor *)pl, 26, &cur, &mx) && cur <= 0.0f && !g_playerExhausted)
+			const bool gotAfter = ReadAV((Actor *)pl, 26, &cur, &mx);
+			static volatile LONG avLogged = 0;
+			if(g_cfg.diag && gotAfter && InterlockedIncrement(&avLogged) <= 120)
+				_MESSAGE("swing AV: mode=%d type=%d w=%.1f av=%.1f -> %.1f (cost=%.1f)", mode, ty, w, c0, cur, cost);
+			if(gotAfter && cur <= 0.0f && !g_playerExhausted)
 			{
 				if(N_TryExhaust(NULL)) SendExhaustEvent();
 			}

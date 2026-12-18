@@ -229,7 +229,8 @@ namespace KhaosHost
 		kActNone    = 0,
 		kActRecover = 1,
 		kActReset   = 2,
-		kActProfile = 3
+		kActProfile = 3,
+		kActEditHud = 4
 	};
 
 	struct MenuItem
@@ -425,6 +426,7 @@ namespace KhaosHost
 		list.push_back({ 5, kToggle, Tr("Kocho auto-overdrive",      "Kocho overdrive auto",      "Kocho overdrive auto"),    "Kocho",         "AutoOverdrive",       0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 5, kFloat,  Tr("Kocho max damage bonus (%)", "Kocho bonus dano max (%)",  "Kocho bono dano max (%)"), "Kocho",         "DamageBonusPercent",  0.0f, 100.0f, 5.0f, 35.0f, "%.0f", nullptr, 0, kActNone });
 		list.push_back({ 5, kToggle, Tr("Unified HUD",               "HUD unificado",             "HUD unificado"),           "Kocho",         "HudEnabled",          0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 5, kAction, Tr("Edit HUD (drag/pad)",       "Editar HUD (rato/pad)",     "Editar HUD (raton/pad)"),  "",              "",                    0, 0, 0, 0, nullptr, nullptr, 0, kActEditHud });
 		list.push_back({ 5, kChoice, Tr("HUD preset",                "Preset do HUD",             "Preset del HUD"),          "Kocho",         "HudPreset",           0, 0, 1, 0, nullptr, ChoicesHudPreset(), 1, kActNone });
 		list.push_back({ 5, kFloat,  Tr("HUD X (%)",                 "HUD X (%)",                 "HUD X (%)"),               "Kocho",         "HudPosX",             5.0f, 95.0f, 1.0f, 84.0f, "%.0f", nullptr, 0, kActNone });
 		list.push_back({ 5, kFloat,  Tr("HUD Y (%)",                 "HUD Y (%)",                 "HUD Y (%)"),               "Kocho",         "HudPosY",             5.0f, 95.0f, 1.0f, 76.0f, "%.0f", nullptr, 0, kActNone });
@@ -463,6 +465,14 @@ namespace KhaosHost
 		bool  positioned;
 		bool  draggingMove;
 		bool  draggingResize;
+		bool  hudEditMode;
+		bool  hudDragMove;
+		bool  hudDragResize;
+		float hudEditDX, hudEditDY;
+		float hudEditStartScale;
+		int   hudEditStartX, hudEditStartY;
+		float hudBackupX, hudBackupY, hudBackupScale;
+		DWORD hudPadLastTick;
 		int   activeSliderIdx; // index into Items(), or -1
 		int   dragDX, dragDY;
 		int   resizeStartW, resizeStartH, resizeStartX, resizeStartY;
@@ -483,6 +493,11 @@ namespace KhaosHost
 			tab(0), selected(0), scroll(0),
 			panelX(0), panelY(0), panelW(700), panelH(500),
 			positioned(false), draggingMove(false), draggingResize(false),
+			hudEditMode(false), hudDragMove(false), hudDragResize(false),
+			hudEditDX(0.0f), hudEditDY(0.0f), hudEditStartScale(100.0f),
+			hudEditStartX(0), hudEditStartY(0),
+			hudBackupX(84.0f), hudBackupY(76.0f), hudBackupScale(100.0f),
+			hudPadLastTick(0),
 			activeSliderIdx(-1), dragDX(0), dragDY(0),
 			resizeStartW(700), resizeStartH(500), resizeStartX(0), resizeStartY(0),
 			mouseX(640), mouseY(360), screenW(1280), screenH(720),
@@ -512,6 +527,9 @@ namespace KhaosHost
 		MenuState & st = St();
 		st.draggingMove = false;
 		st.draggingResize = false;
+		st.hudEditMode = false;
+		st.hudDragMove = false;
+		st.hudDragResize = false;
 		st.activeSliderIdx = -1;
 		st.savedFlash = false;
 		if(next)
@@ -577,10 +595,73 @@ namespace KhaosHost
 		NotifyChanged();
 	}
 
+	inline void ClampAndSaveHud(float px, float py, float scPct)
+	{
+		if(px < 5.0f) px = 5.0f; if(px > 95.0f) px = 95.0f;
+		if(py < 5.0f) py = 5.0f; if(py > 95.0f) py = 95.0f;
+		if(scPct < 60.0f) scPct = 60.0f; if(scPct > 180.0f) scPct = 180.0f;
+		char buf[32];
+		sprintf_s(buf, sizeof(buf), "%.1f", px); WritePrivateProfileStringA("Kocho", "HudPosX", buf, IniPath());
+		sprintf_s(buf, sizeof(buf), "%.1f", py); WritePrivateProfileStringA("Kocho", "HudPosY", buf, IniPath());
+		sprintf_s(buf, sizeof(buf), "%.0f", scPct); WritePrivateProfileStringA("Kocho", "HudScale", buf, IniPath());
+		Hud().posX = px;
+		Hud().posY = py;
+		Hud().scale = scPct / 100.0f;
+		NotifyChanged();
+	}
+
+	inline void EnterHudEdit()
+	{
+		MenuState & st = St();
+		st.hudEditMode = true;
+		st.hudDragMove = false;
+		st.hudDragResize = false;
+		st.hudBackupX = ReadIniF("Kocho", "HudPosX", 84.0f);
+		st.hudBackupY = ReadIniF("Kocho", "HudPosY", 76.0f);
+		st.hudBackupScale = ReadIniF("Kocho", "HudScale", 100.0f);
+		Hud().posX = st.hudBackupX;
+		Hud().posY = st.hudBackupY;
+		Hud().scale = st.hudBackupScale / 100.0f;
+		Hud().show = 1;
+		WritePrivateProfileStringA("Kocho", "HudEnabled", "1", IniPath());
+		NotifyChanged();
+	}
+
+	inline void ExitHudEdit(bool save)
+	{
+		MenuState & st = St();
+		if(!save) ClampAndSaveHud(st.hudBackupX, st.hudBackupY, st.hudBackupScale);
+		else ClampAndSaveHud(Hud().posX, Hud().posY, Hud().scale * 100.0f);
+		st.hudEditMode = false;
+		st.hudDragMove = false;
+		st.hudDragResize = false;
+		SetStatus(save ? Tr("HUD saved.", "HUD guardado.", "HUD guardado.") : Tr("HUD canceled.", "HUD cancelado.", "HUD cancelado."));
+	}
+
+	struct PadState { DWORD pkt; WORD buttons; BYTE lt; BYTE rt; SHORT lx; SHORT ly; SHORT rx; SHORT ry; };
+	typedef DWORD (WINAPI * XInputGetStateFn)(DWORD, PadState *);
+	inline XInputGetStateFn GetXInputFn()
+	{
+		static bool tried = false;
+		static XInputGetStateFn fn = nullptr;
+		if(!tried)
+		{
+			tried = true;
+			const char * dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
+			for(int i = 0; i < 3 && !fn; i++)
+			{
+				HMODULE m = LoadLibraryA(dlls[i]);
+				if(m) fn = (XInputGetStateFn)GetProcAddress(m, "XInputGetState");
+			}
+		}
+		return fn;
+	}
+
 	inline void StepItem(const MenuItem & it, int dir)
 	{
 		if(it.kind == kAction)
 		{
+			if(it.action == kActEditHud) { EnterHudEdit(); return; }
 			WriteValue(it, 0.0f);
 			return;
 		}
@@ -900,6 +981,29 @@ namespace KhaosHost
 	inline void HandleMouseDown(int mx, int my)
 	{
 		MenuState & st = St();
+		if(st.hudEditMode && st.screenW > 0 && st.screenH > 0)
+		{
+			const float sc = Hud().scale;
+			const float bw = 228.0f * sc;
+			const float bh = 68.0f * sc;
+			const float cx = (Hud().posX / 100.0f) * (float)st.screenW;
+			const float cy = (Hud().posY / 100.0f) * (float)st.screenH;
+			const float x0 = cx - bw * 0.5f, y0 = cy - bh * 0.5f;
+			const float x1 = x0 + bw, y1 = y0 + bh;
+			if(mx >= x1 - 22.0f && mx <= x1 + 8.0f && my >= y1 - 22.0f && my <= y1 + 8.0f)
+			{
+				st.hudDragResize = true;
+				st.hudEditStartX = mx; st.hudEditStartY = my;
+				st.hudEditStartScale = sc * 100.0f;
+			}
+			else if(mx >= x0 && mx <= x1 && my >= y0 && my <= y1)
+			{
+				st.hudDragMove = true;
+				st.hudEditDX = (float)mx - cx;
+				st.hudEditDY = (float)my - cy;
+			}
+			return;
+		}
 		const int px = st.panelX, py = st.panelY, pw = st.panelW, ph = st.panelH;
 
 		// Botao [X] no canto superior direito
@@ -1009,6 +1113,21 @@ namespace KhaosHost
 		MenuState & st = St();
 		st.mouseX = mx;
 		st.mouseY = my;
+		if(st.hudEditMode && st.screenW > 0 && st.screenH > 0)
+		{
+			if(st.hudDragMove)
+			{
+				const float nx = (((float)mx - st.hudEditDX) / (float)st.screenW) * 100.0f;
+				const float ny = (((float)my - st.hudEditDY) / (float)st.screenH) * 100.0f;
+				ClampAndSaveHud(nx, ny, Hud().scale * 100.0f);
+			}
+			else if(st.hudDragResize)
+			{
+				const float delta = ((float)(mx - st.hudEditStartX) + (float)(my - st.hudEditStartY)) * 0.45f;
+				ClampAndSaveHud(Hud().posX, Hud().posY, st.hudEditStartScale + delta);
+			}
+			return;
+		}
 
 		if(st.draggingMove)
 		{
@@ -1035,6 +1154,8 @@ namespace KhaosHost
 	inline void HandleMouseUp()
 	{
 		MenuState & st = St();
+		st.hudDragMove = false;
+		st.hudDragResize = false;
 		st.draggingMove = false;
 		st.draggingResize = false;
 		st.activeSliderIdx = -1;
@@ -1043,6 +1164,22 @@ namespace KhaosHost
 	inline void HandleKey(UINT vk)
 	{
 		MenuState & st = St();
+		if(st.hudEditMode)
+		{
+			const float px = Hud().posX, py = Hud().posY, sc = Hud().scale * 100.0f;
+			switch(vk)
+			{
+				case VK_ESCAPE: case VK_TAB: ExitHudEdit(false); return;
+				case VK_RETURN: case 'E': case VK_SPACE: ExitHudEdit(true); return;
+				case VK_LEFT:  case 'A': ClampAndSaveHud(px - 1.5f, py, sc); return;
+				case VK_RIGHT: case 'D': ClampAndSaveHud(px + 1.5f, py, sc); return;
+				case VK_UP:    case 'W': ClampAndSaveHud(px, py - 1.5f, sc); return;
+				case VK_DOWN:  case 'S': ClampAndSaveHud(px, py + 1.5f, sc); return;
+				case VK_PRIOR: case VK_ADD: case VK_OEM_PLUS:  ClampAndSaveHud(px, py, sc + 5.0f); return;
+				case VK_NEXT:  case VK_SUBTRACT: case VK_OEM_MINUS: ClampAndSaveHud(px, py, sc - 5.0f); return;
+			}
+			return;
+		}
 		const std::vector<int> idxs = TabItems(st.tab);
 		const int count = (int)idxs.size();
 		switch(vk)
@@ -1129,7 +1266,8 @@ namespace KhaosHost
 		// Polling de teclado (borda de subida) para garantir que WASD/Q/R/E/TAB/ESC/F5 funcionem sempre
 		static const UINT keys[] = {
 			VK_ESCAPE, VK_TAB, VK_F5, 'W', 'S', 'A', 'D', 'Q', 'R', 'E',
-			VK_SPACE, VK_RETURN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT
+			VK_SPACE, VK_RETURN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT,
+			VK_ADD, VK_SUBTRACT, VK_OEM_PLUS, VK_OEM_MINUS
 		};
 		for(size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
 		{
@@ -1138,6 +1276,35 @@ namespace KhaosHost
 			if((cur & 0x8000) && !(st.polledKeys[vk] & 0x8000))
 				HandleKey(vk);
 			st.polledKeys[vk] = cur;
+		}
+
+		// Polling de gamepad (XInput) em modo Editar HUD: D-Pad/Stick Esq = mover, LT/RT ou Stick Dir Y = escala, A = guardar, B = cancelar
+		if(st.hudEditMode)
+		{
+			XInputGetStateFn xig = GetXInputFn();
+			const DWORD tn = GetTickCount();
+			if(xig && (tn - st.hudPadLastTick) >= 24)
+			{
+				PadState ps = { 0 };
+				if(xig(0, &ps) == 0)
+				{
+					st.hudPadLastTick = tn;
+					if(ps.buttons & 0x1000) { ExitHudEdit(true); return; }  // A
+					if(ps.buttons & 0x2000) { ExitHudEdit(false); return; } // B
+					float dx = 0.0f, dy = 0.0f, ds = 0.0f;
+					if(ps.buttons & 0x0004) dx -= 1.2f;
+					if(ps.buttons & 0x0008) dx += 1.2f;
+					if(ps.buttons & 0x0001) dy -= 1.2f;
+					if(ps.buttons & 0x0002) dy += 1.2f;
+					if(ps.lx > 9000 || ps.lx < -9000) dx += ((float)ps.lx / 32767.0f) * 1.6f;
+					if(ps.ly > 9000 || ps.ly < -9000) dy -= ((float)ps.ly / 32767.0f) * 1.6f;
+					if(ps.rt > 40) ds += ((float)ps.rt / 255.0f) * 3.0f;
+					if(ps.lt > 40) ds -= ((float)ps.lt / 255.0f) * 3.0f;
+					if(ps.ry > 9000 || ps.ry < -9000) ds += ((float)ps.ry / 32767.0f) * 2.5f;
+					if(dx != 0.0f || dy != 0.0f || ds != 0.0f)
+						ClampAndSaveHud(Hud().posX + dx, Hud().posY + dy, Hud().scale * 100.0f + ds);
+				}
+			}
 		}
 	}
 
@@ -1477,6 +1644,23 @@ namespace KhaosHost
 		{
 			DrawUnifiedHud(width, height, false);
 		}
+		else if(st.hudEditMode)
+		{
+			DrawUnifiedHud(width, height, true);
+			const float sc = Hud().scale;
+			const float bw = 228.0f * sc, bh = 68.0f * sc;
+			const float cx = (Hud().posX / 100.0f) * (float)width;
+			const float cy = (Hud().posY / 100.0f) * (float)height;
+			const float gx = cx + bw * 0.5f - 10.0f, gy = cy + bh * 0.5f - 10.0f;
+			AddRect(gx, gy, 12.0f, 12.0f, 0xEEFFD166u);
+			AddBorder(cx - bw * 0.5f - 2.0f, cy - bh * 0.5f - 2.0f, bw + 4.0f, bh + 4.0f, 1.5f, 0xCCFFD166u);
+			const char * hint = "EDITAR HUD | Rato: arrastar/canto | Teclado: WASD/Setas + PgUp/PgDn | Pad: Stick/DPad + LT/RT | Enter/A: guardar | Esc/B: cancelar";
+			const float hw = MeasureText(hint, 12.0f) + 24.0f;
+			const float hx = ((float)width - hw) * 0.5f, hy = 24.0f;
+			AddRect(hx, hy, hw, 28.0f, 0xCC141923u);
+			AddBorder(hx, hy, hw, 28.0f, 1.0f, 0xCCC6A15Bu);
+			AddText(hx + 12.0f, hy + 7.0f, 0xFFF2F4F8u, hint, 12.0f);
+		}
 		else
 		{
 
@@ -1665,7 +1849,7 @@ namespace KhaosHost
 		dev->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
 		dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
 
-		if(drawMenu && st.tab == 5 && hud.show)
+		if(drawMenu && !st.hudEditMode && st.tab == 5 && hud.show)
 			DrawUnifiedHud(width, height, true);
 
 		if(!Verts().empty())
