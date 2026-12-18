@@ -64,7 +64,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.47.5 (fix stuck bow draw via M1 release + weapon check)"
+#define PLUGIN_VERSION_STR	"0.47.6 (PowerMult window fix, no regen running/sprinting, armor tier regen)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -5334,7 +5334,9 @@ namespace
 		float cur = 0.0f, mx = 0.0f;
 		if(!ReadAV((Actor *)p, 26, &cur, &mx) || mx <= 0.0f) return;
 		const float gain = (lastStam >= 0.0f && cur > lastStam && dtMs > 0 && dtMs < 500) ? (cur - lastStam) : 0.0f;
-		const bool paused = (g_bowDrawing != 0 && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
+		const bool movingFast = ((p->actorState.flags04 & (0x0080 | 0x0100)) != 0);	// running (0x80) or sprinting (0x100)
+		const bool paused = movingFast ||
+			(g_bowDrawing != 0 && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
 			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
 			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
 		float adj = 0.0f;
@@ -5342,16 +5344,26 @@ namespace
 		{
 			if(gain > 0.001f) adj = -gain;
 		}
-		else if(g_blockHeld)
+		else if(gain > 0.001f)
 		{
-			if(gain > 0.001f && g_cfg.regenBlockMult < 1.0f)
-				adj = -gain * (1.0f - g_cfg.regenBlockMult);
-		}
-		else
-		{
-			const bool sprinting = ((p->actorState.flags04 & 0x0100) != 0);
-			if(!sprinting && gain > 0.001f && g_cfg.regenNeutralMult > 1.0f)
-				adj = gain * (g_cfg.regenNeutralMult - 1.0f);
+			// v0.47.6: aplica Tier de armadura + zona de estamina baixa + estado (bloqueio vs neutro) diretamente no tick nativo
+			int cls = ArmorClass(PlayerArmor(), true);
+			if(cls < 1) cls = 1;
+			if(cls > 3) cls = 3;
+			float mult = 1.0f;
+			if(g_cfg.classRegen && g_cfg.classRegenPenalty > 0.0f)
+			{
+				float am = 1.0f - g_cfg.classRegenPenalty * (float)(cls - 1);
+				if(am < 0.10f) am = 0.10f;
+				mult *= am;
+			}
+			if(g_cfg.lowStamZone > 0.0f && (cur / mx) < g_cfg.lowStamZone && g_cfg.lowStamRegen > 0.0f && g_cfg.lowStamRegen < 1.0f)
+				mult *= g_cfg.lowStamRegen;
+			if(g_blockHeld)
+				mult *= g_cfg.regenBlockMult;
+			else
+				mult *= g_cfg.regenNeutralMult;
+			adj = gain * (mult - 1.0f);
 		}
 		if(adj != 0.0f)
 		{
@@ -5787,19 +5799,19 @@ namespace
 			else
 			{
 				c = WeightCost(weight) * g_cfg.typeMult[ty];
-				if(mode == 1) { c *= g_cfg.powerMult2; g_powerUntil = now + 1500; }
+				if(mode == 1) { c *= g_cfg.powerMult2; g_powerUntil = now + 350; }
 			}
 		}
 		else
 		{
 			c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty];
-			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 1500; }
+			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 350; }
 			else if(mode == 2) c = g_cfg.swingCostPlayer * g_cfg.bashCostMult;
 			c *= 1.0f + (PlayerArmor() / 100.0f) * g_cfg.armorCostFactor;
 		}
 		if(!(c > 0.0f && c < 10000.0f)) c = 0.0f;
 		static volatile LONG costLogged = 0;
-		if(g_cfg.diag && costLogged < 200) { InterlockedIncrement(&costLogged); _MESSAGE("swing cost: mode=%d weaponType=%d weight=%.1f -> %.1f stamina", mode, rightType, weight, c); }
+		if(g_cfg.diag && costLogged < 200) { InterlockedIncrement(&costLogged); _MESSAGE("swing cost: mode=%d weaponType=%d weight=%.1f powerMult=%.2f -> %.1f stamina", mode, rightType, weight, (mode == 1) ? g_cfg.powerMult2 : 1.0f, c); }
 		return c;
 	}
 
