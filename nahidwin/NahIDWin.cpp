@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.3 (HUD edit mode, sprint-only regen, dmg order, staggerlock)"
+#define PLUGIN_VERSION_STR	"0.48.4 (audit fixes: NPC bleed/hold/guard, heavy swing mode)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -4515,7 +4515,13 @@ namespace
 		bool r = NpcAttackBusy(id, now);
 		Lock();
 		StateMap::iterator it = g_states.find(id);
-		if(it != g_states.end() && (now < it->second.lockUntil || now < it->second.bleedUntil || now < it->second.staggerUntil)) r = true;
+		if(it != g_states.end())
+		{
+			const LONG rLock = it->second.lockUntil ? (LONG)(it->second.lockUntil - now) : 0;
+			const LONG rBleed = it->second.bleedUntil ? (LONG)(it->second.bleedUntil - now) : 0;
+			const LONG rStag = it->second.staggerUntil ? (LONG)(it->second.staggerUntil - now) : 0;
+			if((rLock > 0 && rLock <= 800) || (rBleed > 0 && rBleed <= 4500) || (rStag > 0 && rStag <= 1200)) r = true;
+		}
 		Unlock();
 		return r;
 	}
@@ -4648,30 +4654,36 @@ namespace
 				if(pid == 0x14) g_powerIntent = pnow;
 
 			}
-			// v0.48.3: gancho de FIM forcado da privacao de ataques (staggerStop / bleedoutStop) para NPCs e jogador
-			if(!g_ownNotify && evn && evn->data && holder && (_stricmp(evn->data, "staggerStop") == 0 || _stricmp(evn->data, "bleedoutStop") == 0))
+			// v0.48.4: gancho de FIM forcado da privacao de ataques (staggerStop/staggerExit/poise_stop/recoilStop/bleedoutStop/GetUpEnd)
+			if(!g_ownNotify && evn && evn->data && holder)
 			{
-				const UInt32 eid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
-				if(eid == 0x14)
+				const char * ename = evn->data;
+				const bool isStagEnd = (_stricmp(ename, "staggerStop") == 0 || _stricmp(ename, "staggerExit") == 0 || _stricmp(ename, "poise_stop") == 0 || _stricmp(ename, "recoilStop") == 0 || _stricmp(ename, "recoilEnd") == 0);
+				const bool isBleedEnd = (_stricmp(ename, "bleedoutStop") == 0 || _stricmp(ename, "GetUpEnd") == 0 || _stricmp(ename, "GetUpExit") == 0);
+				if(isStagEnd || isBleedEnd)
 				{
-					if(_stricmp(evn->data, "staggerStop") == 0 && g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0)
-						g_playerBrokenUntil = 0;
-				}
-				else if(eid != 0)
-				{
-					Lock();
-					StateMap::iterator es = g_states.find(eid);
-					if(es != g_states.end())
+					const UInt32 eid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+					if(eid == 0x14)
 					{
-						if(_stricmp(evn->data, "bleedoutStop") == 0) es->second.bleedUntil = 0;
-						if(_stricmp(evn->data, "staggerStop") == 0) { es->second.lockUntil = 0; es->second.lockTier = 0; es->second.staggerUntil = 0; }
+						if(isStagEnd && g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0)
+							g_playerBrokenUntil = 0;
 					}
-					Unlock();
+					else if(eid != 0)
+					{
+						Lock();
+						StateMap::iterator es = g_states.find(eid);
+						if(es != g_states.end())
+						{
+							if(isBleedEnd) { es->second.bleedUntil = 0; }
+							if(isStagEnd) { es->second.lockUntil = 0; es->second.lockTier = 0; es->second.staggerUntil = 0; }
+						}
+						Unlock();
+					}
 				}
 			}
 			// v0.29.18: um NPC com poise/postura quebrados nao ataca nem levanta a guarda ate o tempo acabar (sem parar o movimento nem Papyrus)
 			// v0.37.0: o mesmo vale para o NPC exausto (antes recebia um stagger que o atirava ao chao)
-			if(!g_ownNotify && evn && evn->data && holder && (_strnicmp(evn->data, "attackStart", 11) == 0 || _strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0 || _strnicmp(evn->data, "blockStart", 10) == 0))
+			if(!g_ownNotify && evn && evn->data && holder && (_strnicmp(evn->data, "attackStart", 11) == 0 || _strnicmp(evn->data, "attackPowerStart", 16) == 0 || _strnicmp(evn->data, "bashStart", 9) == 0 || _strnicmp(evn->data, "bashPowerStart", 14) == 0))
 			{
 				const UInt32 hid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
 				if(hid != 0 && hid != 0x14)
@@ -4685,7 +4697,7 @@ namespace
 						{
 							const LONG remBleed = hs->second.bleedUntil ? (LONG)(hs->second.bleedUntil - hn) : 0;
 							const LONG remLock  = hs->second.lockUntil  ? (LONG)(hs->second.lockUntil  - hn) : 0;
-							held = (remBleed > 0 && remBleed <= 4500) || (hs->second.lockTier >= 3 && remLock > 0 && remLock <= 800);
+							held = (remBleed > 0 && remBleed <= 4500) || (hs->second.lockTier >= 3 && remLock > 0 && remLock <= 700);
 						}
 					}
 					Unlock();
@@ -4773,6 +4785,13 @@ namespace
 			for(int i = 0; i < g_bleedAccN; i++) if(g_bleedAcc[i].id == id) { k = i; break; }
 			if(k < 0) { k = (g_bleedAccN < 8) ? g_bleedAccN++ : 0; }
 			g_bleedAcc[k].id = id; g_bleedAcc[k].tick = GetTickCount(); g_bleedAcc[k].ok = ok ? 1 : 0;
+			if(!ok && id != 0 && id != 0x14)
+			{
+				Lock();
+				StateMap::iterator bs = g_states.find(id);
+				if(bs != g_states.end()) { bs->second.bleedUntil = 0; bs->second.bleedImmuneUntil = 0; bs->second.lockUntil = 0; bs->second.lockTier = 0; }
+				Unlock();
+			}
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
@@ -5608,8 +5627,13 @@ namespace
 		for(std::map<UInt32, LockJob>::iterator it = g_lockJobs.begin(); it != g_lockJobs.end(); )
 		{
 			StateMap::iterator s = g_states.find(it->first);
-			const bool keep = (s != g_states.end()) && (LONG)(now - s->second.lockUntil) < 0 && now >= s->second.bleedUntil;
-			if(!keep) { g_lockJobs.erase(it++); continue; }
+			const bool keep = (s != g_states.end()) && (LONG)(s->second.lockUntil - now) > 150 && now >= s->second.bleedUntil;
+			if(!keep)
+			{
+				if(s != g_states.end() && s->second.lockTier >= 3 && (LONG)(s->second.lockUntil - now) <= 150) { s->second.lockTier = 0; s->second.lockUntil = 0; }
+				g_lockJobs.erase(it++);
+				continue;
+			}
 			if((LONG)(now - it->second.nextAt) >= 0 && n < 32) ids[n++] = it->first;
 			++it;
 		}
@@ -6089,6 +6113,7 @@ namespace
 		__except(EXCEPTION_EXECUTE_HANDLER) { }
 	}
 
+	float CalcSwingCost(SInt32 mode, SInt32 rightType, float weight, SInt32 * outMode);
 	float N_GetSwingCost(StaticFunctionTag *, SInt32 mode, SInt32 rightType, float weight);
 	bool N_TryExhaust(StaticFunctionTag *);
 	void N_SelfPoise(StaticFunctionTag *, bool heavy);
@@ -6128,14 +6153,15 @@ namespace
 		static DWORD lastTick = 0;
 		static float lastPaid = 0.0f;
 		if(mode == 1) g_powerIntent = 0;
-		float cost = N_GetSwingCost(NULL, mode, ty, w);
-		if(cost > 0.0f && mode == 1 && lastTick && now - lastTick < 400)
+		SInt32 effMode = mode;
+		float cost = CalcSwingCost(mode, ty, w, &effMode);
+		if(cost > 0.0f && effMode == 1 && lastTick && now - lastTick < 400)
 			cost = (cost > lastPaid) ? cost - lastPaid : 0.0f;	// o jogo mandou o ataque normal e logo o forte: so falta a diferenca
-		if(mode == 0 && cost > 0.0f) { lastTick = now; lastPaid = cost; }
-		else if(mode != 0) { lastTick = 0; lastPaid = 0.0f; }
+		if(effMode == 0 && cost > 0.0f) { lastTick = now; lastPaid = cost; }
+		else if(effMode != 0) { lastTick = 0; lastPaid = 0.0f; }
 		static volatile LONG seen = 0;
 		if(InterlockedIncrement(&seen) == 1) _MESSAGE("native swing: first player swing charged by the DLL (event %s)", ev);
-		else if(g_cfg.diag && seen < 60) _MESSAGE("native swing: %s hand %d weight %.1f type %d -> %.1f", ev, left ? 0 : 1, w, ty, cost);
+		else if(g_cfg.diag && seen < 60) _MESSAGE("native swing: %s hand %d weight %.1f type %d mode %d -> %.1f", ev, left ? 0 : 1, w, ty, (int)effMode, cost);
 		bool unpaid = false;	// v0.29.1: o golpe so custa poise se a estamina nao chegava para o pagar
 		if(cost > 0.0f)
 		{
@@ -6146,30 +6172,32 @@ namespace
 			const bool gotAfter = ReadAV((Actor *)pl, 26, &cur, &mx);
 			static volatile LONG avLogged = 0;
 			if(g_cfg.diag && gotAfter && InterlockedIncrement(&avLogged) <= 120)
-				_MESSAGE("swing AV: mode=%d type=%d w=%.1f av=%.1f -> %.1f (cost=%.1f)", mode, ty, w, c0, cur, cost);
+				_MESSAGE("swing AV: mode=%d (in=%d) type=%d w=%.1f av=%.1f -> %.1f (cost=%.1f)", (int)effMode, mode, ty, w, c0, cur, cost);
 			if(gotAfter && cur <= 0.0f && !g_playerExhausted)
 			{
 				if(N_TryExhaust(NULL)) SendExhaustEvent();
 			}
 		}
-		if(g_playerExhausted && unpaid) N_SelfPoise(NULL, mode == 1);
+		if(g_playerExhausted && unpaid) N_SelfPoise(NULL, effMode == 1);
 	}
 
 	// Custo de estamina de um golpe do jogador. mode: 0 balanco normal, 1 golpe forte, 2 golpe de escudo.
 	// rightType: codigo do Papyrus (GetEquippedItemType). Devolve 0 se estiver desligado.
-	float N_GetSwingCost(StaticFunctionTag *, SInt32 mode, SInt32 rightType, float weight)
+	float CalcSwingCost(SInt32 mode, SInt32 rightType, float weight, SInt32 * outMode)
 	{
 		g_lastSwingTick = GetTickCount();
-		if(!ModOn() || !g_cfg.stamEnabled || g_cfg.swingCostPlayer <= 0.0f) return 0.0f;
+		if(!ModOn() || !g_cfg.stamEnabled || g_cfg.swingCostPlayer <= 0.0f) { if(outMode) *outMode = mode; return 0.0f; }
 		const DWORD now = GetTickCount();
-		if(mode == 0 && g_powerIntent && now - g_powerIntent < 2000) { mode = 1; g_powerIntent = 0; }	// golpe forte visto pelo gancho
-		if(mode == 0 && g_m1DownTick && now - g_m1DownTick >= 220)
+		const char * psrc = (mode == 1) ? "arg" : "norm";
+		if(mode == 0 && g_powerIntent && now - g_powerIntent < 2000) { mode = 1; g_powerIntent = 0; psrc = "intent"; }	// golpe forte visto pelo gancho
+		else if(mode == 0 && g_m1DownTick && now - g_m1DownTick >= 220)
 		{
 			PlayerCharacter * p2 = Engine::Player();
 			const UInt32 ast = p2 ? ((((Actor *)p2)->actorState.flags08 >> 28) & 0xF) : 0;
-			if(ast == 1 || ast == 2 || rightType == 5 || rightType == 6) { mode = 1; }
+			if(ast == 1 || ast == 2 || rightType == 5 || rightType == 6) { mode = 1; psrc = "hold"; }
 		}
-		if(mode == 0 && now < g_powerUntil) return 0.0f;	// o golpe forte ja pagou
+		if(outMode) *outMode = mode;
+		if(mode == 0 && now < g_powerUntil) return 0.0f;	// o golpe forte ja pagou (janela curta de 350 ms)
 		int ty = rightType;
 		if(ty < 0 || ty > 12) ty = 1;
 		float c;
@@ -6180,20 +6208,25 @@ namespace
 			else
 			{
 				c = WeightCost(weight) * g_cfg.typeMult[ty];
-				if(mode == 1) { c *= g_cfg.powerMult2; g_powerUntil = now + 900; }
+				if(mode == 1) { c *= g_cfg.powerMult2; g_powerUntil = now + 350; }
 			}
 		}
 		else
 		{
 			c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty];
-			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 900; }
+			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 350; }
 			else if(mode == 2) c = g_cfg.swingCostPlayer * g_cfg.bashCostMult;
 			c *= 1.0f + (PlayerArmor() / 100.0f) * g_cfg.armorCostFactor;
 		}
 		if(!(c > 0.0f && c < 10000.0f)) c = 0.0f;
 		static volatile LONG costLogged = 0;
-		if(g_cfg.diag && costLogged < 200) { InterlockedIncrement(&costLogged); _MESSAGE("swing cost: mode=%d weaponType=%d weight=%.1f powerMult=%.2f -> %.1f stamina", mode, rightType, weight, (mode == 1) ? g_cfg.powerMult2 : 1.0f, c); }
+		if(g_cfg.diag && costLogged < 200) { InterlockedIncrement(&costLogged); _MESSAGE("swing cost: mode=%d (%s) weaponType=%d weight=%.1f powerMult=%.2f -> %.1f stamina", mode, psrc, rightType, weight, (mode == 1) ? g_cfg.powerMult2 : 1.0f, c); }
 		return c;
+	}
+
+	float N_GetSwingCost(StaticFunctionTag *, SInt32 mode, SInt32 rightType, float weight)
+	{
+		return CalcSwingCost(mode, rightType, weight, NULL);
 	}
 
 	// v0.29.0: o Papyrus so avisa que o golpe aconteceu (evento real da animacao); a DLL faz o resto. kind: 0 direita, 1 esquerda, 2 bash.
