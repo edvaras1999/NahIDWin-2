@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.4 (audit fixes: NPC bleed/hold/guard, heavy swing mode)"
+#define PLUGIN_VERSION_STR	"0.48.5 (optional State Behavior Framework compatibility)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -976,6 +976,7 @@ namespace
 
 	// contadores e estatisticas (diagnostico)
 	volatile DWORD	g_powerIntent = 0;		// o jogo mandou um "attackPowerStart*" ao jogador (golpe forte a comecar)
+	volatile LONG	g_sbfDetected = 0;		// v0.48.5: State Behavior Framework detetado (eventos SBF_*)
 	struct NpcPower { DWORD seen, paid; };
 	std::map<UInt32, NpcPower> g_npcPower;
 	volatile DWORD	g_powerUntil = 0;		// um golpe forte esta a comecar (o balanco seguinte nao paga duas vezes)
@@ -4644,6 +4645,49 @@ namespace
 					{ InterlockedIncrement(&lagLogged); _MESSAGE("BLOCK-LAG: blockStop reached the graph %u ms after the button release", (unsigned)(tl - g_blockUpTick)); g_blockUpTick = 0; }
 				}
 			}
+			// v0.48.5: State Behavior Framework (opcional) - nunca engole eventos SBF_* para nao interferir com outros mods
+			if(evn && evn->data && holder && _strnicmp(evn->data, "SBF_", 4) == 0)
+			{
+				if(InterlockedCompareExchange(&g_sbfDetected, 1, 0) == 0)
+					_MESSAGE("SBF: detected State Behavior Framework events (enhanced state tracking active)");
+				const char * sn = evn->data;
+				const UInt32 sid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+				const DWORD snow = GetTickCount();
+				if(_stricmp(sn, "SBF_PowerAttackStart") == 0 || _stricmp(sn, "SBF_DWPowerAttackStart") == 0 || _stricmp(sn, "SBF_DWH2HPowerAttackStart") == 0)
+				{
+					if(sid == 0x14) g_powerIntent = snow;
+					else if(sid != 0 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 1);
+				}
+				else if(_stricmp(sn, "SBF_NormalAttackStart") == 0 || _stricmp(sn, "SBF_DWAttackStart") == 0 || _stricmp(sn, "SBF_RHAttackLeftStart") == 0 || _stricmp(sn, "SBF_RHAttackRightStart") == 0 || _stricmp(sn, "SBF_RHAttackLeftDiagStart") == 0 || _stricmp(sn, "SBF_RHAttackRightDiagStart") == 0 || _stricmp(sn, "SBF_LHAttackLeftStart") == 0)
+				{
+					if(sid != 0 && sid != 0x14 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 0);
+				}
+				else if(_stricmp(sn, "SBF_BashStart") == 0 || _stricmp(sn, "SBF_BashPowerStart") == 0)
+				{
+					if(sid != 0 && sid != 0x14 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 2);
+				}
+				else if(_stricmp(sn, "SBF_StaggerStop") == 0 || _stricmp(sn, "SBF_BleedOutStop") == 0)
+				{
+					const bool isStag = (_stricmp(sn, "SBF_StaggerStop") == 0);
+					if(sid == 0x14)
+					{
+						if(isStag && g_playerBrokenUntil && (LONG)(snow - g_playerBrokenUntil) < 0)
+							g_playerBrokenUntil = 0;
+					}
+					else if(sid != 0)
+					{
+						Lock();
+						StateMap::iterator ss = g_states.find(sid);
+						if(ss != g_states.end())
+						{
+							if(isStag) { ss->second.lockUntil = 0; ss->second.lockTier = 0; ss->second.staggerUntil = 0; }
+							else { ss->second.bleedUntil = 0; }
+						}
+						Unlock();
+					}
+				}
+				return false;
+			}
 			// golpe forte: os "attackPowerStart*" sao ENTRADAS do grafo (o Papyrus nao as ve); o gancho ve-as no jogador e nos NPC
 			if(evn && evn->data && (_strnicmp(evn->data, "attackPower", 11) == 0 || _strnicmp(evn->data, "bashPower", 9) == 0 || _strnicmp(evn->data, "paStart", 7) == 0 || _strnicmp(evn->data, "powerAttack", 11) == 0) && holder)
 			{
@@ -4807,7 +4851,7 @@ namespace
 			const char * n = evn->data;
 			if(_stricmp(n, "staggerStart") == 0 || (_strnicmp(n, "poise_", 6) == 0 && strstr(n, "start")) || _strnicmp(n, "recoilLarge", 11) == 0 || _strnicmp(n, "bleedout", 8) == 0) { g_blockResendAt = 0; return; }	// outra reacao a comecar: cancela
 			if(g_ownNotify || !g_cfg.blockResend || !g_blockHeld) return;
-			if(_stricmp(n, "staggerStop") == 0 || _stricmp(n, "staggerExit") == 0 || _stricmp(n, "recoilStop") == 0 || _stricmp(n, "recoilEnd") == 0 || _stricmp(n, "poise_stop") == 0 || _stricmp(n, "getupEnd") == 0 || _stricmp(n, "blockHitStop") == 0 || _stricmp(n, "blockHitEnd") == 0) g_blockResendAt = GetTickCount() + 80;
+			if(_stricmp(n, "staggerStop") == 0 || _stricmp(n, "staggerExit") == 0 || _stricmp(n, "recoilStop") == 0 || _stricmp(n, "recoilEnd") == 0 || _stricmp(n, "poise_stop") == 0 || _stricmp(n, "getupEnd") == 0 || _stricmp(n, "blockHitStop") == 0 || _stricmp(n, "blockHitEnd") == 0 || _stricmp(n, "SBF_StaggerStop") == 0) g_blockResendAt = GetTickCount() + 80;
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
