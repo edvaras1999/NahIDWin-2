@@ -295,6 +295,15 @@ namespace KhaosHost
 		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
 	}
 
+	inline const char * const * ChoicesDeflectMode()
+	{
+		static const char * cEn[] = { "Native (AddTarget)", "ESP (Ward)" };
+		static const char * cPt[] = { "Nativo (AddTarget)", "ESP (Ward)" };
+		static const char * cEs[] = { "Nativo (AddTarget)", "ESP (Ward)" };
+		const int l = Lang();
+		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
+	}
+
 	inline const char * const * ChoicesHudPreset()
 	{
 		static const char * en[] = { "RPG Classic" };
@@ -375,6 +384,8 @@ namespace KhaosHost
 		list.push_back({ 1, kToggle, Tr("Attacker stagger lv.1",     "Stagger niv.1 atacante",    "Stagger niv.1 atacante"),  "Parry",         "AttackerStagger",                0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 1, kToggle, Tr("Continuous deflect (magic)","Deflect continuo (magia)",  "Deflect continuo (magia)"),"Interruptores", "Deflect",                        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 1, kToggle, Tr("Recast deflected spell",    "Relancar magia (recast)",   "Relanzar magia (recast)"), "Magic",         "DeflectRecast",                  0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
+		list.push_back({ 1, kChoice, Tr("Magic deflect mode",        "Modo deflect magia",        "Modo deflect magia"),      "Magic",         "DeflectMode",                    0, 1, 1, 0, nullptr, ChoicesDeflectMode(), 2, kActNone });
+		list.push_back({ 1, kInt,    Tr("Reflected damage",          "Dano refletido",            "Dano reflejado"),          "Magic",         "DeflectReflectPct",              0, 200, 5, 50, "%d%%", nullptr, 0, kActNone });
 		list.push_back({ 1, kFloat,  Tr("Stamina recovered on parry","Estamina recup. no parry",  "Estamina recup. en parry"),"Parry",         "DefenderStaminaRecoverFraction", 0.0f, 1.0f, 0.05f, 0.30f, "%.0f%%", nullptr, 0, kActNone });
 		list.push_back({ 1, kToggle, Tr("Native sounds",             "Sons nativos",              "Sonidos nativos"),         "Parry",         "NativeSound",                    0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 1, kToggle, Tr("Sparks (parry only)",       "Faiscas (so no parry)",     "Chispas (solo parry)"),    "Parry",         "Effects",                        0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
@@ -483,6 +494,12 @@ namespace KhaosHost
 		DWORD statusUntil;
 		SHORT polledKeys[256];
 		bool  polledLmb;
+		UINT  holdVk;
+		DWORD holdStartTick;
+		DWORD holdLastTick;
+		int   padHoldDir;
+		DWORD padHoldStartTick;
+		DWORD padHoldLastTick;
 
 		// Atlas (16x8 cells of 32x32 -> 512x256, cell 127 = solid white)
 		IDirect3DDevice9 *  fontDevice;
@@ -502,6 +519,8 @@ namespace KhaosHost
 			resizeStartW(700), resizeStartH(500), resizeStartX(0), resizeStartY(0),
 			mouseX(640), mouseY(360), screenW(1280), screenH(720),
 			savedFlash(false), statusUntil(0), polledLmb(false),
+			holdVk(0), holdStartTick(0), holdLastTick(0),
+			padHoldDir(0), padHoldStartTick(0), padHoldLastTick(0),
 			fontDevice(nullptr), atlas(nullptr)
 		{
 			status[0] = 0;
@@ -1268,13 +1287,86 @@ namespace KhaosHost
 			VK_SPACE, VK_RETURN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT,
 			VK_ADD, VK_SUBTRACT, VK_OEM_PLUS, VK_OEM_MINUS
 		};
+		const DWORD pollNow = GetTickCount();
 		for(size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
 		{
 			const UINT vk = keys[i];
 			const SHORT cur = GetAsyncKeyState((int)vk);
-			if((cur & 0x8000) && !(st.polledKeys[vk] & 0x8000))
+			const bool down = (cur & 0x8000) != 0;
+			const bool wasDown = (st.polledKeys[vk] & 0x8000) != 0;
+			if(down && !wasDown)
+			{
 				HandleKey(vk);
+				if(vk == 'A' || vk == 'D' || vk == VK_LEFT || vk == VK_RIGHT)
+				{
+					st.holdVk = vk;
+					st.holdStartTick = pollNow;
+					st.holdLastTick = pollNow;
+				}
+			}
+			else if(!down && wasDown && st.holdVk == vk)
+			{
+				st.holdVk = 0;
+			}
 			st.polledKeys[vk] = cur;
+		}
+		if(!st.hudEditMode && st.holdVk != 0)
+		{
+			if((GetAsyncKeyState((int)st.holdVk) & 0x8000) != 0)
+			{
+				const DWORD heldMs = pollNow - st.holdStartTick;
+				const DWORD repeatMs = (heldMs > 1200) ? 25u : 40u;
+				if(heldMs >= 260 && (pollNow - st.holdLastTick) >= repeatMs)
+				{
+					st.holdLastTick = pollNow;
+					HandleKey(st.holdVk);
+				}
+			}
+			else
+			{
+				st.holdVk = 0;
+			}
+		}
+
+		// Gamepad (XInput) em modo menu: segurar D-Pad Esq/Dir ou Stick Esq X repete ajuste de sliders/opcoes
+		if(!st.hudEditMode)
+		{
+			XInputGetStateFn xig = GetXInputFn();
+			if(xig)
+			{
+				PadState ps = { 0 };
+				if(xig(0, &ps) == 0)
+				{
+					int dir = 0;
+					if((ps.buttons & 0x0004) || ps.lx < -12000) dir = -1;
+					else if((ps.buttons & 0x0008) || ps.lx > 12000) dir = 1;
+					if(dir != 0)
+					{
+						const UINT gvk = (dir < 0) ? VK_LEFT : VK_RIGHT;
+						if(dir != st.padHoldDir)
+						{
+							st.padHoldDir = dir;
+							st.padHoldStartTick = pollNow;
+							st.padHoldLastTick = pollNow;
+							HandleKey(gvk);
+						}
+						else
+						{
+							const DWORD heldMs = pollNow - st.padHoldStartTick;
+							const DWORD repeatMs = (heldMs > 1200) ? 25u : 45u;
+							if(heldMs >= 260 && (pollNow - st.padHoldLastTick) >= repeatMs)
+							{
+								st.padHoldLastTick = pollNow;
+								HandleKey(gvk);
+							}
+						}
+					}
+					else
+					{
+						st.padHoldDir = 0;
+					}
+				}
+			}
 		}
 
 		// Polling de gamepad (XInput) em modo Editar HUD: D-Pad/Stick Esq = mover, LT/RT ou Stick Dir Y = escala, A = guardar, B = cancelar
@@ -1888,21 +1980,36 @@ namespace KhaosHost
 				}
 			}
 			if(msg == WM_MOUSEMOVE) HandleMouseMove(mx, my);
-			else if(msg == WM_LBUTTONDOWN) HandleMouseDown(mx, my);
-			else if(msg == WM_LBUTTONUP) HandleMouseUp();
+			else if(msg == WM_LBUTTONDOWN) { st.polledLmb = true; HandleMouseDown(mx, my); }
+			else if(msg == WM_LBUTTONUP) { st.polledLmb = false; HandleMouseUp(); }
 			return true;
 		}
 
 		// Teclado: consome tudo enquanto o menu esta aberto para nao afetar o jogo
 		if(msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR)
 		{
-			if(msg == WM_KEYDOWN)
+			if(msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
 			{
 				const UINT vk = (UINT)wParam;
 				// Evita disparo duplo quando PollInputs ja captou esta tecla
 				if(!(st.polledKeys[vk] & 0x8000))
+				{
 					HandleKey(vk);
+					if(vk == 'A' || vk == 'D' || vk == VK_LEFT || vk == VK_RIGHT)
+					{
+						const DWORD tn = GetTickCount();
+						st.holdVk = vk;
+						st.holdStartTick = tn;
+						st.holdLastTick = tn;
+					}
+				}
 				st.polledKeys[vk] = (SHORT)0x8000;
+			}
+			else if(msg == WM_KEYUP || msg == WM_SYSKEYUP)
+			{
+				const UINT vk = (UINT)wParam;
+				st.polledKeys[vk] = 0;
+				if(st.holdVk == vk) st.holdVk = 0;
 			}
 			return true;
 		}

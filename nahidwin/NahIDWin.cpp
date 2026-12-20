@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.6 (player AnimGraph sink, SBF/DWP/SPA, native AddTarget magic deflect)"
+#define PLUGIN_VERSION_STR	"0.48.7 (KHA OS mouse+repeat fix, deflect 50pct + mode, SPA fix, poise names)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -198,7 +198,7 @@ namespace
 		float classRegenCombat[4];				// v0.29.0: regeneracao em combate (%) por classe de armadura 1-3 (0 = usar CombatRegenPercent)
 		int dbgNoHealth, dbgNoNotify, dbgNoBlockStam, dbgNoParry;
 		// deflect continuo
-		int		deflectRequireParry, deflectRecast;
+		int		deflectRequireParry, deflectRecast, deflectMode, deflectReflectPct;
 		float	deflectCostWeapon, deflectCostShield, deflectRetWeapon, deflectRetShield, deflectPoiseFactor, deflectPostureFactor, deflectWindowMs;
 		int		lightCooldownPlayerMs;	// idem, para o jogador
 		int		mediumOnPower;		// golpe forte (power attack) sem quebrar da stagger medio
@@ -472,7 +472,7 @@ namespace
 		c.resetFraction	= IniF("Stagger", "ResetFraction", 1.0f);
 		c.immuneSeconds	= IniF("Stagger", "ImmuneSeconds", 2.5f);
 		c.model			= IniI("Stagger", "Model", 1);
-		c.noFallMax		= IniI("Stagger", "NoFallMaxLevel", 2);		// v0.29.8: nivel maximo (1 leve .. 3 pesado; 0 = desligado) para gigantes, Draugr, Falmer e espectros de gelo
+		c.noFallMax		= IniI("Stagger", "NoFallMaxLevel", 0);		// v0.29.8: nivel maximo (1 leve .. 3 pesado; 0 = desligado) para gigantes, Draugr, Falmer e espectros de gelo
 		c.behindDir		= IniF("Stagger", "BehindDirection", 0.3f);
 		if(c.behindDir < 0.25f || c.behindDir >= 0.5f) c.behindDir = 0.3f;
 		c.lightEnabled	= IniI("Stagger", "LightEnabled", 1);
@@ -806,6 +806,10 @@ namespace
 		c.deflectEnabled = IniI("Interruptores", "Deflect", 1);
 		c.deflectRequireParry = IniI("Magic", "DeflectRequireParry", 0);
 		c.deflectRecast	= IniI("Magic", "DeflectRecast", 1);
+		c.deflectMode	= IniI("Magic", "DeflectMode", 0);
+		c.deflectReflectPct = IniI("Magic", "DeflectReflectPct", 50);
+		if(c.deflectReflectPct < 0) c.deflectReflectPct = 0;
+		if(c.deflectReflectPct > 200) c.deflectReflectPct = 200;
 		c.diffManagePlayer = IniI("Difficulty", "ManagePlayerDamage", 0);
 		c.diffManageNpc    = IniI("Difficulty", "ManageNpcDamage", 0);
 		c.diffPlayerPct    = IniI("Difficulty", "PlayerDamagePercent", 100);
@@ -1354,7 +1358,7 @@ namespace
 	bool __fastcall HookPlayerAddTarget(void * self, void * edx, void * data)
 	{
 		(void)edx;
-		if(self && data && g_cfg.deflectEnabled && ModOn())
+		if(self && data && g_cfg.deflectEnabled && g_cfg.deflectMode == 0 && ModOn())
 		{
 			Actor * target = (Actor *)((UInt8 *)self - 0x54);
 			if(target && target->formID == 0x14)
@@ -1363,11 +1367,15 @@ namespace
 				UInt32 spellId = 0;
 				float mag = 0.0f;
 				bool hostile = false;
-				if(ReadAddTargetInfo(data, &caster, &spellId, &mag, &hostile) && hostile && caster != (TESObjectREFR *)target)
+				const bool okRead = ReadAddTargetInfo(data, &caster, &spellId, &mag, &hostile);
+				const DWORD now = GetTickCount();
+				const ParryCore::ParryTier tier = ParryTierActive(0x14, now);
+				const bool heldDeflect = DeflectActive(now);
+				static volatile LONG rawLog = 0;
+				if(g_cfg.diag && hostile && InterlockedIncrement(&rawLog) <= 40)
+					_MESSAGE("ADD-TARGET RAW: ok=%d spell=%08X caster=%08X mag=%.1f hostile=%d tier=%s held=%d", okRead ? 1 : 0, spellId, caster ? caster->formID : 0, mag, hostile ? 1 : 0, ParryCore::TierName(tier), heldDeflect ? 1 : 0);
+				if(okRead && hostile && caster != (TESObjectREFR *)target)
 				{
-					const DWORD now = GetTickCount();
-					const ParryCore::ParryTier tier = ParryTierActive(0x14, now);
-					const bool heldDeflect = DeflectActive(now);
 					if(tier != ParryCore::kNone || heldDeflect)
 					{
 						if(tier != ParryCore::kNone) { g_deflectOn = 1; g_deflectStart = now; }
@@ -1375,8 +1383,16 @@ namespace
 						bool blocked = false;
 						if(tier == ParryCore::kPerfect)
 						{
-							// Parry perfeito: custo minimo de magicka, efeito hostil nunca e criado
+							// Parry perfeito: custo minimo de magicka, efeito hostil nunca e criado, dano refletido nativo
 							RestoreAV(target, 25, -0.01f);
+							const float effDmg = (mag > 0.0f) ? mag : 10.0f;
+							if(g_cfg.deflectRecast && atkActor && atkActor->formID != 0x14 && g_cfg.deflectReflectPct > 0)
+							{
+								const float ret = effDmg * ((float)g_cfg.deflectReflectPct / 100.0f);
+								float hc = 0.0f, hm = 0.0f;
+								if(ReadAV(atkActor, 24, &hc, &hm) && hc > 1.0f)
+									RestoreAV(atkActor, 24, -((ret < hc - 1.0f) ? ret : hc - 1.0f));
+							}
 							blocked = true;
 							static DWORD s_lastPerfFx = 0;
 							if(now - s_lastPerfFx >= 200)
@@ -1394,19 +1410,9 @@ namespace
 						}
 						if(blocked)
 						{
-							if(g_cfg.deflectRecast && caster && caster->formID != 0x14 && spellId)
-							{
-								const UInt32 rkey = caster->formID ^ (spellId * 31u);
-								if(rkey != g_lastAddTargetReflectKey || now - g_lastAddTargetReflectTick >= 350)
-								{
-									g_lastAddTargetReflectKey = rkey;
-									g_lastAddTargetReflectTick = now;
-									SendReflectEvent(caster, spellId);
-								}
-							}
 							static volatile LONG al = 0;
 							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
-								_MESSAGE("ADD-TARGET DEFLECT: spell %08X from %08X blocked (mag=%.1f tier=%s)", spellId, caster ? caster->formID : 0, mag, ParryCore::TierName(tier));
+								_MESSAGE("ADD-TARGET DEFLECT: spell %08X from %08X blocked (mag=%.1f pct=%d tier=%s)", spellId, caster ? caster->formID : 0, mag, g_cfg.deflectReflectPct, ParryCore::TierName(tier));
 							return false;	// impede a criacao do ActiveEffect (sem fogo/gelo/veneno/ticks)
 						}
 					}
@@ -1497,7 +1503,7 @@ namespace
 				if(g_blockHeld != 0) OnBlockUp();
 			}
 			// Separate Power Attacks (R) / vanilla power attack por evento de saida
-			else if(_strnicmp(name, "attackPowerStart", 16) == 0 || _stricmp(name, "PowerAttack_Start_end") == 0)
+			else if(_strnicmp(name, "attackPowerStart", 16) == 0)
 			{
 				g_powerIntent = now;
 				static volatile LONG pal = 0;
@@ -2426,7 +2432,7 @@ namespace
 	bool NativeStaggerSize(TESObjectREFR * ref, int tier, TESObjectREFR * attacker)
 	{
 		if(!g_cfg.behavior || tier < 1 || tier > 4) return NativeStagger(ref);
-		if(tier > g_cfg.noFallMax && ref && ref->formID != 0x14 && NoFall(ref)) tier = g_cfg.noFallMax;	// v0.29.16: gigantes/Draugr/Falmer/espectros nunca passam do limite
+		// NoFallMaxLevel cap removed (handled by Nemesis patch)
 		static const char * const base[5] = { "", "poise_small_start", "poise_med_start", "poise_large_start", "poise_largest_start" };
 		char ev[48];
 		_snprintf_s(ev, sizeof(ev), _TRUNCATE, "%s%s", base[tier], HitFromBehind(ref, attacker) ? "_fwd" : "");
@@ -2545,7 +2551,7 @@ namespace
 			int lvl = 0;
 			if(tier >= 1 && tier <= 3) lvl = g_cfg.animTier[tier];
 			else if(tier == 7) lvl = g_cfg.exhaustAnim;
-			if(lvl > g_cfg.noFallMax && NoFall(victim)) lvl = g_cfg.noFallMax;	// v0.29.8: nunca cai
+			// NoFallMaxLevel cap removed (handled by Nemesis patch)
 			if(lvl >= 1 && lvl <= 4) mag = (lvl >= 4) ? 1.0f : (0.25f * (float)lvl + 0.01f);
 			// direccao: 0 = o golpe vem da frente (cai para tras); behindDir (0.3, faixa 0.25-0.5 do Stagger Lock Behaviour) = vem de tras (cai para a frente)
 			if(attackerId && mag >= 0.0f && AttackerBehind(victim, attackerId)) dir = g_cfg.behindDir;
@@ -2889,7 +2895,7 @@ namespace
 		float frac = 1.0f;
 		if(cost > c) { frac = (cost > 0.0f) ? c / cost : 0.0f; cost = c; }
 		if(cost > 0.0f) RestoreAV(self, 25, -cost);
-		const float ret = dmg * frac * (shield ? g_cfg.deflectRetShield : g_cfg.deflectRetWeapon);
+		const float ret = dmg * frac * ((float)g_cfg.deflectReflectPct / 100.0f);
 		if(ret > 0.0f && attacker && attacker->formID != 0x14)
 		{
 			float hc = 0.0f, hm = 0.0f;
@@ -3621,10 +3627,10 @@ namespace
 						if(g_reflectTick[i] < g_reflectTick[slot]) slot = i;
 					}
 					EmitParryFX(true, false);
-					if(fire && g_cfg.deflectRecast)
+					if(fire && g_cfg.deflectRecast && g_cfg.deflectMode == 1)
 					{
 						g_reflectId[slot] = h.attackerId; g_reflectTick[slot] = now;
-						_MESSAGE("DEFLECT: magic %08X from %08X reflected", h.sourceId, h.attackerId);
+						_MESSAGE("DEFLECT: magic %08X from %08X reflected (ESP Ward mode)", h.sourceId, h.attackerId);
 						SendReflectEvent((TESObjectREFR *)h.attackerActor, h.sourceId);
 					}
 					return;
@@ -4058,7 +4064,7 @@ namespace
 			if(isArrowParry) _MESSAGE("PARRY [ARROW]: %08X deflected projectile %08X from %08X", h.victim.id, h.projId, h.attackerId);
 			else if(isSpellParry) _MESSAGE("PARRY [SPELL]: %08X deflected spell %08X from %08X", h.victim.id, h.sourceId, h.attackerId);
 			else _MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
-			if(isSpellParry && g_cfg.deflectRecast) SendReflectEvent((TESObjectREFR *)h.attackerActor, h.sourceId);
+			if(isSpellParry && g_cfg.deflectRecast && g_cfg.deflectMode == 1) SendReflectEvent((TESObjectREFR *)h.attackerActor, h.sourceId);
 			if(g_cfg.parryFx && !isArrowParry) SendStaggerEvent(h.victimRef, h.attackerId, 6);
 			{
 				float c = 0.0f, m = 0.0f;
@@ -4121,7 +4127,7 @@ namespace
 					if(postureBroke) handled = NativeStaggerTier(h.victimRef, 4, (TESObjectREFR *)h.attackerActor);
 					else handled = NativeStaggerSize(h.victimRef, holdTierNow ? holdTierNow : (pbSize ? pbSize : (h.victim.isPlayer ? 2 : 3)), (TESObjectREFR *)h.attackerActor);
 				}
-				else handled = NativeStaggerTier(h.victimRef, h.victim.isPlayer ? 1 : kind, (TESObjectREFR *)h.attackerActor);
+				else handled = NativeStaggerTier(h.victimRef, kind, (TESObjectREFR *)h.attackerActor);
 			}
 			if(handled) { }
 			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3) && NoFall(h.victimRef))
@@ -7271,6 +7277,8 @@ static void KhaosOnResetDefaults()
 	KhaosHost::WriteIniI("Interruptores", "Parry", 1);
 	KhaosHost::WriteIniI("Interruptores", "Deflect", 1);
 	KhaosHost::WriteIniI("Magic", "DeflectRecast", 1);
+	KhaosHost::WriteIniI("Magic", "DeflectMode", 0);
+	KhaosHost::WriteIniI("Magic", "DeflectReflectPct", 50);
 	KhaosHost::WriteIniI("Parry", "WindowMs", 1000);
 	KhaosHost::WriteIniI("Parry", "AttackerStagger", 1);
 	KhaosHost::WriteIniI("Parry", "BlockReactEvents", 1);
