@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.5 (optional State Behavior Framework compatibility)"
+#define PLUGIN_VERSION_STR	"0.48.6 (player AnimGraph sink, SBF/DWP/SPA, native AddTarget magic deflect)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -1311,6 +1311,224 @@ namespace
 			_MESSAGE("projectile hook FAILED (exception caught)");
 		}
 	}
+	// ---- v0.48.6: Player-only MagicTarget::AddTarget hook (verificado no TESV.exe 1.9.32.0 via RTTI) ----
+	// PlayerCharacter MagicTarget sub-object: this+0x54, vtbl = 0x010D1F80, slot [0x01] @ 0x010D1F84 = 0x006ED250
+	// Character MagicTarget (0x010D163C) permanece intacto por enquanto (deflect apenas para o jogador).
+	// AddTargetData: +0x00 caster (TESObjectREFR*), +0x04 magicItem (MagicItem*), +0x08 effectItem (EffectItem*)
+	// EffectItem: +0x00 magnitude (float), +0x0C mgef (EffectSetting*); mgef+0x38 bit 0 = hostile (verificado em 0x00402F90)
+	typedef bool (__thiscall * ActorAddTargetFn)(void *, void *);
+	static ActorAddTargetFn g_origPlayerAddTarget = nullptr;
+	static volatile LONG g_addTargetHookInstalled = 0;
+	static volatile DWORD g_lastAddTargetReflectTick = 0;
+	static volatile UInt32 g_lastAddTargetReflectKey = 0;
+
+	float DeflectApply(Actor * self, Actor * attacker, float dmg, DWORD now);
+	void SendReflectEvent(TESObjectREFR * ref, UInt32 spellId);
+	void OnBlockDown();
+	void OnBlockUp();
+	void RestoreAV(Actor * a, UInt32 av, float delta);
+
+	static bool ReadAddTargetInfo(void * data, TESObjectREFR ** outCaster, UInt32 * outSpellId, float * outMag, bool * outHostile)
+	{
+		*outCaster = nullptr; *outSpellId = 0; *outMag = 0.0f; *outHostile = false;
+		if(!data) return false;
+		__try
+		{
+			TESObjectREFR * caster = *(TESObjectREFR **)((UInt8 *)data + 0x00);
+			TESForm * magicItem = *(TESForm **)((UInt8 *)data + 0x04);
+			void * effectItem = *(void **)((UInt8 *)data + 0x08);
+			if(!effectItem) return false;
+			void * mgef = *(void **)((UInt8 *)effectItem + 0x0C);
+			if(!mgef) return false;
+			const UInt32 flags = *(UInt32 *)((UInt8 *)mgef + 0x38);
+			const float mag = *(float *)((UInt8 *)effectItem + 0x00);
+			*outCaster = caster;
+			*outSpellId = magicItem ? magicItem->formID : 0;
+			*outMag = (mag > 0.0f && mag < 10000.0f) ? mag : 0.0f;
+			*outHostile = ((flags & 1u) != 0);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	bool __fastcall HookPlayerAddTarget(void * self, void * edx, void * data)
+	{
+		(void)edx;
+		if(self && data && g_cfg.deflectEnabled && ModOn())
+		{
+			Actor * target = (Actor *)((UInt8 *)self - 0x54);
+			if(target && target->formID == 0x14)
+			{
+				TESObjectREFR * caster = nullptr;
+				UInt32 spellId = 0;
+				float mag = 0.0f;
+				bool hostile = false;
+				if(ReadAddTargetInfo(data, &caster, &spellId, &mag, &hostile) && hostile && caster != (TESObjectREFR *)target)
+				{
+					const DWORD now = GetTickCount();
+					const ParryCore::ParryTier tier = ParryTierActive(0x14, now);
+					const bool heldDeflect = DeflectActive(now);
+					if(tier != ParryCore::kNone || heldDeflect)
+					{
+						if(tier != ParryCore::kNone) { g_deflectOn = 1; g_deflectStart = now; }
+						Actor * atkActor = (caster && caster->formType == kFormType_Character) ? (Actor *)caster : nullptr;
+						bool blocked = false;
+						if(tier == ParryCore::kPerfect)
+						{
+							// Parry perfeito: custo minimo de magicka, efeito hostil nunca e criado
+							RestoreAV(target, 25, -0.01f);
+							blocked = true;
+							static DWORD s_lastPerfFx = 0;
+							if(now - s_lastPerfFx >= 200)
+							{
+								s_lastPerfFx = now;
+								PlayBlockSound(true, true);
+								EmitParryFX(true, true);
+							}
+						}
+						else
+						{
+							const float effDmg = (mag > 0.0f) ? mag : 10.0f;
+							const float frac = DeflectApply(target, atkActor, effDmg, now);
+							if(frac > 0.0f) blocked = true;
+						}
+						if(blocked)
+						{
+							if(g_cfg.deflectRecast && caster && caster->formID != 0x14 && spellId)
+							{
+								const UInt32 rkey = caster->formID ^ (spellId * 31u);
+								if(rkey != g_lastAddTargetReflectKey || now - g_lastAddTargetReflectTick >= 350)
+								{
+									g_lastAddTargetReflectKey = rkey;
+									g_lastAddTargetReflectTick = now;
+									SendReflectEvent(caster, spellId);
+								}
+							}
+							static volatile LONG al = 0;
+							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
+								_MESSAGE("ADD-TARGET DEFLECT: spell %08X from %08X blocked (mag=%.1f tier=%s)", spellId, caster ? caster->formID : 0, mag, ParryCore::TierName(tier));
+							return false;	// impede a criacao do ActiveEffect (sem fogo/gelo/veneno/ticks)
+						}
+					}
+				}
+			}
+		}
+		return g_origPlayerAddTarget ? g_origPlayerAddTarget(self, data) : false;
+	}
+
+	void InstallPlayerAddTargetHook()
+	{
+		if(InterlockedCompareExchange(&g_addTargetHookInstalled, 1, 0) != 0) return;
+		const uintptr_t playerAddTargetSlot = 0x010D1F84;	// PlayerCharacter MagicTarget vtbl[1] (0x010D1F80 + 4)
+		__try
+		{
+			DWORD oldP = 0;
+			if(VirtualProtect((void *)playerAddTargetSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+			{
+				g_origPlayerAddTarget = *(ActorAddTargetFn *)playerAddTargetSlot;
+				*(void **)playerAddTargetSlot = (void *)&HookPlayerAddTarget;
+				VirtualProtect((void *)playerAddTargetSlot, 4, oldP, &oldP);
+			}
+			_MESSAGE("player MagicTarget::AddTarget hook installed (orig=%08X slot=0x010D1F84, player-only)", (unsigned)(uintptr_t)g_origPlayerAddTarget);
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			_MESSAGE("player MagicTarget::AddTarget hook FAILED");
+		}
+	}
+
+	// ---- v0.48.6: Player BSTEventSink<BSAnimationGraphEvent> hook (verificado no TESV.exe 1.9.32.0 via RTTI) ----
+	// PlayerCharacter sub-object: this+0x01C, vtbl = 0x010D2004, slot [0x01] @ 0x010D2008 = 0x006D21F0
+	// Recebe eventos de SAIDA do grafo (SBF_*, blockStartOut, blockStop, attackPowerStart*) de qualquer mod (DWP, SPA, SBF).
+	typedef UInt32 (__thiscall * AnimGraphRecvEventFn)(void *, void *, void *);
+	static AnimGraphRecvEventFn g_origPlayerAnimGraphRecv = nullptr;
+	static volatile LONG g_animGraphHookInstalled = 0;
+
+	static const char * ReadAnimGraphEventName(void * evn)
+	{
+		if(!evn) return nullptr;
+		__try
+		{
+			BSFixedString * s = (BSFixedString *)evn;
+			return s->data;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+	}
+
+	UInt32 __fastcall HookPlayerAnimGraphRecv(void * self, void * edx, void * evn, void * dispatcher)
+	{
+		(void)edx;
+		const char * name = ReadAnimGraphEventName(evn);
+		if(name && name[0] && ModOn())
+		{
+			const DWORD now = GetTickCount();
+			// State Behavior Framework (eventos de saida enterNotifyEvents/exitNotifyEvents)
+			if(name[0] == 'S' && name[1] == 'B' && name[2] == 'F' && name[3] == '_')
+			{
+				if(InterlockedCompareExchange(&g_sbfDetected, 1, 0) == 0)
+					_MESSAGE("SBF: detected State Behavior Framework output events ('%s')", name);
+				if(_stricmp(name, "SBF_BlockStart") == 0)
+				{
+					if(g_blockHeld == 0) OnBlockDown();
+				}
+				else if(_stricmp(name, "SBF_BlockStop") == 0)
+				{
+					if(g_blockHeld != 0) OnBlockUp();
+				}
+				else if(_stricmp(name, "SBF_PowerAttackStart") == 0)
+				{
+					g_powerIntent = now;
+				}
+				else if(_stricmp(name, "SBF_StaggerStart") == 0 || _stricmp(name, "SBF_BleedOutStart") == 0)
+				{
+					if(g_blockHeld != 0) OnBlockUp();
+				}
+				static volatile LONG sl = 0;
+				if(g_cfg.diag && InterlockedIncrement(&sl) <= 60)
+					_MESSAGE("SBF-GRAPH-EVENT: %s", name);
+			}
+			// Dual Wield Parrying SKSE & block por estado/evento (independe da tecla)
+			else if(_stricmp(name, "blockStartOut") == 0 || _stricmp(name, "blockStart") == 0)
+			{
+				if(g_blockHeld == 0) OnBlockDown();
+			}
+			else if(_stricmp(name, "blockStop") == 0)
+			{
+				if(g_blockHeld != 0) OnBlockUp();
+			}
+			// Separate Power Attacks (R) / vanilla power attack por evento de saida
+			else if(_strnicmp(name, "attackPowerStart", 16) == 0 || _stricmp(name, "PowerAttack_Start_end") == 0)
+			{
+				g_powerIntent = now;
+				static volatile LONG pal = 0;
+				if(g_cfg.diag && InterlockedIncrement(&pal) <= 40)
+					_MESSAGE("GRAPH-POWER-EVENT: %s", name);
+			}
+		}
+		return g_origPlayerAnimGraphRecv ? g_origPlayerAnimGraphRecv(self, evn, dispatcher) : 0;
+	}
+
+	void InstallPlayerAnimGraphHook()
+	{
+		if(InterlockedCompareExchange(&g_animGraphHookInstalled, 1, 0) != 0) return;
+		const uintptr_t playerGraphRecvSlot = 0x010D2008;	// PlayerCharacter BSTEventSink<BSAnimationGraphEvent> vtbl[1]
+		__try
+		{
+			DWORD oldP = 0;
+			if(VirtualProtect((void *)playerGraphRecvSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+			{
+				g_origPlayerAnimGraphRecv = *(AnimGraphRecvEventFn *)playerGraphRecvSlot;
+				*(void **)playerGraphRecvSlot = (void *)&HookPlayerAnimGraphRecv;
+				VirtualProtect((void *)playerGraphRecvSlot, 4, oldP, &oldP);
+			}
+			_MESSAGE("player BSAnimationGraphEvent hook installed (orig=%08X slot=0x010D2008)", (unsigned)(uintptr_t)g_origPlayerAnimGraphRecv);
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			_MESSAGE("player BSAnimationGraphEvent hook FAILED");
+		}
+	}
+
 
 	void InstallHitHook()
 	{
@@ -6916,6 +7134,8 @@ namespace
 				InstallHealthHook();
 				InstallHitHook();
 				InstallProjectileHook();
+				InstallPlayerAddTargetHook();
+				InstallPlayerAnimGraphHook();
 				InstallFrameHook();
 				InstallAttackInputHook();
 				TryHud();	// v0.30.0: os Game Settings so se aplicam depois de carregar um save (e so com o mod ligado)
