@@ -1331,6 +1331,7 @@ namespace
 	void OnBlockDown();
 	void OnBlockUp();
 	void RestoreAV(Actor * a, UInt32 av, float delta);
+	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx);
 
 	static bool ReadAddTargetInfo(void * data, TESObjectREFR ** outCaster, UInt32 * outSpellId, float * outMag, bool * outHostile)
 	{
