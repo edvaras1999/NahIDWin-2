@@ -67,7 +67,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.7 (KHA OS mouse+repeat fix, deflect 50pct + mode, SPA fix, poise names)"
+#define PLUGIN_VERSION_STR	"0.48.8 (parry 1200/200ms, SPA no-hold, OnHit fault diag, bleedout fix)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -674,7 +674,7 @@ namespace
 		c.parryEnabled		= IniI("Interruptores", "Parry", 1);
 		c.logPlayerDamage	= IniI("Diagnostics", "LogPlayerDamage", 1);
 		c.powerOwnCost		= IniF("Stamina", "PowerAttackOwnCost", 0.0f);
-		c.parryWindowMs		= IniI("Parry", "WindowMs", 1000);
+		c.parryWindowMs		= IniI("Parry", "WindowMs", 1200);
 		if(c.parryWindowMs < 100) c.parryWindowMs = 100;
 		if(c.parryWindowMs > 2000) c.parryWindowMs = 2000;
 		c.nativeSound		= IniI("Parry", "NativeSound", 1);
@@ -690,7 +690,8 @@ namespace
 		c.parryFx			= IniI("Parry", "Effects", 1);
 		c.parryNoDamage		= IniI("Parry", "NoDamage", 1);
 		c.parryCooldownMs	= IniI("Parry", "CooldownMs", 200);
-		c.parryPerfectMs	= IniI("Parry", "PerfectWindowMs", 120);
+		c.parryPerfectMs	= IniI("Parry", "PerfectWindowMs", 200);
+		if(c.parryPerfectMs > c.parryWindowMs) c.parryPerfectMs = c.parryWindowMs;
 		c.parryNpcEnabled	= IniI("Parry", "NpcEnabled", 0);
 		c.parryCheckUnblockable = IniI("Parry", "CheckUnblockable", 1);
 		c.parryRequireHeld	= IniI("Parry", "RequireHeld", 1);
@@ -4148,6 +4149,17 @@ namespace
 		}
 	}
 
+	static int OnHitFaultLog(unsigned long code, EXCEPTION_POINTERS * ep)
+	{
+		static volatile LONG fl = 0;
+		if(InterlockedIncrement(&fl) <= 10)
+		{
+			void * addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : NULL;
+			_MESSAGE("ONHIT-FAULT: code=0x%08X addr=0x%08X", (unsigned)code, (unsigned)(uintptr_t)addr);
+		}
+		return EXCEPTION_EXECUTE_HANDLER;
+	}
+
 	class HitSink : public BSTEventSink<TESHitEvent>
 	{
 	public:
@@ -4162,7 +4174,7 @@ namespace
 				static volatile LONG slowLogged = 0;
 				if(g_cfg.diag && g_cfg.hitchMs > 0 && dt >= 15 && InterlockedIncrement(&slowLogged) <= 60) _MESSAGE("HITCH: OnHit took %u ms", (unsigned)dt);
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER)
+			__except(OnHitFaultLog(GetExceptionCode(), GetExceptionInformation()))
 			{
 				InterlockedIncrement(&g_faults);
 			}
@@ -5056,10 +5068,10 @@ namespace
 			g_bleedAcc[k].id = id; g_bleedAcc[k].tick = GetTickCount(); g_bleedAcc[k].ok = ok ? 1 : 0;
 			if(!ok && id != 0 && id != 0x14)
 			{
-				Lock();
-				StateMap::iterator bs = g_states.find(id);
-				if(bs != g_states.end()) { bs->second.bleedUntil = 0; bs->second.bleedImmuneUntil = 0; bs->second.lockUntil = 0; bs->second.lockTier = 0; }
-				Unlock();
+				// Do not wipe bleedUntil/lockUntil on first graph refusal; natural expiry handles recovery
+				static volatile LONG brl = 0;
+				if(g_cfg.diag && InterlockedIncrement(&brl) <= 20)
+					_MESSAGE("BLEEDOUT-REFUSED: graph refused BleedoutStart on %08X (keeping lock/bleed window)", id);
 			}
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
@@ -6459,12 +6471,7 @@ namespace
 		const DWORD now = GetTickCount();
 		const char * psrc = (mode == 1) ? "arg" : "norm";
 		if(mode == 0 && g_powerIntent && now - g_powerIntent < 2000) { mode = 1; g_powerIntent = 0; psrc = "intent"; }	// golpe forte visto pelo gancho
-		else if(mode == 0 && g_m1DownTick && now - g_m1DownTick >= 220)
-		{
-			PlayerCharacter * p2 = Engine::Player();
-			const UInt32 ast = p2 ? ((((Actor *)p2)->actorState.flags08 >> 28) & 0xF) : 0;
-			if(ast == 1 || ast == 2 || rightType == 5 || rightType == 6) { mode = 1; psrc = "hold"; }
-		}
+		// mode=1 (hold) removed: event-driven via SBF_PowerAttackStart / attackPowerStart* only
 		if(outMode) *outMode = mode;
 		if(mode == 0 && now < g_powerUntil) return 0.0f;	// o golpe forte ja pagou (janela curta de 350 ms)
 		int ty = rightType;
@@ -7280,7 +7287,8 @@ static void KhaosOnResetDefaults()
 	KhaosHost::WriteIniI("Magic", "DeflectRecast", 1);
 	KhaosHost::WriteIniI("Magic", "DeflectMode", 0);
 	KhaosHost::WriteIniI("Magic", "DeflectReflectPct", 50);
-	KhaosHost::WriteIniI("Parry", "WindowMs", 1000);
+	KhaosHost::WriteIniI("Parry", "WindowMs", 1200);
+	KhaosHost::WriteIniI("Parry", "PerfectWindowMs", 200);
 	KhaosHost::WriteIniI("Parry", "AttackerStagger", 1);
 	KhaosHost::WriteIniI("Parry", "BlockReactEvents", 1);
 	KhaosHost::WriteIniI("Difficulty", "Profile", 1);
