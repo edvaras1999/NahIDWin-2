@@ -1169,7 +1169,7 @@ Function OnNahParryFX(string eventName, string strArg, float numArg, Form sender
 		if fxRef
 			if victim.GetEquippedObject(0) as Armor
 				fxRef.MoveToNode(victim, "SHIELD")
-			elseif victim.GetEquippedObject(1) as Weapon
+			elseif victim.GetEquippedItemType(1) >= 1 && victim.GetEquippedItemType(1) <= 8
 				fxRef.MoveToNode(victim, "WEAPON")
 			else
 				fxRef.MoveToNode(victim, "NPC R Hand [RHnd]")
@@ -1190,7 +1190,7 @@ Function DoParryFX(Actor victim)
 			if fxRef
 				if victim.GetEquippedObject(0) as Armor
 					fxRef.MoveToNode(victim, "SHIELD")
-				elseif victim.GetEquippedObject(1) as Weapon
+				elseif victim.GetEquippedItemType(1) >= 1 && victim.GetEquippedItemType(1) <= 8
 					fxRef.MoveToNode(victim, "WEAPON")
 				else
 					fxRef.MoveToNode(victim, "NPC R Hand [RHnd]")

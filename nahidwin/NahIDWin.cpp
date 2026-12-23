@@ -1247,6 +1247,8 @@ namespace
 	void PlayBlockSound(bool parry, bool isPerfect);
 	void EmitParryFX(bool isParry, bool isPerfect);
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier);
+	bool NativeStagger(TESObjectREFR * ref);
+	bool NativeStaggerTier(TESObjectREFR * ref, int tier, TESObjectREFR * attacker);
 	bool SendPlayerAnimEvent(const char * ev, const char * why);
 
 	void * HandleProjectileParry(void * proj, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force, ProjAddImpactFn orig, bool isArrow)
@@ -5545,6 +5547,9 @@ namespace
 	}
 	Actor * ActorFromFormId(UInt32 id);
 	// After a player parry: stamina may not exceed before + refund (+3% regen allowance). Logs before/peak/after to find stray refunds.
+	bool N_TryExhaust(StaticFunctionTag *);
+	void SendExhaustEvent();
+	void N_SelfPoise(StaticFunctionTag *, bool heavy);
 	void TickCounterWindow(DWORD now)
 	{
 		if(!g_counterPending || (LONG)(now - g_counterEnd) < 0) return;
