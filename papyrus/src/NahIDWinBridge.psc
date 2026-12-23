@@ -1165,7 +1165,16 @@ Function OnNahParryFX(string eventName, string strArg, float numArg, Form sender
 		ex = exParryNorm
 	endif
 	if ex
-		victim.PlaceAtMe(ex)
+		ObjectReference fxRef = victim.PlaceAtMe(ex)
+		if fxRef
+			if victim.GetEquippedObject(0) as Armor
+				fxRef.MoveToNode(victim, "SHIELD")
+			elseif victim.GetEquippedObject(1) as Weapon
+				fxRef.MoveToNode(victim, "WEAPON")
+			else
+				fxRef.MoveToNode(victim, "NPC R Hand [RHnd]")
+			endif
+		endif
 	endif
 EndFunction
 
@@ -1177,7 +1186,16 @@ Function DoParryFX(Actor victim)
 			exParryNorm = Game.GetFormFromFile(0x0014D503, "NahIDWin.esp") as Explosion
 		endif
 		if exParryNorm
-			victim.PlaceAtMe(exParryNorm)
+			ObjectReference fxRef = victim.PlaceAtMe(exParryNorm)
+			if fxRef
+				if victim.GetEquippedObject(0) as Armor
+					fxRef.MoveToNode(victim, "SHIELD")
+				elseif victim.GetEquippedObject(1) as Weapon
+					fxRef.MoveToNode(victim, "WEAPON")
+				else
+					fxRef.MoveToNode(victim, "NPC R Hand [RHnd]")
+				endif
+			endif
 		endif
 	endif
 	; v0.26.4: with [Parry] NativeSound=1 (Mode 0) the DLL plays the parry sound itself: do not play it twice
