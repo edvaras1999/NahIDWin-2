@@ -6198,7 +6198,7 @@ namespace
 				TESForm * lh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Left];
 				if(lh)
 				{
-					if(lh->formType == kFormType_Spell || lh->formType == kFormType_Scroll) return false;
+					if(lh->formType == kFormType_Spell || lh->formType == kFormType_ScrollItem) return false;
 					if(lh->formType == kFormType_Weapon)
 					{
 						TESObjectWEAP * w = (TESObjectWEAP *)lh;
