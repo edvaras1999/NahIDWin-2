@@ -1054,6 +1054,7 @@ namespace
 	volatile DWORD	g_lastSwingTick = 0;	// ultimo golpe do jogador (regeneracao em combate)
 	volatile LONG	g_regenResend = 1;		// v0.29.12: reenviar a regeneracao ao script (novo save carregado)
 	volatile LONG	g_blockHeld = 0;		// impede rearmar o parry enquanto o botao continua premido
+	volatile LONG	g_blockLagPending = 0;	// 1 enquanto aguardamos o 1o blockStart real no grafo apos o clique
 	volatile LONG	g_blockInputLogCount = 0;
 	volatile LONG	g_hdCalls = 0, g_hdParryZero = 0, g_hdBleed = 0, g_hdLogged = 0, g_hdPlayerLogged = 0;
 	volatile LONG	g_postureBreaks = 0, g_lightSent = 0, g_mediumSent = 0;
@@ -1342,6 +1343,17 @@ namespace
 	void RestoreAV(Actor * a, UInt32 av, float delta);
 	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx);
 
+	static bool DumpAddTargetRaw(void * data, UInt32 * outDwords)
+	{
+		if(!data) return false;
+		__try
+		{
+			for(int i = 0; i < 6; i++) outDwords[i] = *(UInt32 *)((UInt8 *)data + i * 4);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
 	static bool ReadAddTargetInfo(void * data, TESObjectREFR ** outCaster, UInt32 * outSpellId, float * outMag, bool * outHostile)
 	{
 		*outCaster = nullptr; *outSpellId = 0; *outMag = 0.0f; *outHostile = false;
@@ -1359,7 +1371,8 @@ namespace
 			*outCaster = caster;
 			*outSpellId = magicItem ? magicItem->formID : 0;
 			*outMag = (mag > 0.0f && mag < 10000.0f) ? mag : 0.0f;
-			*outHostile = ((flags & 1u) != 0);
+			// kEffectType_Hostile (0x01) OR kEffectType_Detrimental (0x04)
+			*outHostile = ((flags & 0x00000005u) != 0);
 			return true;
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -1368,6 +1381,15 @@ namespace
 	bool __fastcall HookPlayerAddTarget(void * self, void * edx, void * data)
 	{
 		(void)edx;
+		static volatile LONG anyCallLog = 0;
+		if(g_cfg.diag && InterlockedIncrement(&anyCallLog) <= 12)
+		{
+			UInt32 d[6] = { 0, 0, 0, 0, 0, 0 };
+			const bool okDump = DumpAddTargetRaw(data, d);
+			UInt32 tid = 0;
+			if(self) { __try { Actor * a = (Actor *)((UInt8 *)self - 0x54); tid = a ? a->formID : 0; } __except(EXCEPTION_EXECUTE_HANDLER) { tid = 0xFFFFFFFFu; } }
+			_MESSAGE("ADD-TARGET ENTRY: target=%08X dump=%d [%08X %08X %08X %08X %08X %08X]", tid, okDump ? 1 : 0, d[0], d[1], d[2], d[3], d[4], d[5]);
+		}
 		if(self && data && g_cfg.deflectEnabled && ModOn())
 		{
 			Actor * target = (Actor *)((UInt8 *)self - 0x54);
@@ -1382,11 +1404,11 @@ namespace
 				const ParryCore::ParryTier tier = ParryTierActive(0x14, now);
 				const bool heldDeflect = DeflectActive(now);
 				static volatile LONG rawLog = 0;
-				if(g_cfg.diag && hostile && InterlockedIncrement(&rawLog) <= 40)
+				if(g_cfg.diag && InterlockedIncrement(&rawLog) <= 40)
 					_MESSAGE("ADD-TARGET RAW: ok=%d spell=%08X caster=%08X mag=%.1f hostile=%d tier=%s held=%d", okRead ? 1 : 0, spellId, caster ? caster->formID : 0, mag, hostile ? 1 : 0, ParryCore::TierName(tier), heldDeflect ? 1 : 0);
 				if(okRead && hostile && caster != (TESObjectREFR *)target)
 				{
-					NoteMagicAttacker(caster->formID, now);
+					if(caster) NoteMagicAttacker(caster->formID, now);
 					if(tier != ParryCore::kNone || heldDeflect)
 					{
 						if(tier != ParryCore::kNone) { g_deflectOn = 1; g_deflectStart = now; }
@@ -3697,10 +3719,10 @@ namespace
 				InterlockedIncrement(&g_parryLogged);
 				_MESSAGE("parry check (%s): hit %u ms after press (normal %d ms, perfect %d ms, held=%d, game blocked=%d) -> %s", hasLatch ? "latch" : "fallback", (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0), g_cfg.parryWindowMs, g_cfg.parryPerfectMs, (int)g_blockHeld, blocked ? 1 : 0, (inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) ? ParryCore::TierName(tier) : "normal block");
 			}
-			if(g_counterPending && (LONG)(now - g_counterEnd) < 0 && InFront((Actor *)h.victimRef, h.attackerActor))
+			if(g_counterPending && (LONG)(now - g_counterEnd) < 0 && InFront((Actor *)h.victimRef, h.attackerActor) && InterlockedExchange(&g_counterPending, 0) != 0)
 			{
-				// Counter (bash parry) succeeded: zero bash stamina cost!
-				g_counterPending = 0; g_counterCost = 0.0f; g_counterUnpaid = 0;
+				// Counter (bash parry) succeeded: atomic consume avoids race with TickCounterWindow; zero bash stamina cost!
+				g_counterCost = 0.0f; g_counterUnpaid = 0;
 				immune = true; parry = true; parryPerfect = true; isCounter = true;
 			}
 			else if(inWin && (hasLatch || blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; parryPerfect = (tier == ParryCore::kPerfect); }
@@ -4065,7 +4087,7 @@ namespace
 			if(isArrowParry) _MESSAGE("PARRY [ARROW]: %08X deflected projectile %08X from %08X", h.victim.id, h.projId, h.attackerId);
 			else if(isSpellParry) _MESSAGE("PARRY [SPELL]: %08X deflected spell %08X from %08X", h.victim.id, h.sourceId, h.attackerId);
 			else _MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
-			if(g_cfg.parryFx && !isArrowParry) SendStaggerEvent(h.victimRef, h.attackerId, 6);
+			// v0.48.12: FX de parry 100% nativo via EmitParryFX -> TickPendingParryFX (sem latencia Papyrus t6)
 			{
 				float c = 0.0f, m = 0.0f;
 				const bool okAV = ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f;
@@ -4894,54 +4916,11 @@ namespace
 				if(lagLogged < 150 && *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14 && !g_ownNotify)
 				{
 					const DWORD tl = GetTickCount();
-					if(_stricmp(evn->data, "blockStart") == 0 && g_blockDownTick && tl - g_blockDownTick < 3000)
+					if(_stricmp(evn->data, "blockStart") == 0 && g_blockDownTick && InterlockedExchange(&g_blockLagPending, 0) != 0 && tl - g_blockDownTick < 3000)
 					{ InterlockedIncrement(&lagLogged); _MESSAGE("BLOCK-LAG: blockStart reached the graph %u ms after the button press (parry window %d ms)", (unsigned)(tl - g_blockDownTick), (int)g_cfg.parryWindowMs); }
 					else if(_stricmp(evn->data, "blockStop") == 0 && g_blockUpTick && tl - g_blockUpTick < 3000)
 					{ InterlockedIncrement(&lagLogged); _MESSAGE("BLOCK-LAG: blockStop reached the graph %u ms after the button release", (unsigned)(tl - g_blockUpTick)); g_blockUpTick = 0; }
 				}
-			}
-			// v0.48.5: State Behavior Framework (opcional) - nunca engole eventos SBF_* para nao interferir com outros mods
-			if(evn && evn->data && holder && _strnicmp(evn->data, "SBF_", 4) == 0)
-			{
-				if(InterlockedCompareExchange(&g_sbfDetected, 1, 0) == 0)
-					_MESSAGE("SBF: detected State Behavior Framework events (enhanced state tracking active)");
-				const char * sn = evn->data;
-				const UInt32 sid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
-				const DWORD snow = GetTickCount();
-				if(_stricmp(sn, "SBF_PowerAttackStart") == 0 || _stricmp(sn, "SBF_DWPowerAttackStart") == 0 || _stricmp(sn, "SBF_DWH2HPowerAttackStart") == 0)
-				{
-					if(sid == 0x14) g_powerIntent = snow;
-					else if(sid != 0 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 1);
-				}
-				else if(_stricmp(sn, "SBF_NormalAttackStart") == 0 || _stricmp(sn, "SBF_DWAttackStart") == 0 || _stricmp(sn, "SBF_RHAttackLeftStart") == 0 || _stricmp(sn, "SBF_RHAttackRightStart") == 0 || _stricmp(sn, "SBF_RHAttackLeftDiagStart") == 0 || _stricmp(sn, "SBF_RHAttackRightDiagStart") == 0 || _stricmp(sn, "SBF_LHAttackLeftStart") == 0)
-				{
-					if(sid != 0 && sid != 0x14 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 0);
-				}
-				else if(_stricmp(sn, "SBF_BashStart") == 0 || _stricmp(sn, "SBF_BashPowerStart") == 0)
-				{
-					if(sid != 0 && sid != 0x14 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 2);
-				}
-				else if(_stricmp(sn, "SBF_StaggerStop") == 0 || _stricmp(sn, "SBF_BleedOutStop") == 0)
-				{
-					const bool isStag = (_stricmp(sn, "SBF_StaggerStop") == 0);
-					if(sid == 0x14)
-					{
-						if(isStag && g_playerBrokenUntil && (LONG)(snow - g_playerBrokenUntil) < 0)
-							g_playerBrokenUntil = 0;
-					}
-					else if(sid != 0)
-					{
-						Lock();
-						StateMap::iterator ss = g_states.find(sid);
-						if(ss != g_states.end())
-						{
-							if(isStag) { ss->second.lockUntil = 0; ss->second.lockTier = 0; ss->second.staggerUntil = 0; }
-							else { ss->second.bleedUntil = 0; }
-						}
-						Unlock();
-					}
-				}
-				return false;
 			}
 			// golpe forte: os "attackPowerStart*" sao ENTRADAS do grafo (o Papyrus nao as ve); o gancho ve-as no jogador e nos NPC
 			if(evn && evn->data && (_strnicmp(evn->data, "attackPower", 11) == 0 || _strnicmp(evn->data, "bashPower", 9) == 0 || _strnicmp(evn->data, "paStart", 7) == 0 || _strnicmp(evn->data, "powerAttack", 11) == 0) && holder)
@@ -5689,19 +5668,101 @@ namespace
 		if(g_cfg.diag && InterlockedIncrement(&rl) <= 80) _MESSAGE("BLOCK-REACT: '%s' on the player (%s): %s, graph returned %d", ev, why, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
 	}
+	// v0.48.12: FX de parry/deflect 100% nativo na DLL (padrao Inpa Sekiro: SHIELD / WEAPON / NPC R Hand [RHnd]).
+	// Enderecos verificados no SKSE 1.7.3 (GameReferences.cpp para TESV.exe 1.9.32.0):
+	//   PlaceAtMe_Native    = 0x0090D1D0
+	//   MoveRefrToPosition  = 0x0090C9F0
+	//   g_invalidRefHandle  = 0x01310630
+	static volatile LONG g_pendingParryFx = 0;	// 0=nenhum, 1=normal, 2=perfect, 3=block
+	static volatile DWORD g_lastFxQueueTick = 0;
+
 	void EmitParryFX(bool isParry, bool isPerfect)
 	{
-		if(!g_messaging) return;
-		static DWORD s_lastFxTick = 0;
+		if(!g_cfg.parryFx) return;
 		const DWORD now = GetTickCount();
-		if(now - s_lastFxTick < 100 && !(isParry && isPerfect)) return;
-		s_lastFxTick = now;
-		EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
-		if(!d) return;
-		const char * tag = isParry ? (isPerfect ? "perfect" : "normal") : "block";
-		const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
-		PoiseModEvent evn("NahIDWin_ParryFX", tag, explId, (TESForm *)Engine::Player());
-		SafeSend(d, &evn);
+		if(now - g_lastFxQueueTick < 80 && !(isParry && isPerfect)) return;
+		g_lastFxQueueTick = now;
+		const LONG kind = isParry ? (isPerfect ? 2 : 1) : 3;
+		const LONG prev = g_pendingParryFx;
+		// Nao rebaixa um parry perfeito pendente no mesmo frame para normal/block
+		if(prev == 2 && kind != 2) return;
+		InterlockedExchange(&g_pendingParryFx, kind);
+	}
+
+	static bool SpawnNativeParryFXAtPlayer(LONG kind)
+	{
+		typedef TESObjectREFR * (* NahPlaceAtMeFn)(VMClassRegistry *, UInt32, TESObjectREFR *, TESForm *, SInt32, bool, bool);
+		typedef void (* NahMoveRefrFn)(TESObjectREFR *, UInt32 *, void *, void *, NiPoint3 *, NiPoint3 *);
+		const NahPlaceAtMeFn fnPlace = (NahPlaceAtMeFn)0x0090D1D0;
+		const NahMoveRefrFn fnMove = (NahMoveRefrFn)0x0090C9F0;
+		const UInt32 localId = (kind == 2) ? 0x00F39874u : ((kind == 3) ? 0x00579A83u : 0x0014D503u);
+		const UInt32 formId = EspSoundId(localId);
+		if(!formId) return false;
+		__try
+		{
+			PlayerCharacter * pl = Engine::Player();
+			if(!pl) return false;
+			TESForm * expl = LookupFormByID(formId);
+			if(!expl) return false;
+			TESObjectREFR * plRef = (TESObjectREFR *)pl;
+			TESObjectREFR * spawned = fnPlace(nullptr, 0, plRef, expl, 1, false, false);
+			if(!spawned) return false;
+
+			// Prioridade exata do Inpa Sekiro Combat LE: SHIELD -> WEAPON -> NPC R Hand [RHnd]
+			const char * nodeStr = "NPC R Hand [RHnd]";
+			Actor * a = (Actor *)pl;
+			if(a->processManager)
+			{
+				TESForm * lh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Left];
+				TESForm * rh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Right];
+				if(lh && lh->formType == kFormType_Armor)
+					nodeStr = "SHIELD";
+				else if(rh && rh->formType == kFormType_Weapon)
+				{
+					TESObjectWEAP * w = (TESObjectWEAP *)rh;
+					const UInt8 wt = w->gameData.type;
+					if(wt >= TESObjectWEAP::GameData::kType_OneHandSword && wt <= TESObjectWEAP::GameData::kType_TwoHandAxe)
+						nodeStr = "WEAPON";
+				}
+			}
+
+			NiPoint3 pos = plRef->pos;
+			NiAVObject * root = (NiAVObject *)plRef->GetNiNode();
+			bool gotNode = false;
+			if(root)
+			{
+				const char * namePtr = nodeStr;
+				NiAVObject * av = root->GetObjectByName(&namePtr);
+				if(av)
+				{
+					pos = av->m_worldTransform.pos;
+					gotNode = true;
+				}
+			}
+
+			UInt32 nullHandle = *(UInt32 *)0x01310630;
+			void * ws = CALL_MEMBER_FN(spawned, GetWorldspace)();
+			fnMove(spawned, &nullHandle, spawned->parentCell, ws, &pos, &plRef->rot);
+			static volatile LONG fxLog = 0;
+			if(g_cfg.diag && InterlockedIncrement(&fxLog) <= 40)
+				_MESSAGE("NATIVE-FX: kind=%d form=%08X node='%s' found=%d pos=(%.1f,%.1f,%.1f)", (int)kind, (unsigned)formId, nodeStr, gotNode ? 1 : 0, pos.x, pos.y, pos.z);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			static volatile LONG fxErr = 0;
+			if(InterlockedIncrement(&fxErr) <= 10)
+				_MESSAGE("NATIVE-FX: exception caught while spawning form=%08X", (unsigned)formId);
+			return false;
+		}
+	}
+
+	void TickPendingParryFX(DWORD now)
+	{
+		(void)now;
+		const LONG kind = InterlockedExchange(&g_pendingParryFx, 0);
+		if(kind == 0) return;
+		SpawnNativeParryFXAtPlayer(kind);
 	}
 	void PlayerBlockReact(const char * why, bool isPerfect)
 	{
@@ -6122,13 +6183,43 @@ namespace
 		return false;
 	}
 
+	// Verifica estado real do jogador antes de abrir janela de bloqueio/parry.
+	static bool CanPlayerBlock()
+	{
+		if(AnyMenuOpen()) return false;
+		__try
+		{
+			PlayerCharacter * p = Engine::Player();
+			if(!p) return false;
+			Actor * a = (Actor *)p;
+			if(Engine::LifeState(a) != 0 || !a->actorState.IsWeaponDrawn()) return false;
+			if(a->processManager)
+			{
+				TESForm * lh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Left];
+				if(lh)
+				{
+					if(lh->formType == kFormType_Spell || lh->formType == kFormType_Scroll) return false;
+					if(lh->formType == kFormType_Weapon)
+					{
+						TESObjectWEAP * w = (TESObjectWEAP *)lh;
+						if(w->gameData.type == TESObjectWEAP::GameData::kType_Staff || w->gameData.type == TESObjectWEAP::GameData::kType_Staff2) return false;
+					}
+				}
+			}
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
 	void OnBlockDown()
 	{
+		if(!CanPlayerBlock()) return;
 		const DWORD now = GetTickCount();
 		ParryCore::OnBlockPressed(0x14, now, BuildParryConfig());
 		if(InterlockedExchange(&g_blockHeld, 1) != 0) return;
 		g_blockUpTick = 0;
 		g_blockDownTick = now;	// novo clique = nova janela de parry
+		InterlockedExchange(&g_blockLagPending, 1);
 	}
 
 	void OnBlockUp()
@@ -6136,6 +6227,7 @@ namespace
 		const DWORD now = GetTickCount();
 		ParryCore::OnBlockReleased(0x14, now);
 		g_blockUpTick = now;
+		InterlockedExchange(&g_blockLagPending, 0);
 		InterlockedExchange(&g_blockHeld, 0);
 	}
 
@@ -6260,8 +6352,8 @@ namespace
 			{
 				if(g_cfg.diag && (down || up) && InterlockedIncrement(&g_blockInputLogCount) <= 40)
 					_MESSAGE("block input: control=%s value=%.1f held=%.3f device=%d down=%d up=%d", id ? id : "(null)", value, be->timer, (int)ev->deviceType, down ? 1 : 0, up ? 1 : 0);
-				if(isBlockStart || ((isLeftAttack || isLegacyBlockControl) && down)) OnBlockDown();
-				else if(isBlockStop || ((isLeftAttack || isLegacyBlockControl) && up)) OnBlockUp();
+				if((isBlockStart || isLeftAttack || isLegacyBlockControl) && down) OnBlockDown();
+				else if((isBlockStop || isLeftAttack || isLegacyBlockControl) && up) OnBlockUp();
 			}
 			else if(down && g_cfg.execKey && g_cfg.execEnabled && id && strcmp(id, "Activate") == 0 && !AnyMenuOpen())
 			{
@@ -6478,9 +6570,10 @@ namespace
 		bool unpaid = false;	// v0.29.1: o golpe so custa poise se a estamina nao chegava para o pagar
 		if(cost > 0.0f && effMode == 2)
 		{
-			// Counter (bash parry): defer bash stamina cost until counter window expires (zero cost if counter lands)
-			DWORD cWin = (DWORD)(g_cfg.parryPerfectMs > 0 ? g_cfg.parryPerfectMs : 200);
-			if(cWin < 250) cWin = 250;
+			// Counter (bash parry): defer bash stamina cost until counter window expires (zero cost if counter lands).
+			// Bash animation startup + HitEvent dispatch lags behind instant block-parry, so add 150 ms (floor 350 ms).
+			DWORD cWin = (DWORD)(g_cfg.parryPerfectMs > 0 ? g_cfg.parryPerfectMs : 200) + 150;
+			if(cWin < 350) cWin = 350;
 			if(cWin > 600) cWin = 600;
 			float c0 = 1.0f, m0 = 0.0f;
 			if(ReadAV((Actor *)pl, 26, &c0, &m0) && c0 < cost) g_counterUnpaid = 1;
@@ -7021,6 +7114,7 @@ namespace
 			TickCounterWindow(now);
 			TickParryCap(now);
 			TickBlockReact(now);
+			TickPendingParryFX(now);
 			if((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) { if(!g_m1DownTick) g_m1DownTick = now; } else { g_m1DownTick = 0; }
 			TickPerilous(now);
 			static bool s_presentTried = false;
