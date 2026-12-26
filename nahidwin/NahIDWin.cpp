@@ -6639,7 +6639,7 @@ namespace
 		{
 			if(it->first == 0x14) continue;
 			PoiseState & st = it->second;
-			const bool w = (g_cfg.execStyle != 0) && (((LONG)(st.bleedUntil - now) > 0 && st.bleedUntil) || (g_cfg.holdMarkExec && st.lockUntil && (LONG)(st.lockUntil - now) > 0));
+			const bool w = (g_cfg.execMode != 1) && (((LONG)(st.bleedUntil - now) > 0 && st.bleedUntil) || (g_cfg.holdMarkExec && st.lockUntil && (LONG)(st.lockUntil - now) > 0));
 			if(w == st.markOn) continue;
 			st.markOn = w; ids[n] = it->first; want[n] = w; n++;
 		}
