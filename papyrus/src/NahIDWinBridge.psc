@@ -16,6 +16,9 @@ Spell sp3
 Explosion exParryPerf
 Explosion exParryNorm
 Explosion exBlock
+Explosion exInpaPerf
+Explosion exInpaNorm
+Explosion exInpaBlock
 float lastFxAt = 0.0
 
 Event OnInit()
@@ -1233,7 +1236,22 @@ Function OnNahParryFX(string eventName, string strArg, float numArg, Form sender
 	endif
 	lastFxAt = nowT
 	Explosion ex = None
-	if strArg == "perfect" || strArg == "inpa_perfect"
+	if strArg == "inpa_perfect"
+		if !exInpaPerf
+			exInpaPerf = Game.GetFormFromFile(0x007F0101, "NahIDWin.esp") as Explosion
+		endif
+		ex = exInpaPerf
+	elseif strArg == "inpa_normal"
+		if !exInpaNorm
+			exInpaNorm = Game.GetFormFromFile(0x007F0104, "NahIDWin.esp") as Explosion
+		endif
+		ex = exInpaNorm
+	elseif strArg == "inpa_block"
+		if !exInpaBlock
+			exInpaBlock = Game.GetFormFromFile(0x007F0102, "NahIDWin.esp") as Explosion
+		endif
+		ex = exInpaBlock
+	elseif strArg == "perfect"
 		if !exParryPerf
 			exParryPerf = Game.GetFormFromFile(0x00F39874, "NahIDWin.esp") as Explosion
 		endif

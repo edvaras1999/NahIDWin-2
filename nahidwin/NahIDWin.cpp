@@ -346,7 +346,7 @@ namespace
 		float	perilSlowMoMult;
 		int		parrySlowMo, parrySlowMoMs;
 		float	parrySlowMoMult;
-		int		dodgeSlowMo, dodgeSlowMoMs, dodgePerfectMs, dodgeIFrames, dodgeCdMs;
+		int		dodgeSlowMo, dodgeSlowMoMs, dodgePerfectMs, dodgeIFrames, dodgeCdMs, dodgeKey, dodgeDevice;
 		float	dodgeSlowMoMult;
 		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset;
 		int		kochoPass[8];			// v0.50.0: passivas por arma (1 espada, 2 punhal, 3 machado, 4 maca, 5 arco, 6 spellsword, 7 punhos)
@@ -895,6 +895,8 @@ namespace
 		c.dodgePerfectMs	= IniI("SlowMo", "PerfectDodgeWindowMs", 250);
 		c.dodgeIFrames	= IniI("SlowMo", "PerfectDodgeIFrames", 1);
 		c.dodgeCdMs		= IniI("SlowMo", "PerfectDodgeCooldownMs", 1200);
+		c.dodgeKey		= IniI("SlowMo", "DodgeKey", 0);
+		c.dodgeDevice	= IniI("SlowMo", "DodgeDevice", -1);
 		{
 			const char * kpn[8] = { "", "PassiveSword", "PassiveDagger", "PassiveAxe", "PassiveMace", "PassiveBow", "PassiveSpellsword", "PassiveUnarmed" };
 			c.kochoPass[0] = 0;
@@ -1330,6 +1332,61 @@ namespace
 	// o motor deixava ~1 de dano mesmo com o parry). Mesma condicao que o gancho de dano: janela do parry + atacante a frente.
 	void TriggerSlowMo(float mult, DWORD ms, const char * tag, DWORD now);
 	void KochoSetAlert(const char * msg, bool neg, DWORD now);
+	static bool AnyNearbyAttackingHostile(DWORD now, UInt32 * outId, bool * outPeril)
+	{
+		PlayerCharacter * pc = Engine::Player();
+		if(!pc) return false;
+		UInt32 ids[64]; int n = 0;
+		Lock();
+		for(std::map<UInt32, PerilSlot>::iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
+		{
+			if(now < pit->second.until)
+			{
+				if(outId) *outId = pit->first;
+				if(outPeril) *outPeril = true;
+				Unlock();
+				return true;
+			}
+		}
+		for(std::set<UInt32>::iterator it = g_combatants.begin(); it != g_combatants.end() && n < 64; ++it) ids[n++] = *it;
+		Unlock();
+		__try
+		{
+			for(int i = 0; i < n; i++)
+			{
+				if(ids[i] == 0x14) continue;
+				Actor * a = ActorFromFormId(ids[i]);
+				if(!a || (a->flags1 & Actor::kFlags_IsPlayerTeammate) || Engine::LifeState(a) != 0) continue;
+				const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
+				if(dx * dx + dy * dy > 320.0f * 320.0f) continue;
+				const int as = (int)((a->actorState.flags08 >> 28) & 0xF);
+				if((as == 1 || as == 2) && InFront(a, (Actor *)pc))
+				{
+					if(outId) *outId = ids[i];
+					if(outPeril) *outPeril = false;
+					return true;
+				}
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		return false;
+	}
+	static void OnPlayerDodgeTrigger(const char * src, DWORD now)
+	{
+		if(!g_cfg.dodgeSlowMo) return;
+		g_dodgeUntil = now + (DWORD)(g_cfg.dodgePerfectMs > 50 ? g_cfg.dodgePerfectMs : 250);
+		if((LONG)(now - g_dodgeCdUntil) >= 0)
+		{
+			UInt32 atkId = 0; bool isPeril = false;
+			if(AnyNearbyAttackingHostile(now, &atkId, &isPeril))
+			{
+				g_dodgeCdUntil = now + (DWORD)(g_cfg.dodgeCdMs > 0 ? g_cfg.dodgeCdMs : 0);
+				TriggerSlowMo(g_cfg.dodgeSlowMoMult, (DWORD)g_cfg.dodgeSlowMoMs, isPeril ? "PERFECT DODGE (peril)" : "PERFECT DODGE (attack)", now);
+				KochoSetAlert("PERFECT DODGE!", false, now);
+				_MESSAGE("PERFECT DODGE (near-miss %s): src='%s' atk=%08X", isPeril ? "perilous" : "attack", src ? src : "key", atkId);
+			}
+		}
+	}
 	static bool IsDodgeGraphEvent(const char * name)
 	{
 		if(!name || !name[0]) return false;
@@ -1358,16 +1415,18 @@ namespace
 		}
 		if(tier == ParryCore::kNone || !InFront(pl, attacker))
 		{
-			// Perfect Dodge: golpe recebido dentro da janela de esquiva
-			if(g_cfg.dodgeSlowMo && g_dodgeUntil && (LONG)(now - g_dodgeUntil) < 0 && (LONG)(now - g_dodgeCdUntil) >= 0)
+			// Perfect Dodge: i-frames SEMPRE ativos durante a janela (mesmo se slow-mo ja disparou no near-miss)
+			if(g_cfg.dodgeSlowMo && g_dodgeUntil && (LONG)(now - g_dodgeUntil) < 0)
 			{
-				g_dodgeUntil = 0;
-				g_dodgeCdUntil = now + (DWORD)(g_cfg.dodgeCdMs > 0 ? g_cfg.dodgeCdMs : 0);
 				float b = 0.0f, a = 0.0f;
 				if(g_cfg.dodgeIFrames) ScaleHitDamage(hit, 0.0f, &b, &a);
-				TriggerSlowMo(g_cfg.dodgeSlowMoMult, (DWORD)g_cfg.dodgeSlowMoMs, "PERFECT DODGE", now);
-				KochoSetAlert("PERFECT DODGE!", false, now);
-				_MESSAGE("PERFECT DODGE: attacker %08X (dmg %.1f zeroed=%d)", attacker->formID, b, g_cfg.dodgeIFrames ? 1 : 0);
+				if((LONG)(now - g_dodgeCdUntil) >= 0)
+				{
+					g_dodgeCdUntil = now + (DWORD)(g_cfg.dodgeCdMs > 0 ? g_cfg.dodgeCdMs : 0);
+					TriggerSlowMo(g_cfg.dodgeSlowMoMult, (DWORD)g_cfg.dodgeSlowMoMs, "PERFECT DODGE", now);
+					KochoSetAlert("PERFECT DODGE!", false, now);
+				}
+				_MESSAGE("PERFECT DODGE (i-frame): attacker %08X (dmg %.1f zeroed=%d)", attacker->formID, b, g_cfg.dodgeIFrames ? 1 : 0);
 				return;
 			}
 			ParryCore::LatchHitResult(0x14, attacker->formID, ParryCore::kNone, now);
@@ -1816,25 +1875,7 @@ namespace
 			// Dodge universal (TK Dodge, DMCO, TUDM, SBF_Dodge/Roll, vanilla roll)
 			else if(g_cfg.dodgeSlowMo && IsDodgeGraphEvent(name))
 			{
-				g_dodgeUntil = now + (DWORD)(g_cfg.dodgePerfectMs > 50 ? g_cfg.dodgePerfectMs : 250);
-				// Near-miss: se algum inimigo esta num golpe Perilous ativo agora, dispara slow-mo ja
-				if((LONG)(now - g_dodgeCdUntil) >= 0)
-				{
-					bool perilNow = false;
-					Lock();
-					for(std::map<UInt32, PerilSlot>::iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
-					{
-						if(now < pit->second.until) { perilNow = true; break; }
-					}
-					Unlock();
-					if(perilNow)
-					{
-						g_dodgeCdUntil = now + (DWORD)(g_cfg.dodgeCdMs > 0 ? g_cfg.dodgeCdMs : 0);
-						TriggerSlowMo(g_cfg.dodgeSlowMoMult, (DWORD)g_cfg.dodgeSlowMoMs, "PERFECT DODGE (peril)", now);
-						KochoSetAlert("PERFECT DODGE!", false, now);
-						_MESSAGE("PERFECT DODGE (near-miss perilous): event='%s'", name);
-					}
-				}
+				OnPlayerDodgeTrigger(name, now);
 			}
 			// Separate Power Attacks (R) / vanilla power attack por evento de saida
 			else if(_strnicmp(name, "attackPowerStart", 16) == 0)
@@ -3559,9 +3600,17 @@ namespace
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 	}
+	UInt32 EspSoundId(UInt32 localId);
+	bool PlaySoundAt(TESObjectREFR * ref, UInt32 soundId);
 	void PlayPerilousWav()
 	{
 		if(!g_cfg.perilSound) return;
+		TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
+		if(pl)
+		{
+			const UInt32 espId = EspSoundId(g_cfg.fxStyle == 0 ? 0x7F0006 : 0x002306);
+			if(espId && PlaySoundAt(pl, espId)) return;
+		}
 		__try
 		{
 			char exePath[MAX_PATH] = {0};
@@ -3639,6 +3688,25 @@ namespace
 			KochoSetAlert("OVERDRIVE!", false, now);
 		}
 	}
+	static bool PlayerRightWeaponHasKeyword(UInt32 kwFormId)
+	{
+		__try
+		{
+			PlayerCharacter * pl = Engine::Player();
+			if(!pl || !((Actor *)pl)->processManager) return false;
+			TESForm * f = ((Actor *)pl)->processManager->equippedObject[1];
+			if(!f || f->formType != kFormType_Weapon) return false;
+			TESObjectWEAP * wp = (TESObjectWEAP *)f;
+			if(!wp->keyword.keywords || wp->keyword.numKeywords == 0 || wp->keyword.numKeywords > 64) return false;
+			for(UInt32 i = 0; i < wp->keyword.numKeywords; i++)
+			{
+				BGSKeyword * kw = wp->keyword.keywords[i];
+				if(kw && kw->formID == kwFormId) return true;
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		return false;
+	}
 	int DetectKochoWeaponClass()
 	{
 		float wr = 0.0f, wl = 0.0f; int tr = 0, tl = 0;
@@ -3647,8 +3715,9 @@ namespace
 		if(tr >= 1 && tr <= 6 && tl == 8) return 6; // Spellsword (weapon + spell)
 		if(tr == 1 || tr == 5) return 1;            // Sword / Greatsword
 		if(tr == 2) return 2;                       // Dagger
+		if(tr == 6 && PlayerRightWeaponHasKeyword(0x0006D930)) return 4; // Warhammer (WeapTypeWarhammer) -> Mace/Hammer
 		if(tr == 3 || tr == 6) return 3;            // Axe / Battleaxe
-		if(tr == 4) return 4;                       // Mace / Warhammer
+		if(tr == 4) return 4;                       // Mace
 		if(tr == 7 || tr == 9) return 5;            // Bow / Crossbow
 		if(tr == 0 && tl == 0) return 7;            // Punhos (Martial Rhythm)
 		return 0;
@@ -4214,7 +4283,7 @@ namespace
 			else if(g_kocho.weaponCls == 5 && g_kocho.bowStreak < 6) g_kocho.bowStreak++;
 			if(g_kocho.weaponCls == 6 && ak == 4) g_kocho.spellswordArmed = 1;
 			if(g_kocho.weaponCls == 7 && g_cfg.kochoPass[7] && (g_kocho.tier >= 2 || g_kocho.odActive) && (g_kocho.daggerChain % 3) == 0 && g_kocho.daggerChain > 0)
-				RestoreAV((Actor *)Engine::Player(), 26, 7.8f);		// Martial Rhythm: a cada 3.o golpe de punhos devolve estamina
+				RestoreAV((Actor *)Engine::Player(), 26, 10.0f);		// Ritmo Marcial: a cada 3.o golpe de punhos devolve estamina
 		}
 		const int atkCls = AttackClass(h);
 		if(h.victim.isPlayer) RefreshWornFromGame(now);	// v0.28.0: a classe de defesa do jogador nao depende do Papyrus
@@ -4541,18 +4610,14 @@ namespace
 			else _MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
 			// v0.49.3: sem evento Papyrus (tipo 6): as faiscas e o som saem da DLL (EmitParryFX), uma so vez, no ponto de contacto
 			{
-				float c = 0.0f, m = 0.0f;
-				const bool okAV = ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f;
-				// In Inpa mode the Inpa script does the refund (its global is set from the ini); we only add our own refund otherwise.
-				const float refund = g_cfg.parryDefStaminaRecover;
-				if(okAV && refund > 0.0f) RestoreAV((Actor *)h.victimRef, 26, m * refund);
-				if(okAV && h.victim.id == 0x14 && g_cfg.parryCapMs > 0)
+				// Duas janelas limpas (sem devolucao posterior nem teto artificial):
+				// - Parry Perfeito: custo nulo + bonus de estamina (DefenderStaminaRecoverFraction)
+				// - Parry Normal: custo nulo apenas (BlockStamina ja foi saltado)
+				if(parryPerfect && g_cfg.parryDefStaminaRecover > 0.0f)
 				{
-					g_parryCapVal = c + m * g_cfg.parryDefStaminaRecover + m * 0.03f;
-					g_parryBefore = c;
-					g_parryCapMax = m;
-					g_parryCapPeak = c;
-					g_parryCapUntil = GetTickCount() + (DWORD)g_cfg.parryCapMs;
+					float c = 0.0f, m = 0.0f;
+					if(ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f)
+						RestoreAV((Actor *)h.victimRef, 26, m * g_cfg.parryDefStaminaRecover);
 				}
 			}
 			if(bashCounter)
@@ -4946,17 +5011,25 @@ namespace
 						const float amp = g_kocho.odActive ? g_cfg.kochoAmpOd : (g_kocho.tier >= 3 ? g_cfg.kochoAmpApex : 1.0f);
 						const int wc = g_kocho.weaponCls;
 						float pb = 0.0f;
+						const char * kAlertMsg = nullptr;
 						if(wc >= 1 && wc <= 7 && g_cfg.kochoPass[wc])
 						{
 							const bool pwr = (g_kHitPower != 0 && (DWORD)(now - g_kHitAt) < 500);
-							if(wc == 1) { if(g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0) { pb = 0.18f; kStamRefund = 15.0f; } }
-							else if(wc == 2 || wc == 7) pb = (float)g_kocho.daggerChain * 0.06f;
+							if(wc == 1) { if(g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0) { pb = 0.20f; kStamRefund = 15.0f; kAlertMsg = "CADENCIA DE DUELISTA"; } }
+							else if(wc == 2 || wc == 7) { pb = (float)g_kocho.daggerChain * 0.06f; if(wc == 2 && g_kocho.daggerChain >= 5) kAlertMsg = "CORTE VITAL"; }
 							else if(wc == 5) pb = (float)g_kocho.bowStreak * 0.05f;
-							else if(wc == 6) { if(g_kocho.spellswordArmed) { pb = 0.25f; g_kocho.spellswordArmed = 0; kMagPct = 0.06f; } }
-							else if(wc == 3) { kDetonate = KochoAxeLocked(id, postRed, pwr) * amp; }
-							else if(wc == 4) { pb = KochoSunderLocked(id, now, (g_kocho.tier >= 3 || g_kocho.odActive), &kStagger); }
+							else if(wc == 6) { if(g_kocho.spellswordArmed) { pb = 0.25f; g_kocho.spellswordArmed = 0; kMagPct = 0.06f; kStamRefund = 10.0f; kAlertMsg = "SOBRECARGA ARCANA"; } }
+							else if(wc == 3) { kDetonate = KochoAxeLocked(id, postRed, pwr) * amp; if(kDetonate > 0.5f) kAlertMsg = "HEMORRAGIA DETONADA"; }
+							else if(wc == 4) { pb = KochoSunderLocked(id, now, (g_kocho.tier >= 3 || g_kocho.odActive), &kStagger); if(kStagger) kAlertMsg = "QUEBRA-ARMADURA"; }
 						}
+						if(kAlertMsg && (LONG)(now - g_kocho.alertUntil) >= 0) KochoSetAlert(kAlertMsg, false, now);
 						kBonus += pb * amp;
+						if(g_cfg.diag && (pb > 0.0f || kDetonate > 0.0f || kStamRefund > 0.0f || kMagPct > 0.0f || kStagger))
+						{
+							static volatile LONG kpl = 0;
+							if(InterlockedIncrement(&kpl) <= 40)
+								_MESSAGE("KOCHO-PASSIVE: wc=%d t%d od%d amp=%.2f pb=%.2f det=%.1f stam=%.1f mag=%.2f stag=%d", wc, g_kocho.tier, g_kocho.odActive, amp, pb, kDetonate, kStamRefund, kMagPct, kStagger ? 1 : 0);
+						}
 					}
 					if(1.0f + kBonus > g_cfg.kochoMaxMult) kBonus = g_cfg.kochoMaxMult - 1.0f;
 					if(kBonus > 0.0f)
@@ -6349,20 +6422,22 @@ namespace
 		const bool isShield = (!at && g_leftType == 10);
 		const int wt = at ? 1 : (int)g_plWeaponType;
 		const bool isBlunt = (!isShield && (wt == 4 || wt == 6)); // maca / martelo
+		const UInt32 local = ParryCore::ResolveLocalSoundId(at ? 0 : g_leftType, wt, parry, parry && isPerfect, g_cfg.fxStyle);
+		const UInt32 espId = EspSoundId(local);
+		const bool ok = (espId != 0) && PlaySoundAt(pl, espId);
+		static volatile LONG sl = 0;
+		if(g_cfg.diag && InterlockedIncrement(&sl) <= 60) {
+			TESForm * sf = espId ? LookupFormByID(espId) : nullptr;
+			_MESSAGE("native sound (%s): %s %08X -> %s (stage %d, handle %08X, form %s type %d)", g_cfg.fxStyle == 0 ? "InpaSekiro" : "ParryALL", parry ? (isPerfect ? "perfect" : "normal") : "block", espId, ok ? "played" : "FAILED", g_sndStage, (unsigned)g_sndHandleId, sf ? "found" : "NOT FOUND", sf ? (int)sf->formType : -1);
+		}
+		if(ok) return;
+		// Fallback apenas se PlaySoundAt falhar
 		const char * wav = PickParryWav(g_cfg.fxStyle, isShield, isBlunt, parry && isPerfect);
 		if(PlayWavRelative(wav))
 		{
 			static volatile LONG slw = 0;
 			if(g_cfg.diag && InterlockedIncrement(&slw) <= 60)
-				_MESSAGE("native wav (%s): %s -> played", g_cfg.fxStyle == 0 ? "InpaSekiro" : "ParryALL", wav);
-			return;
-		}
-		const UInt32 local = ParryCore::ResolveLocalSoundId(at ? 0 : g_leftType, wt, parry, parry && isPerfect);
-		const bool ok = PlaySoundAt(pl, EspSoundId(local));
-		static volatile LONG sl = 0;
-		if(g_cfg.diag && InterlockedIncrement(&sl) <= 60) {
-			TESForm * sf = LookupFormByID(EspSoundId(local));
-			_MESSAGE("native sound: %s %08X -> %s (stage %d, handle %08X, form %s type %d)", parry ? "parry" : "block", EspSoundId(local), ok ? "played" : "FAILED", g_sndStage, (unsigned)g_sndHandleId, sf ? "found" : "NOT FOUND", sf ? (int)sf->formType : -1);
+				_MESSAGE("native wav fallback (%s): %s -> played", g_cfg.fxStyle == 0 ? "InpaSekiro" : "ParryALL", wav);
 		}
 	}
 	bool SendPlayerAnimEvent(const char * ev, const char * why)
@@ -6418,7 +6493,7 @@ namespace
 		s_lastFxTick = now;
 		EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
 		if(!d) return;
-		const char * tag = isParry ? (g_cfg.fxStyle == 0 ? (isPerfect ? "inpa_perfect" : "inpa_normal") : (isPerfect ? "perfect" : "normal")) : "block";
+		const char * tag = isParry ? (g_cfg.fxStyle == 0 ? (isPerfect ? "inpa_perfect" : "inpa_normal") : (isPerfect ? "perfect" : "normal")) : (g_cfg.fxStyle == 0 ? "inpa_block" : "block");
 		const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
 		// v0.49.3: as faiscas saem da posicao EXACTA do no da arma ("WEAPON") ou do escudo ("SHIELD") do jogador; se o no nao for lido, 60 unidades a frente a 105 de altura.
 		// Vai empacotada em numArg: dx+128 | (dy+128)<<8 | dz<<16 (inteiros exactos num float, relativos ao jogador). O Papyrus desempacota e poe la o efeito.
@@ -7112,6 +7187,30 @@ namespace
 			else if(down && g_cfg.execKey && g_cfg.execEnabled && id && strcmp(id, "Activate") == 0 && !AnyMenuOpen())
 			{
 				TryExecuteKey();
+			}
+			if(down && !AnyMenuOpen())
+			{
+				if(InterlockedCompareExchange(&KhaosHost::BindDodgeFlag(), 0, 1) == 1)
+				{
+					if(ev->deviceType == 0 && be->keyMask == 1)
+					{
+						KochoSetAlert("CAPTURA CANCELADA", true, GetTickCount());
+						_MESSAGE("dodge key capture canceled (ESC)");
+					}
+					else
+					{
+						KhaosHost::WriteIniI("SlowMo", "DodgeKey", (int)be->keyMask);
+						KhaosHost::WriteIniI("SlowMo", "DodgeDevice", (int)ev->deviceType);
+						g_cfg.dodgeKey = (int)be->keyMask;
+						g_cfg.dodgeDevice = (int)ev->deviceType;
+						KochoSetAlert("DODGE KEY GUARDADA!", false, GetTickCount());
+						_MESSAGE("dodge key captured: keyMask=%u device=%d", (unsigned)be->keyMask, (int)ev->deviceType);
+					}
+				}
+				else if(g_cfg.dodgeSlowMo && g_cfg.dodgeKey > 0 && be->keyMask == (UInt32)g_cfg.dodgeKey && (g_cfg.dodgeDevice < 0 || (int)ev->deviceType == g_cfg.dodgeDevice))
+				{
+					OnPlayerDodgeTrigger("DodgeKey", GetTickCount());
+				}
 			}
 		}
 	}

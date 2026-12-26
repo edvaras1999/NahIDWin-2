@@ -232,8 +232,10 @@ namespace KhaosHost
 		kActProfile = 3,
 		kActEditHud = 4,
 		kActToggleSec = 5,
-		kActEndSec = 6
+		kActEndSec = 6,
+		kActBindDodge = 7
 	};
+	inline volatile LONG & BindDodgeFlag() { static volatile LONG f = 0; return f; }
 
 	struct MenuItem
 	{
@@ -426,6 +428,8 @@ namespace KhaosHost
 		list.push_back({ 1, kInt,    Tr("    Dodge window",            "    Janela de esquiva",        "    Ventana esquiva"),        "SlowMo",        "PerfectDodgeWindowMs",           50, 600, 25, 250, "%d ms", nullptr, 0, kActNone });
 		list.push_back({ 1, kToggle, Tr("    I-frames (zero dmg)",     "    I-frames (dano zero)",     "    I-frames (dano cero)"),   "SlowMo",        "PerfectDodgeIFrames",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 1, kInt,    Tr("    Cooldown",                "    Recarga",                  "    Enfriamiento"),           "SlowMo",        "PerfectDodgeCooldownMs",         0, 5000, 100, 1200, "%d ms", nullptr, 0, kActNone });
+		list.push_back({ 1, kInt,    Tr("    Dodge key (0=auto)",      "    Tecla de dodge (0=auto)",  "    Tecla dodge (0=auto)"),     "SlowMo",        "DodgeKey",                       0, 512, 1, 0, "%d", nullptr, 0, kActNone });
+		list.push_back({ 1, kAction, Tr("    Capture dodge key",       "    Capturar tecla de dodge",  "    Capturar tecla dodge"),     "",              "",                               0, 0, 0, 0, nullptr, nullptr, 0, kActBindDodge });
 		list.push_back({ 1, kAction, "", "", "", 0, 0, 0, 0, nullptr, nullptr, 0, kActEndSec });
 
 		// Tab 2: Poise & Posture (secoes expansiveis)
@@ -658,6 +662,7 @@ namespace KhaosHost
 		if(it.kind == kAction)
 		{
 			if(it.action == kActToggleSec) { SecOpenRef((int)it.minV) = SecOpenRef((int)it.minV) ? 0 : 1; return; }
+			if(it.action == kActBindDodge) { InterlockedExchange(&BindDodgeFlag(), 1); SetStatus("Feche o menu e prima a tecla/botao de dodge (ESC cancela)."); return; }
 			if(it.action == kActRecover && Cbs().onRecoverGame) { Cbs().onRecoverGame(); SetStatus("Jogo recuperado / estados limpos."); }
 			else if(it.action == kActReset && Cbs().onResetDefaults) { Cbs().onResetDefaults(); SetStatus("Padroes do INI repostos."); }
 			return;
