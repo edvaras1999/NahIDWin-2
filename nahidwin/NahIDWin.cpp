@@ -6931,7 +6931,7 @@ namespace
 			Actor * act = (Actor *)pl;
 			if(Engine::LifeState(act) != 0) return false;
 			if(!act->actorState.IsWeaponDrawn()) return false;
-			TESForm * left = act->GetEquippedObject(true);
+			TESForm * left = act->processManager ? act->processManager->equippedObject[ActorProcessManager::kEquippedHand_Left] : NULL;
 			if(left)
 			{
 				if(left->formType == kFormType_Spell || left->formType == kFormType_ScrollItem) return false;
