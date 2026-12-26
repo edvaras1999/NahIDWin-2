@@ -88,7 +88,7 @@ int sFlag = 0
 ; 21 sneak_mult 22 powercost 23 sprint_base 24 sprint_mult 25 combat_regen 26 regen_delay 27 max_res 28 armor_res 29 shield 30 weapon
 
 int Function GetVersion()
-	return 39
+	return 40
 EndFunction
 
 ; Bloquear flechas/magia e resistir veneno vem do .ini ([Inpa] BlockArrow, BlockMagic, ResistPoison); ligados por omissao.
@@ -534,8 +534,6 @@ Function BuildTable(int tab)
 	AddSetting(10, 1, "TrueHUD", "FlashOnBreak", "Barra pisca ao quebrar", "Bar flashes on break", "", "", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(11, 1, "Interruptores", "Player", "Poise e postura no jogador", "Poise and posture on player", "", "", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(11, 1, "Interruptores", "NPCs", "Poise e postura nos NPCs", "Poise and posture on NPCs", "", "", 0.0, 1.0, 1.0, 1.0)
-	AddSetting(11, 0, "Health", "TakenMult", "Dano que o jogador recebe (x)", "Damage the player takes (x)", "1.0 = dano normal do jogo. 0.1 = recebes 10% do dano. Aplicado pela DLL.", "1.0 = normal game damage. 0.1 = you take 10% of the damage. Applied by the DLL.", 0.05, 3.0, 0.05, 1.0)
-	AddSetting(11, 0, "Health", "DealtMult", "Dano que o jogador causa (x)", "Damage the player deals (x)", "1.0 = dano normal do jogo. 0.1 = causas 10% do dano. Aplicado pela DLL.", "1.0 = normal game damage. 0.1 = you deal 10% of the damage. Applied by the DLL.", 0.05, 3.0, 0.05, 1.0)
 	AddSetting(14, 1, "Interruptores", "ExtraLives", "Vidas extra ligadas", "Extra lives enabled", "Quando morreres, usas uma vida extra se tiveres alguma. Enchem ao dormir numa cama.", "When you would die, an extra life is used if you have one. They refill when you sleep in a bed.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(14, 0, "Lives", "Level2", "Nivel da 2a vida", "Level of the 2nd life", "Nivel do jogador para desbloquear a segunda vida.", "Player level to unlock the second life.", 1.0, 81.0, 1.0, 30.0)
 	AddSetting(14, 0, "Lives", "Level3", "Nivel da 3a vida", "Level of the 3rd life", "Nivel do jogador para desbloquear a terceira vida.", "Player level to unlock the third life.", 1.0, 81.0, 1.0, 60.0)
@@ -581,6 +579,16 @@ Function BuildTable(int tab)
 	AddSetting(5, 0, "Stamina", "PoiseMidRegenMult", "Poise < 50%: regeneracao (x)", "Poise < 50%: regen (x)", "Regeneracao de estamina com o poise entre 50% e 25%.", "Stamina regen while poise is between 50% and 25%.", 0.1, 1.0, 0.05, 0.8)
 	AddSetting(5, 0, "Stamina", "PoiseLowRegenMult", "Poise < 25%: regeneracao (x)", "Poise < 25%: regen (x)", "Regeneracao de estamina com o poise abaixo de 25%.", "Stamina regen while poise is below 25%.", 0.0, 1.0, 0.05, 0.6)
 	AddSetting(21, 1, "Parry", "AttackerStagger", "Stagger no parry (atacante)", "Parry stagger (attacker)", "Ligado: o atacante leva um recuo leve quando levas parry. Desligado: sem stagger no parry; o inimigo continua a atacar e cada parry soma postura ate a quebrar.", "On: the attacker gets a light recoil when parried. Off: no stagger on parry; the enemy keeps attacking and every parry adds posture until it breaks.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 0, "Parry", "FxStyle", "Estilo FX/Som (0=Inpa, 1=ParryALL)", "FX/Sound style (0=Inpa, 1=ParryALL)", "0 = Inpa Sekiro (sons e faiscas originais via DLL). 1 = ParryALL (padrao). Muda a quente sem reiniciar.", "0 = Inpa Sekiro (original sounds and sparks via DLL). 1 = ParryALL (default). Hot-swaps without restart.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 1, "SlowMo", "ParryEnabled", "Slow-mo no parry", "Parry slow-mo", "Ativa camara lenta ao fazer parry.", "Enables slow-motion on player parry.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 0, "SlowMo", "ParryMult", "Slow-mo parry: velocidade", "Parry slow-mo: speed", "Multiplicador de tempo (0.10 = muito lento, 1.00 = normal).", "Time multiplier (0.10 = very slow, 1.00 = normal).", 0.10, 1.00, 0.05, 0.35)
+	AddSetting(21, 0, "SlowMo", "ParryMs", "Slow-mo parry: duracao (ms)", "Parry slow-mo: duration (ms)", "Duracao da camara lenta no parry.", "Duration of slow-motion on parry.", 50.0, 1000.0, 25.0, 250.0)
+	AddSetting(21, 1, "SlowMo", "PerfectDodgeEnabled", "Dodge perfeito (slow-mo)", "Perfect dodge (slow-mo)", "Ativa slow-mo ao esquivar na hora certa.", "Enables slow-motion on a timed dodge.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 0, "SlowMo", "PerfectDodgeMult", "Dodge perfeito: velocidade", "Perfect dodge: speed", "Multiplicador de tempo no dodge perfeito.", "Time multiplier on perfect dodge.", 0.10, 1.00, 0.05, 0.30)
+	AddSetting(21, 0, "SlowMo", "PerfectDodgeMs", "Dodge perfeito: duracao (ms)", "Perfect dodge: duration (ms)", "Duracao da camara lenta no dodge perfeito.", "Duration of slow-motion on perfect dodge.", 50.0, 1200.0, 25.0, 350.0)
+	AddSetting(21, 0, "SlowMo", "PerfectDodgeWindowMs", "Dodge perfeito: janela (ms)", "Perfect dodge: window (ms)", "Janela apos iniciar esquiva que conta como dodge perfeito.", "Window after starting a dodge that counts as perfect.", 50.0, 600.0, 25.0, 250.0)
+	AddSetting(21, 1, "SlowMo", "PerfectDodgeIFrames", "Dodge perfeito: i-frames", "Perfect dodge: i-frames", "Zera o dano do golpe esquivado na janela perfeita.", "Zeroes damage for the dodged hit in the perfect window.", 0.0, 1.0, 1.0, 1.0)
+	AddSetting(21, 0, "SlowMo", "PerfectDodgeCooldownMs", "Dodge perfeito: recarga (ms)", "Perfect dodge: cooldown (ms)", "Intervalo minimo entre dois dodges perfeitos.", "Minimum cooldown between perfect dodges.", 0.0, 5000.0, 100.0, 1200.0)
 	AddSetting(5, 0, "Parry", "DefenderStaminaRecoverFraction", "Parry devolve estamina (fracao)", "Parry returns stamina (fraction)", "Fracao da estamina maxima devolvida num parry.", "Fraction of max stamina returned by a parry.", 0.0, 1.0, 0.05, 0.30)
 	AddSetting(9, 1, "Stamina", "ClassRegen", "Armadura abranda a regeneracao", "Armor slows regeneration", "Cada classe de armadura reduz a regeneracao de estamina.", "Each armor class reduces stamina regeneration.", 0.0, 1.0, 1.0, 1.0)
 	AddSetting(9, 0, "Stamina", "ClassRegenPenalty", "Penalidade por classe", "Penalty per class", "Fracao de regeneracao perdida por classe de armadura.", "Regeneration fraction lost per armor class.", 0.0, 0.3, 0.01, 0.08)

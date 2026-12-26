@@ -8,6 +8,8 @@
 // Golpes bloqueados enchem as duas barras so um pouco e nao dao stagger.
 // Nao ha nenhum script em ciclo.
 //
+// Versao unica do projeto: muda SO aqui (e no .ini / LEIA-ME).
+#define NAHIDWIN_VERSION "0.50.1"
 // Como se provoca o stagger (StaggerMode no .ini):
 //   0 = (por omissao) o plugin envia UM evento de mod ("NahIDWin_Stagger") por stagger; um script
 //       Papyrus minimo (NahIDWinBridge) recebe-o e lanca um feitico de stagger do proprio jogo.
@@ -35,6 +37,8 @@
 #include "skse/GameData.h"
 #include "skse/GameObjects.h"
 #include "skse/GameReferences.h"
+#include "skse/NiObjects.h"
+#include "skse/NiNodes.h"
 #include "skse/GameExtraData.h"
 #include "skse/GameEvents.h"
 #include "skse/GameMenus.h"
@@ -67,7 +71,7 @@
 #include <functional>
 
 #define PLUGIN_NAME			"NahIDWin"
-#define PLUGIN_VERSION_STR	"0.48.11 (passive deflect fix, 2-tier parry & bash counter)"
+#define PLUGIN_VERSION_STR	NAHIDWIN_VERSION " (NPC parry, native kill mark, Inpa-free)"
 #define PLUGIN_LOG_FILE		"\\My Games\\Skyrim\\SKSE\\NahIDWin.log"
 
 static PluginHandle				g_pluginHandle	= kPluginHandle_Invalid;
@@ -198,7 +202,8 @@ namespace
 		float classRegenCombat[4];				// v0.29.0: regeneracao em combate (%) por classe de armadura 1-3 (0 = usar CombatRegenPercent)
 		int dbgNoHealth, dbgNoNotify, dbgNoBlockStam, dbgNoParry;
 		// deflect continuo
-		int		deflectRequireParry, deflectRecast, deflectReflectPct;
+		int		deflectRequireParry, deflectRecast, deflectReflectPct, deflectDispel, deflectAllTypes;
+		float	deflectMinDmg;
 		float	deflectCostWeapon, deflectCostShield, deflectRetWeapon, deflectRetShield, deflectPoiseFactor, deflectPostureFactor, deflectWindowMs;
 		int		lightCooldownPlayerMs;	// idem, para o jogador
 		int		mediumOnPower;		// golpe forte (power attack) sem quebrar da stagger medio
@@ -264,10 +269,17 @@ namespace
 		int		parryEnabled;
 		int		parryWindowMs;
 		float	parryAttackerPosture;	// fracao da postura maxima do atacante que enche
-		int		parryAttackerStagger;	// 1 = o atacante leva stagger medio
+		int		parryAttackerStagger;	// 1 = o atacante leva stagger medio (v0.49.3: desligado por omissao)
+	int		bashCounter;			// v0.49.3: parry por bash (contra-golpe): janela curta a partir do bash, stagger no atacante
+	int		bashCounterMs;
+	int		npcParry, npcParryChance, npcParryPerfectMs, npcParryNormalMs, npcParryCdMs;	// v0.50.0: parry dos NPC (janela a partir do blockStart, chance por guarda levantada, intervalo)
+	int		npcReactBlock, npcReactChance, npcReactMs, npcReactCdMs;	// v0.50.0: bloqueio reactivo dos NPC (a DLL levanta e baixa a guarda)
+	int		engCostHook;			// v0.49.3: [Engine] CostHook - o motor cobra o custo do golpe com os nossos valores
+	int		engRegenHook;			// v0.49.3: [Engine] RegenHook - a regeneracao de estamina tem um unico dono
 		float	parryDefPostureRecover;	// fracao da postura maxima que o defensor recupera
 		float	parryDefPoiseRecover;	// fracao do poise maximo que o defensor recupera
 		int		parryFx;				// faiscas e som (usa os do Inpa Sekiro se instalado)
+		int		fxStyle;				// 0 = Inpa Sekiro, 1 = ParryALL (padrao, troca a quente)
 		int		parryNoDamage;			// 1 = o golpe aparado nao causa dano de vida (intercetado na funcao de dano do motor)
 		int		parryRequireHeld;		// 1 = a janela acaba quando largas o bloqueio
 		int		parryCapMs;				// window after a player parry in which stamina is capped at before+refund (0 = off)
@@ -324,13 +336,21 @@ namespace
 		int		regenPostAttackMs;
 		float	regenBlockMult, regenNeutralMult;
 		int		manageResist;
+		int		aiManage;
 		float	kokusenCritMult, kokusenLethalHpFrac;
 		int		perilEnabled, perilChance, perilBossChance, perilWindowMs;
 		float	perilCooldown, perilDmgMult, perilBossDmgMult, perilPoiseMult, perilBossPoiseMult, perilPostureMult, perilBossPostureMult;
+		int		perilGuardBreak;
 		float	perilParryPosture, perilRange;
 		int		perilSound, perilSlowMo, perilSlowMoMs;
 		float	perilSlowMoMult;
+		int		parrySlowMo, parrySlowMoMs;
+		float	parrySlowMoMult;
+		int		dodgeSlowMo, dodgeSlowMoMs, dodgePerfectMs, dodgeIFrames, dodgeCdMs;
+		float	dodgeSlowMoMult;
 		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset;
+		int		kochoPass[8];			// v0.50.0: passivas por arma (1 espada, 2 punhal, 3 machado, 4 maca, 5 arco, 6 spellsword, 7 punhos)
+		float	kochoAmpOd, kochoAmpApex, kochoMaxMult;
 		float	kochoDmgBonusPct, kochoHudX, kochoHudY, kochoHudScale;
 		float	magicDotMult;
 		float	bossHealthPct, bossInvuln;
@@ -338,11 +358,8 @@ namespace
 
 		int		language;				// 0 = ingles, 1 = portugues (texto do MCM e avisos)
 
-		// vida (estilo Sekiro): o dano de vida nao depende da dificuldade do jogo
-		int		healthEnabled;
+		// vida: dano extra em BleedOut ([Health] BleedOutDamageMult). O dano base e a dificuldade vivem em [Difficulty].
 		float	resMaxRes, resMaxArmor, resShield, resWeapon, resBlockMax;	// v0.29.9: [Resist] aplicados pela DLL aos game settings (-1 = nao mexer)
-		float	healthTaken;			// o jogador leva isto vezes o dano base (em todas as dificuldades)
-		float	healthDealt;			// o jogador causa isto vezes o dano base
 		float	bleedDamageMult;		// dano extra que um alvo em BleedOut leva (1.0 = igual)
 
 		float	poiseWarnFraction;		// a barra pisca quando o poise desce abaixo disto (0 = desligado)
@@ -456,6 +473,7 @@ namespace
 	void ApplyHealthGMST();
 	void ApplyResistGMST();
 	void ApplyStaminaGMST();
+	void ApplyCombatAIGMST();
 
 	void OnConfigLoaded();
 	void LoadConfig()
@@ -466,7 +484,7 @@ namespace
 		c.applyPlayer	= IniI("Interruptores", "Player", 1);
 		c.applyNPCs		= IniI("Interruptores", "NPCs", 1);
 
-		c.staggerMode	= IniI("Stagger", "StaggerMode", 0);
+		c.staggerMode	= IniI("Stagger", "StaggerMode", 1);
 		c.nativeSlot	= IniI("Stagger", "NativeSlot", 1);
 		GetPrivateProfileStringA("Stagger", "NativeEvent", "staggerStart", c.nativeEvent, sizeof(c.nativeEvent), g_iniPath);
 		c.resetFraction	= IniF("Stagger", "ResetFraction", 1.0f);
@@ -478,7 +496,7 @@ namespace
 		c.lightEnabled	= IniI("Stagger", "LightEnabled", 1);
 		c.lightPlayer	= IniI("Stagger", "LightPlayer", 1);
 		c.lightNpc		= IniI("Stagger", "LightNPCs", 1);
-		c.lightCooldownMs = IniI("Stagger", "LightCooldownMs", 700);
+		c.lightCooldownMs = IniI("Stagger", "LightCooldownMs", 600);
 		c.classDiffBase	= IniF("Classes", "DiffBase", 1.5f);
 		c.classPostureFloor = IniF("Classes", "PostureFloor", 0.5f);
 		c.classPoiseStep = IniF("Classes", "PoiseStepPerArmorClass", 0.35f);
@@ -601,7 +619,7 @@ namespace
 		c.lockSecondsPlayer = IniF("StaggerLock", "SecondsPlayer", 2.0f);
 		c.lockPostureMult = IniF("StaggerLock", "PostureMult", 3.0f);
 		c.severePostureMult = IniF("Classes", "SeverePostureMult", 2.0f);
-		c.lightCooldownPlayerMs = IniI("Stagger", "LightCooldownPlayerMs", 1500);
+		c.lightCooldownPlayerMs = IniI("Stagger", "LightCooldownPlayerMs", 1200);
 		c.mediumOnPower	= IniI("Stagger", "MediumOnPowerAttack", 1);
 
 		c.massMult		= IniF("Poise", "MassMult", 20.0f);
@@ -611,7 +629,7 @@ namespace
 		c.regenSeconds	= IniF("Poise", "RegenSeconds", 10.0f);
 		c.regenDelay	= IniF("Poise", "RegenDelaySeconds", 3.0f);
 		c.playerTakenMult = IniF("Poise", "PlayerTakenMult", 1.5f);
-		c.poiseMaxScalePlayer = IniF("Poise", "MaxScalePlayer", 4.5f);
+		c.poiseMaxScalePlayer = IniF("Poise", "MaxScalePlayer", 2.5f);
 		c.poiseMaxScaleNpc = IniF("Poise", "MaxScaleNPC", 9.0f);
 		c.npcTakenMult	= IniF("Poise", "NPCTakenMult", 2.5f);
 
@@ -684,13 +702,36 @@ namespace
 		GetPrivateProfileStringA("Parry", "BlockHitEvent", "blockHitStart", c.blockHitEvent, sizeof(c.blockHitEvent), g_iniPath);
 		GetPrivateProfileStringA("Parry", "BlockHitStopEvent", "blockHitStop", c.blockHitStopEvent, sizeof(c.blockHitStopEvent), g_iniPath);
 		c.parryAttackerPosture = IniF("Parry", "AttackerPostureFraction", 0.10f);
-		c.parryAttackerStagger = IniI("Parry", "AttackerStagger", 1);
+		c.parryAttackerStagger = IniI("Parry", "AttackerStagger", 0);
+		c.bashCounter = IniI("Parry", "BashCounter", 1);
+		c.bashCounterMs = IniI("Parry", "BashCounterWindowMs", 350);
+		if(c.bashCounterMs < 100) c.bashCounterMs = 100;
+		c.npcParry = IniI("NpcParry", "Enabled", 1);
+		c.npcParryChance = IniI("NpcParry", "ChancePercent", 30);
+		c.npcParryPerfectMs = IniI("NpcParry", "PerfectWindowMs", 100);
+		c.npcParryNormalMs = IniI("NpcParry", "NormalWindowMs", 400);
+		c.npcParryCdMs = IniI("NpcParry", "CooldownMs", 3000);
+		c.npcReactBlock = IniI("NpcParry", "ReactiveBlock", 1);
+		c.npcReactChance = IniI("NpcParry", "ReactiveChancePercent", 35);
+		c.npcReactMs = IniI("NpcParry", "ReactiveGuardMs", 900);
+		c.npcReactCdMs = IniI("NpcParry", "ReactiveCooldownMs", 2500);
+		if(c.npcParryChance < 0) c.npcParryChance = 0;
+		if(c.npcParryChance > 100) c.npcParryChance = 100;
+		if(c.npcReactChance < 0) c.npcReactChance = 0;
+		if(c.npcReactChance > 100) c.npcReactChance = 100;
+		if(c.npcReactMs < 300) c.npcReactMs = 300;
+		if(c.bashCounterMs > 800) c.bashCounterMs = 800;
+		c.engCostHook = IniI("Engine", "CostHook", 0);
+		c.engRegenHook = IniI("Engine", "RegenHook", 0);
 		c.parryDefPostureRecover = IniF("Parry", "DefenderPostureRecoverFraction", 0.15f);
 		c.parryDefPoiseRecover = IniF("Parry", "DefenderPoiseRecoverFraction", 0.25f);
 		c.parryFx			= IniI("Parry", "Effects", 1);
+		c.fxStyle			= IniI("Parry", "FxStyle", 1);
+		if(c.fxStyle < 0 || c.fxStyle > 1) c.fxStyle = 1;
 		c.parryNoDamage		= IniI("Parry", "NoDamage", 1);
 		c.parryCooldownMs	= IniI("Parry", "CooldownMs", 200);
-		c.parryPerfectMs	= IniI("Parry", "PerfectWindowMs", 200);
+		c.parryPerfectMs	= IniI("Parry", "PerfectWindowMs", 150);
+		if(c.parryPerfectMs < 30 || c.parryPerfectMs > 400) c.parryPerfectMs = 150;	// v0.49.3: o perfeito e curto; valores antigos (ex: 1000 ms) voltam a 150
 		if(c.parryPerfectMs > c.parryWindowMs) c.parryPerfectMs = c.parryWindowMs;
 		c.parryNpcEnabled	= IniI("Parry", "NpcEnabled", 0);
 		c.parryCheckUnblockable = IniI("Parry", "CheckUnblockable", 1);
@@ -807,9 +848,12 @@ namespace
 		c.deflectEnabled = IniI("Interruptores", "Deflect", 1);
 		c.deflectRequireParry = IniI("Magic", "DeflectRequireParry", 0);
 		c.deflectRecast	= IniI("Magic", "DeflectRecast", 1);
-		c.deflectReflectPct = IniI("Magic", "DeflectReflectPct", 50);
+		c.deflectAllTypes = IniI("Magic", "DeflectAllTypes", 1);	// v0.49.3: como o Inpa, tambem gritos, doencas e habilidades hostis (so se devolvem feiticos/poderes)
+		c.deflectReflectPct = IniI("Magic", "DeflectReflectPct", 35);
 		if(c.deflectReflectPct < 0) c.deflectReflectPct = 0;
-		if(c.deflectReflectPct > 200) c.deflectReflectPct = 200;
+		if(c.deflectReflectPct > 100) c.deflectReflectPct = 100;
+		c.deflectDispel = IniI("Magic", "DeflectDispelOnRaise", 1);	// v0.49.3: efeitos hostis que ja tinham acertado saem quando levantas a defesa
+		c.deflectMinDmg = IniF("Magic", "DeflectMinDmg", 6.0f);		// v0.49.3: dano minimo que um efeito hostil custa a desviar (efeitos sem magnitude)
 		c.diffManagePlayer = IniI("Difficulty", "ManagePlayerDamage", 0);
 		c.diffManageNpc    = IniI("Difficulty", "ManageNpcDamage", 0);
 		c.diffPlayerPct    = IniI("Difficulty", "PlayerDamagePercent", 100);
@@ -831,6 +875,7 @@ namespace
 		c.perilDmgMult	= IniF("Perilous", "DamageMult", 1.5f);
 		c.perilBossDmgMult	= IniF("Perilous", "BossDamageMult", 2.0f);
 		c.perilPoiseMult	= IniF("Perilous", "PoiseMult", 1.5f);
+		c.perilGuardBreak	= IniI("Perilous", "GuardBreak", 1);
 		c.perilBossPoiseMult	= IniF("Perilous", "BossPoiseMult", 2.0f);
 		c.perilPostureMult	= IniF("Perilous", "PostureMult", 1.5f);
 		c.perilBossPostureMult	= IniF("Perilous", "BossPostureMult", 2.0f);
@@ -840,6 +885,23 @@ namespace
 		c.perilSlowMo	= IniI("Perilous", "SlowMoEnabled", 1);
 		c.perilSlowMoMult	= IniF("Perilous", "SlowMoMult", 0.35f);
 		c.perilSlowMoMs	= IniI("Perilous", "SlowMoMs", 450);
+		c.parrySlowMo	= IniI("SlowMo", "ParryEnabled", 1);
+		c.parrySlowMoMult	= IniF("SlowMo", "ParryMult", 0.35f);
+		c.parrySlowMoMs	= IniI("SlowMo", "ParryMs", 250);
+		c.dodgeSlowMo	= IniI("SlowMo", "PerfectDodgeEnabled", 1);
+		c.dodgeSlowMoMult	= IniF("SlowMo", "PerfectDodgeMult", 0.30f);
+		c.dodgeSlowMoMs	= IniI("SlowMo", "PerfectDodgeMs", 350);
+		c.dodgePerfectMs	= IniI("SlowMo", "PerfectDodgeWindowMs", 250);
+		c.dodgeIFrames	= IniI("SlowMo", "PerfectDodgeIFrames", 1);
+		c.dodgeCdMs		= IniI("SlowMo", "PerfectDodgeCooldownMs", 1200);
+		{
+			const char * kpn[8] = { "", "PassiveSword", "PassiveDagger", "PassiveAxe", "PassiveMace", "PassiveBow", "PassiveSpellsword", "PassiveUnarmed" };
+			c.kochoPass[0] = 0;
+			for(int ki = 1; ki < 8; ki++) c.kochoPass[ki] = IniI("Kocho", kpn[ki], 1);
+			c.kochoAmpOd	= IniF("Kocho", "PassiveAmpOverdrive", 1.5f); if(c.kochoAmpOd < 1.0f) c.kochoAmpOd = 1.0f; if(c.kochoAmpOd > 3.0f) c.kochoAmpOd = 3.0f;
+			c.kochoAmpApex	= IniF("Kocho", "PassiveAmpApex", 1.25f); if(c.kochoAmpApex < 1.0f) c.kochoAmpApex = 1.0f; if(c.kochoAmpApex > 3.0f) c.kochoAmpApex = 3.0f;
+			c.kochoMaxMult	= IniF("Kocho", "MaxTotalMultiplier", 2.1f); if(c.kochoMaxMult < 1.0f) c.kochoMaxMult = 1.0f; if(c.kochoMaxMult > 5.0f) c.kochoMaxMult = 5.0f;
+		}
 		c.kochoAutoOd	= IniI("Kocho", "AutoOverdrive", 0);
 		c.kochoDmgBonusPct	= IniF("Kocho", "DamageBonusPercent", 35.0f);
 		c.kochoHudEnabled	= IniI("Kocho", "HudEnabled", 1);
@@ -875,15 +937,13 @@ namespace
 		if(c.trueHudMode < 0 || c.trueHudMode > 2) c.trueHudMode = 1;
 		c.hudFlash		= IniI("TrueHUD", "FlashOnBreak", 1);
 		c.language		= IniI("Menu", "Language", 0);
-		c.healthEnabled	= IniI("Interruptores", "Health", 1);
 		c.manageResist	= IniI("Resist", "ManageResistances", 0);
+		c.aiManage		= IniI("CombatAI", "Manage", 1);
 		c.resMaxRes		= IniF("Resist", "MaxResistance", 85.0f);	// fPlayerMaxResistance (%)
 		c.resMaxArmor	= IniF("Resist", "MaxArmorRating", 80.0f);	// fMaxArmorRating
 		c.resShield		= IniF("Resist", "ShieldBlockBase", 20.0f);	// fShieldBaseFactor
 		c.resWeapon		= IniF("Resist", "WeaponBlockBase", 10.0f);	// fBlockWeaponBase
 		c.resBlockMax	= IniF("Resist", "BlockMax", 80.0f);		// fBlockMax (teto da fracao de dano que o bloqueio absorve)
-		c.healthTaken	= IniF("Health", "TakenMult", 1.0f);
-		c.healthDealt	= IniF("Health", "DealtMult", 1.0f);
 		c.bleedDamageMult = IniF("Health", "BleedOutDamageMult", 1.0f);
 
 		c.diag			= IniI("Diagnostics", "Enabled", 1);
@@ -919,10 +979,12 @@ namespace
 		_MESSAGE("performance mode %d (tick throttle %d ms, diag %d), stat cache %d, weapon table %d, native equipment %d, native swing %d", c.perfMode, c.tickMs, c.diag, c.statCache, c.tableCache, c.nativeEquip, c.nativeSwing);
 		_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) trueHud=%d diag=%d  [%s]",
 			c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.trueHudMode, c.diag, g_iniPath);
+		_MESSAGE("deflect: DLL-only (AddTarget) enabled=%d recast=%d dispel=%d cost weapon=%.2f shield=%.2f poise-return=%d pct", c.deflectEnabled, c.deflectRecast, c.deflectDispel, c.deflectCostWeapon, c.deflectCostShield, c.deflectReflectPct);
 		_MESSAGE("execution: mode=%d kokusenAnim=%d lethal=%d lethalAt=%d fatalFlag=%d bigKill=%d", c.execMode, c.kokusenAnim, c.execLethal, c.execLethalAt, c.fatalFlag, c.execBigKill);
 		ApplyHealthGMST();
 		ApplyResistGMST();
 		ApplyStaminaGMST();
+		ApplyCombatAIGMST();
 		OnConfigLoaded();
 	}
 
@@ -971,6 +1033,8 @@ namespace
 		int		lockTier;		// v0.29.16: stagger (1-4) em que o poise quebrado fica preso durante o lock (0 = nao preso)
 		UInt32	lockAtk;		// v0.29.16: quem quebrou o poise (direcao do stagger)
 		DWORD	recoverFor;		// v0.30.0: bleedUntil ja tratado pelo vigia de recuperacao (0 = nenhum)
+		int		recN;			// v0.50.0: tentativas do vigia de recuperacao para este bleedUntil (max 3)
+		bool	markOn;			// v0.50.0: marca de execucao (Variable09) ligada neste NPC
 	};
 	typedef std::map<UInt32, PoiseState> StateMap;
 
@@ -995,6 +1059,8 @@ namespace
 	std::map<UInt32, PerilSlot> g_peril;
 	DWORD g_perilTick = 0;
 	DWORD g_perilSlowUntil = 0;
+	volatile DWORD g_dodgeUntil = 0;
+	volatile DWORD g_dodgeCdUntil = 0;
 	int   g_sgtmState = 0; // 0=unchecked, 1=ok, -1=mismatch
 	volatile DWORD g_m1DownTick = 0;
 	// v0.48.0: Kocho (CombatFlow core + Ranks F..Z + HUD unificado)
@@ -1024,6 +1090,55 @@ namespace
 		float hudAlpha;
 	};
 	KochoRuntime g_kocho = {};
+	// v0.50.0: passivas de arma do Kocho (machado: sangramento; maca: armadura quebrada). Tudo na DLL, sem Papyrus e sem mexer em valores de ator.
+	struct KochoBleed { UInt32 id; float dps; float remain; float acc; };
+	struct KochoSunder { UInt32 id; int stacks; DWORD until; DWORD nextStagger; };
+	KochoBleed g_kBleed[8];
+	KochoSunder g_kSunder[8];
+	volatile LONG g_ownRestoreBusy = 0;	// 1 = a vida esta a ser reposta pelo proprio mod (nunca conta como dano)
+	volatile DWORD g_kHitAt = 0;
+	volatile LONG g_kHitPower = 0;
+	// Chamar com o Lock tomado. Devolve o dano de detonacao (golpe forte sobre sangramento ativo).
+	float KochoAxeLocked(UInt32 id, float hitDmg, bool power)
+	{
+		int idx = -1, freeI = -1, oldest = 0;
+		for(int i = 0; i < 8; i++)
+		{
+			if(g_kBleed[i].remain > 0.0f && g_kBleed[i].id == id) idx = i;
+			else if(g_kBleed[i].remain <= 0.0f && freeI < 0) freeI = i;
+			if(g_kBleed[i].remain < g_kBleed[oldest].remain) oldest = i;
+		}
+		float det = 0.0f;
+		if(power && idx >= 0 && g_kBleed[idx].remain > 0.2f)
+		{
+			det = g_kBleed[idx].dps * g_kBleed[idx].remain * 1.5f;
+			g_kBleed[idx].remain = 0.0f;
+			idx = -1;
+		}
+		const float dps = hitDmg * 0.09f;
+		if(idx < 0) idx = (freeI >= 0) ? freeI : oldest;
+		if(dps > 0.0f)
+		{
+			if(g_kBleed[idx].remain > 0.0f && g_kBleed[idx].id == id && g_kBleed[idx].dps > dps) { g_kBleed[idx].remain = 4.5f; }
+			else { g_kBleed[idx].id = id; g_kBleed[idx].dps = dps; g_kBleed[idx].remain = 4.5f; g_kBleed[idx].acc = 0.0f; }
+		}
+		return det;
+	}
+	// Chamar com o Lock tomado. Devolve o bonus de dano recebido (cada camada = -40 de armadura = +4,8% de dano) e se deve dar stagger.
+	float KochoSunderLocked(UInt32 id, DWORD now, bool allowStagger, bool * doStagger)
+	{
+		int idx = -1, oldest = 0;
+		for(int i = 0; i < 8; i++)
+		{
+			if(g_kSunder[i].stacks > 0 && (LONG)(now - g_kSunder[i].until) < 0 && g_kSunder[i].id == id) { idx = i; break; }
+			if(g_kSunder[i].until < g_kSunder[oldest].until) oldest = i;
+		}
+		if(idx < 0) { idx = oldest; g_kSunder[idx].id = id; g_kSunder[idx].stacks = 0; g_kSunder[idx].nextStagger = 0; }
+		if(g_kSunder[idx].stacks < 4) g_kSunder[idx].stacks++;
+		g_kSunder[idx].until = now + 8000;
+		if(allowStagger && (LONG)(now - g_kSunder[idx].nextStagger) >= 0) { g_kSunder[idx].nextStagger = now + 3000; *doStagger = true; }
+		return (float)g_kSunder[idx].stacks * 0.048f;
+	}
 	std::map<UInt32, DWORD> g_hostile;		// inimigos do jogador: id -> ultimo golpe trocado com o jogador
 	volatile DWORD	g_execTick = 0;			// ultima execucao pedida (vigia da vida do jogador)
 	struct FleeSlot { int combat; DWORD lastLog; int seen; };
@@ -1036,10 +1151,6 @@ namespace
 	volatile LONG	g_leftType = 0;			// tipo do item da mao esquerda (Papyrus GetEquippedItemType: 10 = escudo)
 	volatile LONG	g_deflectOn = 0;		// parry numa magia: enquanto segurar o bloqueio, a magia e devolvida
 	volatile DWORD	g_deflectStart = 0;
-	volatile LONG	g_counterPending = 0;	// bash counter window (Valhalla Reborn deferred-cost pattern)
-	volatile DWORD	g_counterEnd = 0;
-	volatile float	g_counterCost = 0.0f;
-	volatile LONG	g_counterUnpaid = 0;
 	volatile UInt32	g_parryAtkId = 0;		// anti-duplicacao: um ataque conta um parry so
 	volatile DWORD	g_parryAtkTick = 0;
 	struct MagicAtk { UInt32 id; DWORD tick; };
@@ -1053,8 +1164,11 @@ namespace
 	volatile DWORD	g_lastNativeBlockHitTick = 0;	// ultima vez que o motor disparou blockHitStart nativo no jogador
 	volatile DWORD	g_lastSwingTick = 0;	// ultimo golpe do jogador (regeneracao em combate)
 	volatile LONG	g_regenResend = 1;		// v0.29.12: reenviar a regeneracao ao script (novo save carregado)
+	volatile LONG	g_gameBlockOk = 0;		// v0.49.3: 1 = o grafo aceitou o bloqueio (blockStart aceite / SBF_BlockStart). Sem isto nao ha parry nem deflect (magia na mao)
+	volatile DWORD	g_gameBlockTick = 0;
+	volatile LONG	g_blockStartRefused = 0;	// 1 = o ultimo blockStart foi recusado pelo grafo
+	volatile LONG	g_playerStaggering = 0;	// 1 = jogador em stagger/bleedout (SBF_StaggerStart/BleedOutStart)
 	volatile LONG	g_blockHeld = 0;		// impede rearmar o parry enquanto o botao continua premido
-	volatile LONG	g_blockLagPending = 0;	// 1 enquanto aguardamos o 1o blockStart real no grafo apos o clique
 	volatile LONG	g_blockInputLogCount = 0;
 	volatile LONG	g_hdCalls = 0, g_hdParryZero = 0, g_hdBleed = 0, g_hdLogged = 0, g_hdPlayerLogged = 0;
 	volatile LONG	g_postureBreaks = 0, g_lightSent = 0, g_mediumSent = 0;
@@ -1081,6 +1195,19 @@ namespace
 	volatile DWORD g_bowShotUntil = 0;
 	volatile DWORD g_lastBowDrawChargeTick = 0;
 	volatile DWORD g_lastBashChargeTick = 0;
+	// v0.49.3: parry por bash (contra-golpe). A janela abre no inicio do bash; o primeiro golpe de frente nela e aparado, o atacante leva stagger
+	// e o custo do bash e devolvido; se ninguem bate na janela, o custo fica pago.
+	volatile DWORD g_bashWinUntil = 0;
+	volatile LONG g_bashUsed = 1;
+	volatile float g_bashPaid = 0.0f;
+	volatile UInt32 g_bashCtrAtk = 0;
+	volatile DWORD g_bashCtrTick = 0;
+	void BashCounterOpen(DWORD now)
+	{
+		if(!g_cfg.bashCounter) return;
+		g_bashWinUntil = now + (DWORD)g_cfg.bashCounterMs;
+		g_bashUsed = 0;
+	}
 	volatile LONG g_wasBlockSuppressed = 0;
 	void TickBowCharge(DWORD now);
 	bool			g_vtableDumped = false;
@@ -1170,8 +1297,48 @@ namespace
 	bool DeflectBlocks(UInt32 attackerId, DWORD now);
 	bool InFront(Actor * self, Actor * attacker);
 	Actor * ActorFromHandle(UInt32 h);
+	Actor * ActorFromFormId(UInt32 id);
+	int NpcParryTier(UInt32 id, DWORD now);
+	void NpcParryLatchSet(UInt32 vic, UInt32 atk, bool perfect, DWORD now);
+	// v0.50.0: parry dos NPC. O golpe e zerado AQUI (antes de o motor o aplicar) quando o NPC levantou a guarda ha pouco, a chance deste levantar saiu, e o atacante esta a frente.
+	void NpcParryZeroHit(void * hit, UInt32 victimId, UInt32 aggressorHandle)
+	{
+		const DWORD now = GetTickCount();
+		Actor * attacker = ActorFromHandle(aggressorHandle);
+		Actor * victim = ActorFromFormId(victimId);
+		if(!attacker || !victim || attacker == victim) return;
+		if(!InFront(victim, attacker)) return;
+		const int tier = NpcParryTier(victimId, now);
+		if(!tier)
+		{
+			static volatile LONG nb = 0;
+			if(InterlockedIncrement(&nb) <= 8) _MESSAGE("NPC blocked hit %08X <- %08X: no parry (chance not rolled, window passed or on cooldown)", victimId, attacker->formID);
+			return;
+		}
+		NpcParryLatchSet(victimId, attacker->formID, tier == 2, now);
+		float b = 0.0f, a = 0.0f;
+		if(ScaleHitDamage(hit, 0.0f, &b, &a))
+		{
+			static volatile LONG logged = 0;
+			if(InterlockedIncrement(&logged) <= 12)
+				_MESSAGE("NPC PARRY [%s]: %08X parried %08X, hit damage %.1f zeroed", tier == 2 ? "perfect" : "normal", victimId, attacker->formID, b);
+		}
+	}
 	// v0.38.0 (Modo 0): o golpe aparado nao causa dano de vida. Zerado AQUI, antes de o motor o aplicar (no gancho de dano da vida ja era tarde:
 	// o motor deixava ~1 de dano mesmo com o parry). Mesma condicao que o gancho de dano: janela do parry + atacante a frente.
+	void TriggerSlowMo(float mult, DWORD ms, const char * tag, DWORD now);
+	void KochoSetAlert(const char * msg, bool neg, DWORD now);
+	static bool IsDodgeGraphEvent(const char * name)
+	{
+		if(!name || !name[0]) return false;
+		if(_strnicmp(name, "TKDodge", 7) == 0) return true;
+		if(_strnicmp(name, "StepDodge", 9) == 0) return true;
+		if(_strnicmp(name, "SBF_Dodge", 9) == 0) return true;
+		if(_strnicmp(name, "SBF_Roll", 8) == 0) return true;
+		if(_stricmp(name, "DodgeStart") == 0 || _stricmp(name, "SneakSprintRoll") == 0) return true;
+		if(_strnicmp(name, "Dodge", 5) == 0 && _stricmp(name, "DodgeStop") != 0 && _stricmp(name, "DodgeEnd") != 0) return true;
+		return false;
+	}
 	void ParryZeroHit(void * hit, UInt32 aggressorHandle)
 	{
 		const DWORD now = GetTickCount();
@@ -1180,12 +1347,32 @@ namespace
 		if(!attacker || !pl || attacker == pl) return;
 		if(DeflectBlocks(attacker->formID, now)) return;
 		ParryCore::ParryTier tier = ParryTierActive(0x14, now);
+		if(g_cfg.bashCounter && !g_bashUsed && (LONG)(now - g_bashWinUntil) < 0 && InFront(pl, attacker))
+		{
+			// v0.49.3: contra-golpe por bash: conta como parry perfeito e o OnHit sabe que foi um contra-golpe
+			g_bashUsed = 1; g_bashCtrAtk = attacker->formID; g_bashCtrTick = now;
+			tier = ParryCore::kPerfect;
+		}
 		if(tier == ParryCore::kNone || !InFront(pl, attacker))
 		{
+			// Perfect Dodge: golpe recebido dentro da janela de esquiva
+			if(g_cfg.dodgeSlowMo && g_dodgeUntil && (LONG)(now - g_dodgeUntil) < 0 && (LONG)(now - g_dodgeCdUntil) >= 0)
+			{
+				g_dodgeUntil = 0;
+				g_dodgeCdUntil = now + (DWORD)(g_cfg.dodgeCdMs > 0 ? g_cfg.dodgeCdMs : 0);
+				float b = 0.0f, a = 0.0f;
+				if(g_cfg.dodgeIFrames) ScaleHitDamage(hit, 0.0f, &b, &a);
+				TriggerSlowMo(g_cfg.dodgeSlowMoMult, (DWORD)g_cfg.dodgeSlowMoMs, "PERFECT DODGE", now);
+				KochoSetAlert("PERFECT DODGE!", false, now);
+				_MESSAGE("PERFECT DODGE: attacker %08X (dmg %.1f zeroed=%d)", attacker->formID, b, g_cfg.dodgeIFrames ? 1 : 0);
+				return;
+			}
 			ParryCore::LatchHitResult(0x14, attacker->formID, ParryCore::kNone, now);
 			return;
 		}
 		ParryCore::LatchHitResult(0x14, attacker->formID, tier, now);
+		if(g_cfg.parrySlowMo && g_cfg.parrySlowMoMs > 0 && g_cfg.parrySlowMoMult < 0.99f)
+			TriggerSlowMo(g_cfg.parrySlowMoMult, (DWORD)g_cfg.parrySlowMoMs, "PARRY", now);
 		float b = 0.0f, a = 0.0f;
 		if(ScaleHitDamage(hit, 0.0f, &b, &a))
 		{
@@ -1200,6 +1387,11 @@ namespace
 		{
 			UInt32 pv = 0, pa = 0, pf = 0;
 			if(ReadHitHeader(self, hit, &pv, &pa, &pf) && pv == 0x14) ParryZeroHit(hit, pa);
+		}
+		if(self && hit && g_cfg.parryEnabled && g_cfg.npcParry && g_cfg.parryNoDamage && ModOn())
+		{
+			UInt32 pv = 0, pa = 0, pf = 0;
+			if(ReadHitHeader(self, hit, &pv, &pa, &pf) && pv != 0x14 && pv != 0 && (pf & 0x1)) NpcParryZeroHit(hit, pv, pa);
 		}
 		if(self && hit && (g_cfg.diag || (g_cfg.momEnabled && g_cfg.momDmgPct > 0.0f)))
 		{
@@ -1245,11 +1437,9 @@ namespace
 
 	bool DeflectActive(DWORD now);
 	void NoteMagicAttacker(UInt32 id, DWORD now);
-	void PlayBlockSound(bool parry, bool isPerfect);
-	void EmitParryFX(bool isParry, bool isPerfect);
+	void PlayBlockSound(bool parry, bool isPerfect, TESObjectREFR * at = NULL);
+	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at = NULL);
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier);
-	bool NativeStagger(TESObjectREFR * ref);
-	bool NativeStaggerTier(TESObjectREFR * ref, int tier, TESObjectREFR * attacker);
 	bool SendPlayerAnimEvent(const char * ev, const char * why);
 
 	void * HandleProjectileParry(void * proj, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force, ProjAddImpactFn orig, bool isArrow)
@@ -1272,11 +1462,7 @@ namespace
 					if(!isArrow && g_cfg.deflectRecast)
 						NoteMagicAttacker(shooter->formID, now);
 					if(tier != ParryCore::kNone && g_cfg.parryAttackerStagger && !isArrow)
-					{
-						TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
-						if(!(g_cfg.staggerMode == 1 && NativeStaggerTier((TESObjectREFR *)shooter, 1, pl)))
-							NativeStagger((TESObjectREFR *)shooter);
-					}
+						SendStaggerEvent((TESObjectREFR *)shooter, 0x14, 1);
 				}
 				static volatile LONG pl = 0;
 				if(g_cfg.diag && InterlockedIncrement(&pl) <= 60)
@@ -1335,28 +1521,49 @@ namespace
 	static ActorAddTargetFn g_origPlayerAddTarget = nullptr;
 	static volatile LONG g_addTargetHookInstalled = 0;
 	static volatile DWORD g_lastAddTargetReflectTick = 0;
+	static volatile DWORD g_streamChargeTick = 0;	// v0.50.0: ultima cobranca de magicka de uma rajada (fatias de 250 ms)
+	static bool ReadNodeWorldPos(TESObjectREFR * r, const char * name, float * out);
 	static volatile UInt32 g_lastAddTargetReflectKey = 0;
 
 	float DeflectApply(Actor * self, Actor * attacker, float dmg, DWORD now);
+	void SendReflectEvent(TESObjectREFR * ref, UInt32 spellId);
+	void SendDispelEvent(UInt32 spellId);
+	void NoteMagicAttacker(UInt32 id, DWORD now);
+	// v0.49.3: feiticos hostis que ATINGIRAM o jogador sem defesa levantada (para os dissipar se a defesa subir depois)
+	struct HostileSeen { UInt32 spell; DWORD tick; };
+	static HostileSeen g_hostileSeen[8];
+	static void NoteHostileSpell(UInt32 spell, DWORD now)
+	{
+		if(!spell) return;
+		int slot = 0;
+		for(int i = 0; i < 8; i++)
+		{
+			if(g_hostileSeen[i].spell == spell) { slot = i; break; }
+			if(g_hostileSeen[i].tick < g_hostileSeen[slot].tick) slot = i;
+		}
+		g_hostileSeen[slot].spell = spell; g_hostileSeen[slot].tick = now;
+	}
+	void DispelRecentHostile(DWORD now)
+	{
+		if(!g_cfg.deflectEnabled || !g_cfg.deflectDispel) return;
+		for(int i = 0; i < 8; i++)
+		{
+			if(g_hostileSeen[i].spell && (DWORD)(now - g_hostileSeen[i].tick) < 8000)
+			{
+				if(g_cfg.diag) { static volatile LONG dl = 0; if(InterlockedIncrement(&dl) <= 20) _MESSAGE("DEFLECT: defense raised - dispelling hostile spell %08X that landed earlier", g_hostileSeen[i].spell); }
+				SendDispelEvent(g_hostileSeen[i].spell);
+			}
+			g_hostileSeen[i].spell = 0; g_hostileSeen[i].tick = 0;
+		}
+	}
 	void OnBlockDown();
 	void OnBlockUp();
 	void RestoreAV(Actor * a, UInt32 av, float delta);
 	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx);
 
-	static bool DumpAddTargetRaw(void * data, UInt32 * outDwords)
+	static bool ReadAddTargetInfo(void * data, TESObjectREFR ** outCaster, UInt32 * outSpellId, float * outMag, bool * outHostile, float * outDur = nullptr)
 	{
-		if(!data) return false;
-		__try
-		{
-			for(int i = 0; i < 6; i++) outDwords[i] = *(UInt32 *)((UInt8 *)data + i * 4);
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-	}
-
-	static bool ReadAddTargetInfo(void * data, TESObjectREFR ** outCaster, UInt32 * outSpellId, float * outMag, bool * outHostile)
-	{
-		*outCaster = nullptr; *outSpellId = 0; *outMag = 0.0f; *outHostile = false;
+		*outCaster = nullptr; *outSpellId = 0; *outMag = 0.0f; *outHostile = false; if(outDur) *outDur = 0.0f;
 		if(!data) return false;
 		__try
 		{
@@ -1371,83 +1578,134 @@ namespace
 			*outCaster = caster;
 			*outSpellId = magicItem ? magicItem->formID : 0;
 			*outMag = (mag > 0.0f && mag < 10000.0f) ? mag : 0.0f;
-			// kEffectType_Hostile (0x01) OR kEffectType_Detrimental (0x04)
-			*outHostile = ((flags & 0x00000005u) != 0);
+			if(outDur) { const UInt32 du = *(UInt32 *)((UInt8 *)effectItem + 0x08); *outDur = (du < 100000u) ? (float)du : 0.0f; }
+			*outHostile = ((flags & 1u) != 0);
 			return true;
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
 
+	// v0.49.3: tipo do MagicItem pelo motor: vtbl[0x150] (o proprio AddTarget distingue 1 doenca, 4 habilidade, 10 vicio). 0 feitico, 2 poder, 3 poder menor, 11 grito.
+	static bool ReadMagicItemType(void * data, int * outType)
+	{
+		*outType = -1;
+		if(!data) return false;
+		__try
+		{
+			void * mi = *(void **)((UInt8 *)data + 0x04);
+			if(!mi) return false;
+			void ** vt = *(void ***)mi;
+			typedef int (__thiscall * MagicTypeFn)(void *);
+			*outType = ((MagicTypeFn)vt[0x150 / 4])(mi);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	static volatile LONG g_atCallsAll = 0, g_atCallsPlayer = 0;
+	static UInt32 ReadTargetFormId(void * self)
+	{
+		__try { return ((Actor *)((UInt8 *)self - 0x54))->formID; }
+		__except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+	}
 	bool __fastcall HookPlayerAddTarget(void * self, void * edx, void * data)
 	{
 		(void)edx;
-		static volatile LONG anyCallLog = 0;
-		if(g_cfg.diag && InterlockedIncrement(&anyCallLog) <= 12)
 		{
-			UInt32 d[6] = { 0, 0, 0, 0, 0, 0 };
-			const bool okDump = DumpAddTargetRaw(data, d);
-			UInt32 tid = 0;
-			if(self) { __try { Actor * a = (Actor *)((UInt8 *)self - 0x54); tid = a ? a->formID : 0; } __except(EXCEPTION_EXECUTE_HANDLER) { tid = 0xFFFFFFFFu; } }
-			_MESSAGE("ADD-TARGET ENTRY: target=%08X dump=%d [%08X %08X %08X %08X %08X %08X]", tid, okDump ? 1 : 0, d[0], d[1], d[2], d[3], d[4], d[5]);
+			// v0.49.4: contagem de TODAS as chamadas (Actor, Character e Player), para saber por onde entram os efeitos
+			const LONG nAll = InterlockedIncrement(&g_atCallsAll);
+			if(g_cfg.diag && nAll <= 6) _MESSAGE("ADD-TARGET ANY: call %d target=%08X", (int)nAll, (unsigned)ReadTargetFormId(self));
 		}
 		if(self && data && g_cfg.deflectEnabled && ModOn())
 		{
 			Actor * target = (Actor *)((UInt8 *)self - 0x54);
 			if(target && target->formID == 0x14)
 			{
+				InterlockedIncrement(&g_atCallsPlayer);
 				TESObjectREFR * caster = nullptr;
 				UInt32 spellId = 0;
-				float mag = 0.0f;
+				float mag = 0.0f, dur = 0.0f;
 				bool hostile = false;
-				const bool okRead = ReadAddTargetInfo(data, &caster, &spellId, &mag, &hostile);
+				const bool okRead = ReadAddTargetInfo(data, &caster, &spellId, &mag, &hostile, &dur);
 				const DWORD now = GetTickCount();
+				{
+					// v0.49.3: prova de que o gancho e chamado (so as 4 primeiras vezes, qualquer efeito)
+					static volatile LONG callLog = 0;
+					if(g_cfg.diag && InterlockedIncrement(&callLog) <= 4)
+						_MESSAGE("ADD-TARGET CALLED: ok=%d spell=%08X caster=%08X hostile=%d mag=%.1f", okRead ? 1 : 0, spellId, caster ? caster->formID : 0, hostile ? 1 : 0, mag);
+				}
+				// v0.49.3: Deflect no caminho do Inpa, so pela DLL. O Ward do Inpa (defesa levantada -> o motor absorve o feitico -> OnWardHit -> relanca do jogador
+				// para o conjurador) fica assim: defesa aceite pelo jogo -> esta funcao recusa criar o efeito (sem veneno/fogo/gelo) -> a magia volta por Cast.
 				const ParryCore::ParryTier tier = ParryTierActive(0x14, now);
-				const bool heldDeflect = DeflectActive(now);
+				int magicType = -1;
+				ReadMagicItemType(data, &magicType);
+				const bool wardUp = (tier != ParryCore::kNone) || (g_blockHeld != 0 && g_gameBlockOk != 0);
 				static volatile LONG rawLog = 0;
-				if(g_cfg.diag && InterlockedIncrement(&rawLog) <= 40)
-					_MESSAGE("ADD-TARGET RAW: ok=%d spell=%08X caster=%08X mag=%.1f hostile=%d tier=%s held=%d", okRead ? 1 : 0, spellId, caster ? caster->formID : 0, mag, hostile ? 1 : 0, ParryCore::TierName(tier), heldDeflect ? 1 : 0);
+				if(g_cfg.diag && hostile && InterlockedIncrement(&rawLog) <= 40)
+					_MESSAGE("ADD-TARGET RAW: ok=%d spell=%08X type=%d caster=%08X mag=%.1f hostile=%d tier=%s ward=%d", okRead ? 1 : 0, spellId, magicType, caster ? caster->formID : 0, mag, hostile ? 1 : 0, ParryCore::TierName(tier), wardUp ? 1 : 0);
 				if(okRead && hostile && caster != (TESObjectREFR *)target)
 				{
-					if(caster) NoteMagicAttacker(caster->formID, now);
-					if(tier != ParryCore::kNone || heldDeflect)
+					float cm = 0.0f, cmx = 0.0f;
+					const bool hasMana = ReadAV(target, 25, &cm, &cmx) && cm >= 10.0f;						// como o Inpa: precisa de 10 de magicka
+					const bool castable = (magicType == 0 || magicType == 2 || magicType == 3);			// feitico / poder / poder menor: estes tambem se devolvem
+					const bool deflectable = castable || (g_cfg.deflectAllTypes && (magicType == 1 || magicType == 4 || magicType == 11));	// + doenca / habilidade / grito (so bloqueados)
+					if(g_cfg.deflectEnabled && wardUp && deflectable && hasMana)
 					{
-						if(tier != ParryCore::kNone) { g_deflectOn = 1; g_deflectStart = now; }
+						float effTot = (mag > 0.0f) ? mag * ((dur > 1.0f) ? ((dur < 10.0f) ? dur : 10.0f) : 1.0f) : 0.0f;
+						if(effTot < g_cfg.deflectMinDmg) effTot = g_cfg.deflectMinDmg;
+						const UInt32 repKey = (spellId * 31u) ^ (caster ? caster->formID : 0u);
+						const bool repeatTick = (repKey == g_lastAddTargetReflectKey && (DWORD)(now - g_lastAddTargetReflectTick) < 300);
 						Actor * atkActor = (caster && caster->formType == kFormType_Character) ? (Actor *)caster : nullptr;
 						bool blocked = false;
-						if(tier == ParryCore::kPerfect)
+						if(repeatTick)
 						{
-							// Parry perfeito: custo minimo de magicka, efeito hostil nunca e criado, dano refletido nativo
-							RestoreAV(target, 25, -0.01f);
-							const float effDmg = (mag > 0.0f) ? mag : 10.0f;
-							if(g_cfg.deflectRecast && atkActor && atkActor->formID != 0x14 && g_cfg.deflectReflectPct > 0)
-							{
-								const float ret = effDmg * ((float)g_cfg.deflectReflectPct / 100.0f);
-								float hc = 0.0f, hm = 0.0f;
-								if(ReadAV(atkActor, 24, &hc, &hm) && hc > 1.0f)
-									RestoreAV(atkActor, 24, -((ret < hc - 1.0f) ? ret : hc - 1.0f));
-							}
+							// v0.50.0: rajada/concentracao: o primeiro toque pagou o feitico; depois paga-se por tempo, em fatias de 250 ms
+							// (metade do dano por segundo, como o utilizador pediu: no 5 cerca de 3/s). Efeitos de magnitude 0 sao gratis.
 							blocked = true;
-							static DWORD s_lastPerfFx = 0;
-							if(now - s_lastPerfFx >= 200)
+							if(mag > 0.0f)
 							{
-								s_lastPerfFx = now;
-								PlayBlockSound(true, true);
-								EmitParryFX(true, true);
+								DWORD dt = (DWORD)(now - g_streamChargeTick);
+								if(dt >= 250)
+								{
+									if(dt > 600) dt = 600;
+									g_streamChargeTick = now;
+									const float fr = DeflectApply(target, atkActor, mag * (float)dt / 1000.0f, now);
+									if(fr <= 0.0f) blocked = false;		// sem magicka: o efeito entra
+								}
 							}
 						}
 						else
 						{
-							const float effDmg = (mag > 0.0f) ? mag : 10.0f;
-							const float frac = DeflectApply(target, atkActor, effDmg, now);
-							if(frac > 0.0f) blocked = true;
+							const float frac = DeflectApply(target, atkActor, effTot, now);	// custo de magicka proporcional ao feitico
+							if(frac > 0.0f) { blocked = true; g_streamChargeTick = now; }
 						}
+						g_lastAddTargetReflectKey = repKey; g_lastAddTargetReflectTick = now;
 						if(blocked)
 						{
+							g_deflectOn = 1; g_deflectStart = now;
+							if(!repeatTick && tier == ParryCore::kPerfect) PlayBlockSound(true, true);
+							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14)
+							{
+								// v0.50.0: tambem nos toques repetidos (como o Ward do Inpa: devolve de 0,5 em 0,5 s por conjurador enquanto durar)
+								int slot = 0; bool fire = true;
+								for(int i = 0; i < 4; i++)
+								{
+									if(g_reflectId[i] == atkActor->formID) { slot = i; if(now - g_reflectTick[i] < 500) fire = false; break; }
+									if(g_reflectTick[i] < g_reflectTick[slot]) slot = i;
+								}
+								if(fire) { g_reflectId[slot] = atkActor->formID; g_reflectTick[slot] = now; SendReflectEvent((TESObjectREFR *)atkActor, spellId); }
+							}
 							static volatile LONG al = 0;
 							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
-								_MESSAGE("ADD-TARGET DEFLECT: spell %08X from %08X blocked (mag=%.1f pct=%d tier=%s)", spellId, caster ? caster->formID : 0, mag, g_cfg.deflectReflectPct, ParryCore::TierName(tier));
+								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), repeatTick ? " (same spell, free)" : " - cast back");
 							return false;	// impede a criacao do ActiveEffect (sem fogo/gelo/veneno/ticks)
 						}
+					}
+					else
+					{
+						// sem defesa levantada o efeito entra; fica registado para ser dissipado se a defesa subir logo a seguir
+						NoteHostileSpell(spellId, now);
+						if(caster && caster->formID != 0x14) NoteMagicAttacker(caster->formID, now);
 					}
 				}
 			}
@@ -1455,25 +1713,30 @@ namespace
 		return g_origPlayerAddTarget ? g_origPlayerAddTarget(self, data) : false;
 	}
 
+	static bool PatchVtblSlot(uintptr_t slot, uintptr_t expect, void * hook)
+	{
+		__try
+		{
+			if(*(uintptr_t *)slot != expect) return false;
+			DWORD oldP = 0;
+			if(!VirtualProtect((void *)slot, 4, PAGE_EXECUTE_READWRITE, &oldP)) return false;
+			*(void **)slot = hook;
+			VirtualProtect((void *)slot, 4, oldP, &oldP);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	// v0.49.4: a mesma funcao (0x006ED250) esta nas tres tabelas MagicTarget (Actor 0x010CFC24, Character 0x010D163C, Player 0x010D1F84, todas verificadas no TESV.exe).
+	// Gancho nas tres: o log mostra por qual delas os efeitos chegam ao jogador. A logica do Deflect so age quando o alvo e o jogador.
 	void InstallPlayerAddTargetHook()
 	{
 		if(InterlockedCompareExchange(&g_addTargetHookInstalled, 1, 0) != 0) return;
-		const uintptr_t playerAddTargetSlot = 0x010D1F84;	// PlayerCharacter MagicTarget vtbl[1] (0x010D1F80 + 4)
-		__try
-		{
-			DWORD oldP = 0;
-			if(VirtualProtect((void *)playerAddTargetSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
-			{
-				g_origPlayerAddTarget = *(ActorAddTargetFn *)playerAddTargetSlot;
-				*(void **)playerAddTargetSlot = (void *)&HookPlayerAddTarget;
-				VirtualProtect((void *)playerAddTargetSlot, 4, oldP, &oldP);
-			}
-			_MESSAGE("player MagicTarget::AddTarget hook installed (orig=%08X slot=0x010D1F84, player-only)", (unsigned)(uintptr_t)g_origPlayerAddTarget);
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			_MESSAGE("player MagicTarget::AddTarget hook FAILED");
-		}
+		const uintptr_t kOrig = 0x006ED250;
+		const uintptr_t slots[3] = { 0x010CFC24, 0x010D163C, 0x010D1F84 };
+		g_origPlayerAddTarget = (ActorAddTargetFn)kOrig;
+		int ok = 0;
+		for(int i = 0; i < 3; i++) if(PatchVtblSlot(slots[i], kOrig, (void *)&HookPlayerAddTarget)) ok |= (1 << i);
+		_MESSAGE("MagicTarget::AddTarget hook: slots patched mask=%d (1 Actor, 2 Character, 4 Player), orig=%08X", ok, (unsigned)kOrig);
 	}
 
 	// ---- v0.48.6: Player BSTEventSink<BSAnimationGraphEvent> hook (verificado no TESV.exe 1.9.32.0 via RTTI) ----
@@ -1508,10 +1771,13 @@ namespace
 					_MESSAGE("SBF: detected State Behavior Framework output events ('%s')", name);
 				if(_stricmp(name, "SBF_BlockStart") == 0)
 				{
+					if(!g_gameBlockOk) DispelRecentHostile(now);
+					g_gameBlockOk = 1; g_gameBlockTick = now; g_blockStartRefused = 0;
 					if(g_blockHeld == 0) OnBlockDown();
 				}
 				else if(_stricmp(name, "SBF_BlockStop") == 0)
 				{
+					g_gameBlockOk = 0;
 					if(g_blockHeld != 0) OnBlockUp();
 				}
 				else if(_stricmp(name, "SBF_PowerAttackStart") == 0)
@@ -1520,7 +1786,13 @@ namespace
 				}
 				else if(_stricmp(name, "SBF_StaggerStart") == 0 || _stricmp(name, "SBF_BleedOutStart") == 0)
 				{
+					InterlockedExchange(&g_playerStaggering, 1);
+					g_gameBlockOk = 0;
 					if(g_blockHeld != 0) OnBlockUp();
+				}
+				else if(_stricmp(name, "SBF_StaggerStop") == 0 || _stricmp(name, "SBF_BleedOutStop") == 0)
+				{
+					InterlockedExchange(&g_playerStaggering, 0);
 				}
 				static volatile LONG sl = 0;
 				if(g_cfg.diag && InterlockedIncrement(&sl) <= 60)
@@ -1529,11 +1801,37 @@ namespace
 			// Dual Wield Parrying SKSE & block por estado/evento (independe da tecla)
 			else if(_stricmp(name, "blockStartOut") == 0 || _stricmp(name, "blockStart") == 0)
 			{
+				if(!g_gameBlockOk) DispelRecentHostile(now);
+				g_gameBlockOk = 1; g_gameBlockTick = now; g_blockStartRefused = 0;
 				if(g_blockHeld == 0) OnBlockDown();
 			}
 			else if(_stricmp(name, "blockStop") == 0)
 			{
+				g_gameBlockOk = 0;
 				if(g_blockHeld != 0) OnBlockUp();
+			}
+			// Dodge universal (TK Dodge, DMCO, TUDM, SBF_Dodge/Roll, vanilla roll)
+			else if(g_cfg.dodgeSlowMo && IsDodgeGraphEvent(name))
+			{
+				g_dodgeUntil = now + (DWORD)(g_cfg.dodgePerfectMs > 50 ? g_cfg.dodgePerfectMs : 250);
+				// Near-miss: se algum inimigo esta num golpe Perilous ativo agora, dispara slow-mo ja
+				if((LONG)(now - g_dodgeCdUntil) >= 0)
+				{
+					bool perilNow = false;
+					Lock();
+					for(std::map<UInt32, PerilSlot>::iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
+					{
+						if(now < pit->second.until) { perilNow = true; break; }
+					}
+					Unlock();
+					if(perilNow)
+					{
+						g_dodgeCdUntil = now + (DWORD)(g_cfg.dodgeCdMs > 0 ? g_cfg.dodgeCdMs : 0);
+						TriggerSlowMo(g_cfg.dodgeSlowMoMult, (DWORD)g_cfg.dodgeSlowMoMs, "PERFECT DODGE (peril)", now);
+						KochoSetAlert("PERFECT DODGE!", false, now);
+						_MESSAGE("PERFECT DODGE (near-miss perilous): event='%s'", name);
+					}
+				}
 			}
 			// Separate Power Attacks (R) / vanilla power attack por evento de saida
 			else if(_strnicmp(name, "attackPowerStart", 16) == 0)
@@ -1653,7 +1951,7 @@ namespace
 				}
 			}
 			PoiseState s;
-			s.recoverFor = 0;
+			s.recoverFor = 0; s.recN = 0; s.markOn = false;
 			s.isPl = (id == 0x14);
 			s.cur = maxPoise; s.max = maxPoise; s.lastHit = 0; s.lastTick = now; s.immuneUntil = 0; s.lockUntil = 0; s.protUntil = 0; s.lethalUntil = 0; s.lethalFrom = 0; s.staggerUntil = 0;
 			s.pCur = 0.0f; s.pMax = maxPosture; s.pLastHit = 0; s.pTick = now; s.bleedUntil = 0; s.bleedImmuneUntil = 0; s.lightUntil = 0; s.exhaustReadyAt = 0; s.exhaustUntil = 0; s.invulnUntil = 0; s.bossUsed = 0; s.lastExec = 0; s.gbUntil = 0; s.big = big; s.lockTier = 0; s.lockAtk = 0;
@@ -2279,7 +2577,7 @@ namespace
 	RecentAtk		g_recentAtk[4];
 	volatile LONG	g_ownNotify = 0;		// 1 = chamada vinda do proprio mod (nunca filtrar)
 	void EnsureNotifyHook(TESObjectREFR * ref);
-	void EmitParryFX(bool isParry, bool isPerfect);
+	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at);
 	void PlayerBlockReact(const char * why, bool isPerfect);
 	bool CallNotify(void * holder, void * fn, const BSFixedString * name, bool * result)
 	{
@@ -2454,6 +2752,7 @@ namespace
 		while(ang < -3.14159265f) ang += 6.2831853f;
 		return fabsf(ang) > 1.5707963f;
 	}
+	volatile LONG g_stgAccepted = 0, g_stgRefused = 0;	// v0.49.3: eventos poise_* aceites / recusados pelo grafo
 	bool NoFall(TESObjectREFR * ref);
 	bool NativeStaggerSize(TESObjectREFR * ref, int tier, TESObjectREFR * attacker);
 	bool NativeStaggerTier(TESObjectREFR * ref, int tier, TESObjectREFR * attacker)
@@ -2465,7 +2764,8 @@ namespace
 	bool NativeStaggerSize(TESObjectREFR * ref, int tier, TESObjectREFR * attacker)
 	{
 		if(!g_cfg.behavior || tier < 1 || tier > 4) return NativeStagger(ref);
-		// NoFallMaxLevel cap removed (handled by Nemesis patch)
+		// v0.49.3: limite opcional ([Stagger] NoFallMaxLevel, 0 = sem limite): gigantes, Draugr, Falmer e espectros nunca passam deste nivel
+		if(g_cfg.noFallMax >= 1 && g_cfg.noFallMax <= 3 && tier > g_cfg.noFallMax && NoFall(ref)) tier = g_cfg.noFallMax;
 		static const char * const base[5] = { "", "poise_small_start", "poise_med_start", "poise_large_start", "poise_largest_start" };
 		char ev[48];
 		_snprintf_s(ev, sizeof(ev), _TRUNCATE, "%s%s", base[tier], HitFromBehind(ref, attacker) ? "_fwd" : "");
@@ -2476,6 +2776,7 @@ namespace
 		if(!fn) return false;
 		bool result = false;
 		const bool ok = CallNotify(holder, fn, &name, &result);
+		if(ok && result) InterlockedIncrement(&g_stgAccepted); else InterlockedIncrement(&g_stgRefused);
 		static volatile LONG tl = 0;
 		if(g_cfg.diag && InterlockedIncrement(&tl) <= 60) _MESSAGE("behavior stagger: '%s' on %08X (%s, returned %d)", ev, ref->formID, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
@@ -2490,17 +2791,6 @@ namespace
 		if(it == g_lockJobs.end()) { LockJob j; j.nextAt = now + delay; j.fails = 0; j.tier = 0; j.atk = 0; if(g_lockJobs.size() > 64) g_lockJobs.clear(); g_lockJobs[id] = j; }
 		else it->second.nextAt = now + delay;
 		Unlock();
-	}
-
-	// v0.29.18: marca o alvo para execucao quando o poise quebra (o Papyrus lanca o feitico poisebreak do Inpa). Nao muda movimento nem animacao.
-	void SendMarkEvent(TESObjectREFR * victim)
-	{
-		if(!victim) return;
-		EventDispatcher<PoiseModEvent> * d = NULL;
-		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
-		if(!d) return;
-		PoiseModEvent evn("NahIDWin_Mark", "", 0.0f, (TESForm *)victim);
-		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
 	}
 
 	// v0.29.16: poise quebrado preso (estilo Inpa): o stagger do escalao repete-se enquanto dura o lock, mesmo sem novos golpes.
@@ -2584,7 +2874,7 @@ namespace
 			int lvl = 0;
 			if(tier >= 1 && tier <= 3) lvl = g_cfg.animTier[tier];
 			else if(tier == 7) lvl = g_cfg.exhaustAnim;
-			// NoFallMaxLevel cap removed (handled by Nemesis patch)
+			if(lvl >= 1 && lvl <= 3 && g_cfg.noFallMax >= 1 && g_cfg.noFallMax <= 3 && lvl > g_cfg.noFallMax && NoFall(victim)) lvl = g_cfg.noFallMax;	// v0.49.3: limite opcional
 			if(lvl >= 1 && lvl <= 4) mag = (lvl >= 4) ? 1.0f : (0.25f * (float)lvl + 0.01f);
 			// direccao: 0 = o golpe vem da frente (cai para tras); behindDir (0.3, faixa 0.25-0.5 do Stagger Lock Behaviour) = vem de tras (cai para a frente)
 			if(attackerId && mag >= 0.0f && AttackerBehind(victim, attackerId)) dir = g_cfg.behindDir;
@@ -2645,22 +2935,74 @@ namespace
 	}
 
 	// Deflect: o Papyrus relanca o feitico no conjurador (sender = conjurador, tag = formID do feitico em decimal).
+	// v0.50.0: altura do peito do conjurador (no Spine2) acima dos pes, para o feitico devolvido apontar ao corpo e nao aos pes. 0 = desconhecida.
+	static float ChestHeight(TESObjectREFR * r)
+	{
+		float p[3] = { 0.0f, 0.0f, 0.0f };
+		if(!r || !ReadNodeWorldPos(r, "NPC Spine2 [Spn2]", p)) return 0.0f;
+		float z = 0.0f;
+		__try { z = r->pos.z; } __except(EXCEPTION_EXECUTE_HANDLER) { return 0.0f; }
+		float h = p[2] - z;
+		if(h < 25.0f) h = 25.0f;
+		if(h > 250.0f) h = 250.0f;
+		return h;
+	}
+	void SendReflectEvent(TESObjectREFR * ref, UInt32 spellId)
+	{
+		if(!ref || !spellId) return;
+		EventDispatcher<PoiseModEvent> * d = NULL;
+		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+		if(!d) return;
+		char tag[24];
+		_snprintf(tag, sizeof(tag), "%u", (unsigned)spellId);
+		tag[23] = 0;
+		const float chestH = ChestHeight(ref);
+		{
+			static volatile LONG hl = 0;
+			if(g_cfg.diag && InterlockedIncrement(&hl) <= 8) _MESSAGE("DEFLECT: reflect aim chest height %.1f on %08X", chestH, (unsigned)ref->formID);
+		}
+		PoiseModEvent evn("NahIDWin_Reflect", tag, chestH, (TESForm *)ref);
+		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
+	}
 
+	// v0.49.3: o Papyrus dissipa no jogador o feitico (formID em decimal no tag).
+	void SendDispelEvent(UInt32 spellId)
+	{
+		if(!spellId) return;
+		EventDispatcher<PoiseModEvent> * d = NULL;
+		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+		if(!d) return;
+		char tag[24];
+		_snprintf(tag, sizeof(tag), "%u", (unsigned)spellId);
+		tag[23] = 0;
+		PoiseModEvent evn("NahIDWin_Dispel", tag, 0.0f, (TESForm *)Engine::Player());
+		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
+	}
+
+	Actor * ActorFromFormId(UInt32 id);
+	bool SetMarkAV(Actor * a, float v);
+	struct NpcParryLatchRec { UInt32 vic, atk; DWORD tick; bool perfect; };
+	NpcParryLatchRec g_npcPL[4];
+	struct NpcReact { UInt32 id; DWORD endAt; DWORD cdUntil; };
+	NpcReact g_react[12];
 	// Em cada load/novo jogo o estado antigo (poise, postura, furia...) deixa de valer.
 	void ClearStates(const char * why)
 	{
+		UInt32 mk[32]; int nm = 0;
 		Lock();
 		const size_t n = g_states.size();
+		for(StateMap::iterator it = g_states.begin(); it != g_states.end() && nm < 32; ++it) if(it->second.markOn) mk[nm++] = it->first;
 		g_states.clear();
 		g_combatants.clear();
 		Unlock();
+		for(int i = 0; i < nm; i++) { Actor * ma = ActorFromFormId(mk[i]); if(ma) SetMarkAV(ma, 0.0f); }
 		InterlockedIncrement(&g_statGen); StatCacheClear();
 		g_parryUntil = 0;
 		g_parryReadyAt = 0;
 		g_parryHitDone = 0;
-		g_blockHeld = 0;
+		g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_perilSlowUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_counterPending = 0; g_counterCost = 0.0f; g_counterUnpaid = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilSlowUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -2689,9 +3031,9 @@ namespace
 		DWORD kS[8], kM[8], kN[8];
 		for(int k = 0; k < 8; k++) { kS[k] = g_latKSum[k]; kM[k] = g_latKMax[k]; kN[k] = g_latKN[k]; }
 		Unlock();
-		_MESSAGE("SUMMARY: hits=%d applied=%d poiseBreaks=%d postureBreaks=%d light=%d medium=%d parries=%d | shield blocked=%d | events sent=%d acked=%d pending=%d | script started=%d | latency avg=%d ms max=%d ms (n=%d) | tracked=%d faults=%d | truehud=%s",
+		_MESSAGE("SUMMARY: hits=%d applied=%d poiseBreaks=%d postureBreaks=%d light=%d medium=%d parries=%d | shield blocked=%d | events sent=%d acked=%d pending=%d | script started=%d | latency avg=%d ms max=%d ms (n=%d) | tracked=%d faults=%d | poise events accepted=%d refused=%d | truehud=%s",
 			(int)g_hits, (int)g_applied, (int)g_breaks, (int)g_postureBreaks, (int)g_lightSent, (int)g_mediumSent, (int)g_parries, (int)g_shieldBlocked, (int)g_sent, (int)g_acks, (int)(g_sent - g_acks), (int)g_scriptReady,
-			latCount ? (int)(latSum / latCount) : 0, (int)latMax, (int)latCount, (int)tracked, (int)g_faults, g_hud ? "on" : "off");
+			latCount ? (int)(latSum / latCount) : 0, (int)latMax, (int)latCount, (int)tracked, (int)g_faults, (int)g_stgAccepted, (int)g_stgRefused, g_hud ? "on" : "off");
 		{
 			char lb[256]; lb[0] = 0;
 			for(int k = 1; k < 8; k++) if(kN[k]) { char c[48]; _snprintf_s(c, sizeof(c), _TRUNCATE, " t%d=%d/%dms(n=%d)", k, (int)(kS[k] / kN[k]), (int)kM[k], (int)kN[k]); strncat_s(lb, sizeof(lb), c, _TRUNCATE); }
@@ -2887,17 +3229,17 @@ namespace
 	{
 		if(!g_cfg.deflectEnabled) return false;
 		if(g_cfg.deflectRequireParry && !g_deflectOn) return false;
-		if(g_blockHeld == 0 || (g_cfg.deflectRequireParry && now - g_deflectStart > 20000)) { g_deflectOn = 0; return false; }
+		if(g_blockHeld == 0 || !g_gameBlockOk || (g_cfg.deflectRequireParry && now - g_deflectStart > 20000)) { g_deflectOn = 0; return false; }
 		PlayerCharacter * p = Engine::Player();
 		float c = 1.0f, m = 1.0f;
-		if(!p || Engine::LifeState((Actor *)p) != 0 || !((Actor *)p)->actorState.IsWeaponDrawn()) { g_deflectOn = 0; return false; }
+		if(!p || Engine::LifeState((Actor *)p) != 0) { g_deflectOn = 0; return false; }
 		if(ReadAV((Actor *)p, 25, &c, &m) && c <= 1.0f) return false;	// sem magicka: bloqueio normal
 		return true;
 	}
 	bool DeflectBlocks(UInt32 attackerId, DWORD now)
 	{
 		if(!DeflectActive(now)) return false;
-		for(int i = 0; i < 4; i++) if(g_magicAtk[i].id == attackerId && now - g_magicAtk[i].tick < (DWORD)g_cfg.deflectWindowMs) return true;
+		for(int i = 0; i < 4; i++) if(g_magicAtk[i].id == attackerId && now - g_magicAtk[i].tick < (DWORD)(g_cfg.deflectWindowMs > 8000.0f ? g_cfg.deflectWindowMs : 8000.0f)) return true;
 		return false;
 	}
 	void ClearMagicAttacker(UInt32 id)
@@ -2919,8 +3261,7 @@ namespace
 		const float ret = dmg * frac * ((float)g_cfg.deflectReflectPct / 100.0f);
 		if(ret > 0.0f && attacker && attacker->formID != 0x14)
 		{
-			float hc = 0.0f, hm = 0.0f;
-			if(ReadAV(attacker, 24, &hc, &hm) && hc > 1.0f) RestoreAV(attacker, 24, -((ret < hc - 1.0f) ? ret : hc - 1.0f));
+			// v0.49.3: a vida do conjurador leva o dano do proprio feitico devolvido (Cast); aqui so poise e postura
 			ActorStats as;
 			if(ReadActorStats(attacker, &as) && as.alive)
 			{
@@ -2960,16 +3301,7 @@ namespace
 				}
 				Unlock();
 				if(kind == 3 && g_cfg.legacyStagger) AddLockJob(as.id, now, (DWORD)g_cfg.lockRepeatMs);
-				if(kind)
-				{
-					if(kind == 4) { SendStaggerEvent((TESObjectREFR *)attacker, 0x14, kind); _MESSAGE("DEFLECT: posture break -> BLEEDOUT on %08X", as.id); }
-					else
-					{
-						if(!(g_cfg.staggerMode == 1 && NativeStaggerTier((TESObjectREFR *)attacker, kind, (TESObjectREFR *)self)))
-							NativeStagger((TESObjectREFR *)attacker);
-						_MESSAGE("DEFLECT: poise/posture break -> heavy stagger on %08X", as.id);
-					}
-				}
+				if(kind) { SendStaggerEvent((TESObjectREFR *)attacker, 0x14, kind); if(kind == 4) _MESSAGE("DEFLECT: posture break -> BLEEDOUT on %08X", as.id); else _MESSAGE("DEFLECT: poise/posture break -> heavy stagger on %08X", as.id); }
 			}
 		}
 		static DWORD s_lastDeflectFx = 0;
@@ -3019,7 +3351,13 @@ namespace
 	// A janela do parry (agora respeitando RequireHeld e CooldownMs atraves do ParryCore).
 	ParryCore::ParryTier ParryTierActive(UInt32 defenderId, DWORD now)
 	{
-		return ParryCore::Evaluate(defenderId, now, BuildParryConfig());
+		const ParryCore::ParryTier t = ParryCore::Evaluate(defenderId, now, BuildParryConfig());
+		// Sincronia 3D: exige bloqueio REAL aceite pelo grafo (sem graca em idle) e jogador fora de stagger/bleedout.
+		if(t != ParryCore::kNone && defenderId == 0x14 && (!g_gameBlockOk || g_playerStaggering))
+		{
+			return ParryCore::kNone;
+		}
+		return t;
 	}
 	bool ParryWindowActive(DWORD now)
 	{
@@ -3085,6 +3423,7 @@ namespace
 		if(avail < 0.0f) avail = 0.0f;
 		const bool broke = cost >= avail;
 		const float take = broke ? avail : cost;
+		const float stamAfter = c - take;	// v0.50.0: usado para repor a estamina do NPC apos a guarda partida (ver abaixo)
 		if(take > 0.0f) RestoreAV(va, 26, -take);
 		if(!h.victim.isPlayer && g_cfg.creatureRegenPauseMs > 0 && h.victim.mass >= g_cfg.giantMass) NoteRegenHold(va, h.victim.id, now, c - take);
 		static volatile LONG bl = 0;
@@ -3116,6 +3455,13 @@ namespace
 		}
 		Unlock();
 		if(!ok) return;
+		// v0.50.0 (raiz do ciclo "NPC preso na defesa"): a guarda partida repoe a estamina do NPC acima do limite (como no Sekiro, a guarda volta depois da quebra).
+		// Antes, com a estamina no limite, TODO o bloqueio seguinte partia a guarda outra vez e o NPC ficava em stagger/defesa em ciclo.
+		if(!h.victim.isPlayer && floorV > 0.0f)
+		{
+			const float want = floorV + m * 0.30f;
+			if(stamAfter < want) RestoreAV(va, 26, want - stamAfter);
+		}
 		_MESSAGE("GUARD BREAK: %08X ran out of stamina while blocking -> poise 0, staggerlock", h.victim.id);
 		if(h.victim.isPlayer) {
 			g_exhaustBlockUntil = lockEnd;
@@ -3159,6 +3505,10 @@ namespace
 	}
 
 	bool NpcBlockInvalid(UInt32 id, DWORD now);
+	int NpcParryTier(UInt32 id, DWORD now);
+	void NpcParryLatchSet(UInt32 vic, UInt32 atk, bool perfect, DWORD now);
+	bool NpcParryPeek(UInt32 vic, UInt32 atk, DWORD now, bool * perfect, bool consume);
+	void TryNpcReactBlock(UInt32 id, TESObjectREFR * ref, Actor * attacker, DWORD now);
 	volatile DWORD g_parryCapUntil = 0;
 	float g_parryCapVal = 0.0f, g_parryBefore = 0.0f, g_parryCapMax = 0.0f, g_parryCapPeak = 0.0f;
 	Actor * ActorFromFormId(UInt32 id);
@@ -3297,7 +3647,40 @@ namespace
 		if(tr == 3 || tr == 6) return 3;            // Axe / Battleaxe
 		if(tr == 4) return 4;                       // Mace / Warhammer
 		if(tr == 7 || tr == 9) return 5;            // Bow / Crossbow
+		if(tr == 0 && tl == 0) return 7;            // Punhos (Martial Rhythm)
 		return 0;
+	}
+	// v0.50.0: sangramento do machado (dano a cada 0,5 s) e limpeza das camadas de armadura quebrada
+	void KochoTickDots(float dt)
+	{
+		UInt32 ids[8]; float dmg[8]; int n = 0;
+		Lock();
+		if(!g_cfg.momEnabled || !ModOn()) { memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); }
+		else
+		{
+			for(int i = 0; i < 8; i++)
+			{
+				if(g_kBleed[i].remain <= 0.0f) continue;
+				g_kBleed[i].remain -= dt; g_kBleed[i].acc += dt;
+				if(g_kBleed[i].acc >= 0.5f || g_kBleed[i].remain <= 0.0f)
+				{
+					ids[n] = g_kBleed[i].id; dmg[n] = g_kBleed[i].dps * g_kBleed[i].acc; n++;
+					g_kBleed[i].acc = 0.0f;
+				}
+			}
+		}
+		Unlock();
+		for(int j = 0; j < n; j++)
+		{
+			if(!(dmg[j] > 0.0f)) continue;
+			TESForm * f = LookupFormByID(ids[j]);
+			if(!f || f->formType != kFormType_Character) continue;
+			Actor * a = (Actor *)f;
+			if(Engine::LifeState(a) != 0) continue;
+			InterlockedExchange(&g_ownRestoreBusy, 1);
+			RestoreAV(a, 24, -dmg[j]);
+			InterlockedExchange(&g_ownRestoreBusy, 0);
+		}
 	}
 	void TickKocho(DWORD now)
 	{
@@ -3305,6 +3688,7 @@ namespace
 		float dt = (float)(now - g_kocho.lastTick) * 0.001f;
 		g_kocho.lastTick = now;
 		if(dt <= 0.0f || dt > 0.5f) dt = 0.016f;
+		KochoTickDots(dt);
 		if(!g_cfg.momEnabled || !ModOn())
 		{
 			g_kocho.flow = 0.0f; g_kocho.tier = 0; g_kocho.rank = 0; g_kocho.combo = 0; g_kocho.odActive = 0;
@@ -3416,9 +3800,32 @@ namespace
 		PoiseModEvent evn("NahIDWin_Perilous", "", 0.0f, (TESForm *)ref);
 		if(!SafeSend(d, &evn)) InterlockedIncrement(&g_faults);
 	}
+	void PerilousFire(UInt32 id, bool isBoss, int chance, DWORD now)
+	{
+		_MESSAGE("PERILOUS attack: %08X (boss=%d, chance=%d)", id, isBoss ? 1 : 0, chance);
+		PlayPerilousWav();
+		if(g_cfg.perilSlowMo && g_cfg.perilSlowMoMs > 0 && g_cfg.perilSlowMoMult < 0.99f && !AnyMenuOpen())
+		{
+			g_perilSlowUntil = now + (DWORD)g_cfg.perilSlowMoMs;
+			SetGlobalTimeMultSafe(g_cfg.perilSlowMoMult);
+		}
+		KochoSetAlert(isBoss ? "PERILOUS BOSS!" : "PERILOUS!", true, now);
+		SendPerilousEvent(id);
+	}
+	void TriggerSlowMo(float mult, DWORD ms, const char * tag, DWORD now)
+	{
+		if(!ModOn() || AnyMenuOpen() || ms == 0 || mult >= 0.99f) return;
+		const DWORD until = now + ms;
+		if(!g_perilSlowUntil || (LONG)(until - g_perilSlowUntil) > 0)
+			g_perilSlowUntil = until;
+		SetGlobalTimeMultSafe(mult);
+		static volatile LONG sml = 0;
+		if(g_cfg.diag && InterlockedIncrement(&sml) <= 60)
+			_MESSAGE("SLOW-MO [%s]: %.2fx for %u ms", tag ? tag : "?", mult, (unsigned)ms);
+	}
 	void TickPerilous(DWORD now)
 	{
-		if(g_perilSlowUntil && ((LONG)(now - g_perilSlowUntil) >= 0 || !g_cfg.perilEnabled || !ModOn() || AnyMenuOpen()))
+		if(g_perilSlowUntil && ((LONG)(now - g_perilSlowUntil) >= 0 || !ModOn() || AnyMenuOpen()))
 		{
 			g_perilSlowUntil = 0;
 			SetGlobalTimeMultSafe(1.0f);
@@ -3453,19 +3860,35 @@ namespace
 				if(g_peril.size() > 400) g_peril.clear();
 			}
 			Unlock();
-			if(start)
-			{
-				_MESSAGE("PERILOUS attack: %08X (boss=%d, chance=%d)", ids[i], isBoss ? 1 : 0, chance);
-				PlayPerilousWav();
-				if(g_cfg.perilSlowMo && g_cfg.perilSlowMoMs > 0 && g_cfg.perilSlowMoMult < 0.99f && !AnyMenuOpen())
-				{
-					g_perilSlowUntil = now + (DWORD)g_cfg.perilSlowMoMs;
-					SetGlobalTimeMultSafe(g_cfg.perilSlowMoMult);
-				}
-				KochoSetAlert(isBoss ? "PERILOUS BOSS!" : "PERILOUS!", true, now);
-				SendPerilousEvent(ids[i]);
-			}
+			if(start) PerilousFire(ids[i], isBoss, chance, now);
 		}
+	}
+	// v0.49.3: o ataque de qualquer NPC (nao so bosses) pode ser perigoso; disparado pelo EVENTO de inicio do golpe (attackStart / attackPowerStart / bashStart), sem depender de ter trocado golpes
+	void PerilousOnNpcAttack(UInt32 id, TESObjectREFR * ref, DWORD now)
+	{
+		if(!g_cfg.perilEnabled || !ModOn() || id == 0 || id == 0x14) return;
+		bool isBoss = false;
+		const int as = ReadPerilousCandidate(id, &isBoss);
+		if(as < 0) return;
+		if(ref) NoteCombatant(ref, id);
+		const int chance = isBoss ? g_cfg.perilBossChance : g_cfg.perilChance;
+		bool start = false;
+		Lock();
+		{
+			PerilSlot & sl = g_peril[id];
+			if(now >= sl.ready && now >= sl.until && chance > 0 && (rand() % 100) < chance)
+			{
+				sl.startAt = now;
+				sl.until = now + (DWORD)g_cfg.perilWindowMs;
+				sl.ready = now + (DWORD)(g_cfg.perilCooldown * 1000.0f);
+				sl.isBoss = isBoss;
+				sl.prev = 1;
+				start = true;
+			}
+			if(g_peril.size() > 400) g_peril.clear();
+		}
+		Unlock();
+		if(start) PerilousFire(id, isBoss, chance, now);
 	}
 
 	int CollectEngineHostiles(UInt32 * ids, int n, int cap);
@@ -3539,12 +3962,12 @@ namespace
 		}
 	}
 
-	int ParryAttacker(const HitInfo & h, DWORD now)
+	int ParryAttacker(const HitInfo & h, DWORD now, bool counter = false)
 	{
 		if(!h.attackerIsActor || !h.attackerActor || h.attacker.isPlayer || !h.attacker.alive) return 0;
 		const float mxA = ComputeMax(h.attacker);
 		const float mpA = ComputeMaxPosture(h.attacker);
-		int kind = g_cfg.parryAttackerStagger ? 1 : 0;	// stagger leve (recuo)
+		int kind = (g_cfg.parryAttackerStagger || counter) ? 1 : 0;	// stagger leve (recuo); o contra-golpe por bash causa sempre
 		Lock();
 		{
 			PoiseState & st = FindOrCreate(h.attacker.id, mxA, mpA, now, !h.attacker.isPlayer && h.attacker.mass >= g_cfg.giantMass);
@@ -3618,8 +4041,10 @@ namespace
 		return true;
 	}
 
+	volatile LONG g_ohStage = 0;	// v0.49.3: ultimo ponto de OnHit alcancado (diagnostico do ONHIT-FAULT)
 	void OnHit(TESHitEvent * evn)
 	{
+		g_ohStage = 1;
 		if(!evn || !ModOn()) return;
 		const DWORD now = GetTickCount();
 		MaybeReloadConfig(now);
@@ -3627,6 +4052,7 @@ namespace
 
 		HitInfo h;
 		if(!ReadHit(evn, &h)) return;
+		g_ohStage = 2;
 		if(h.ownSpell) return;
 		if(h.victimRef == evn->caster) return;
 		if(h.attackerId != 0 && h.attackerId == h.victim.id)
@@ -3649,7 +4075,7 @@ namespace
 				NoteMagicAttacker(h.attackerId, now);
 				if(DeflectActive(now))
 				{
-					// Single DLL-only owner: HookPlayerAddTarget already handles deflect, cost, FX, sound and damage reflection.
+					// magia durante o deflect: sem dano nem poise/postura (o efeito, a devolucao e as faiscas ja foram tratados no AddTarget)
 					return;
 				}
 			}
@@ -3668,6 +4094,7 @@ namespace
 				Unlock();
 			}
 		}
+		g_ohStage = 3;
 		InterlockedIncrement(&g_hits);
 		if(h.victim.isPlayer || h.attacker.isPlayer) { const bool wasClosed = (g_combatOpen == 0); MarkCombat(now); if(wasClosed && g_cfg.combatGate) { ApplyStaminaGMST(); g_regenResend = 1; } }
 		if(g_cfg.suppressVanilla || g_cfg.npcGuardRules) { EnsureNotifyHook(h.victimRef); if(h.attackerActor) EnsureNotifyHook((TESObjectREFR *)h.attackerActor); }
@@ -3678,6 +4105,7 @@ namespace
 			CacheNpcWeapon(h.attackerId, h.weaponWeight, h.weaponType);
 		}
 
+		g_ohStage = 4;
 		const float mx = ComputeMax(h.victim);
 		const float mp = ComputeMaxPosture(h.victim);
 		float dmg = PoiseDamage(h);	// dano "cheio" (sem bloqueio)
@@ -3702,7 +4130,13 @@ namespace
 		const bool heavyHit = (h.flags & (TESHitEvent::kFlag_PowerAttack | TESHitEvent::kFlag_Bash)) != 0;
 
 		if(h.attackerIsActor && h.attacker.isPlayer && h.sourceKind == 1) g_plWeaponType = h.weaponType;
-		bool parry = false, immune = false, parryPerfect = false, isCounter = false;
+		g_ohStage = 5;
+		if(g_cfg.diag && h.victim.isPlayer && h.sourceKind == 2 && h.attackerIsActor)
+		{
+			static volatile LONG sl = 0;
+			if(InterlockedIncrement(&sl) <= 10) _MESSAGE("SPELL-HIT on player: src=%08X attacker=%08X addTarget calls all=%d player=%d", (unsigned)h.sourceId, (unsigned)h.attackerId, (int)g_atCallsAll, (int)g_atCallsPlayer);
+		}
+		bool parry = false, immune = false, parryPerfect = false;
 		if(g_cfg.dbgNoParry)
 		{
 			// [Debug] DisableParryWindow: a DLL nao decide nenhum parry
@@ -3719,13 +4153,12 @@ namespace
 				InterlockedIncrement(&g_parryLogged);
 				_MESSAGE("parry check (%s): hit %u ms after press (normal %d ms, perfect %d ms, held=%d, game blocked=%d) -> %s", hasLatch ? "latch" : "fallback", (unsigned)(g_blockDownTick ? now - g_blockDownTick : 0), g_cfg.parryWindowMs, g_cfg.parryPerfectMs, (int)g_blockHeld, blocked ? 1 : 0, (inWin && (blocked || InFront((Actor *)h.victimRef, h.attackerActor))) ? ParryCore::TierName(tier) : "normal block");
 			}
-			if(g_counterPending && (LONG)(now - g_counterEnd) < 0 && InFront((Actor *)h.victimRef, h.attackerActor) && InterlockedExchange(&g_counterPending, 0) != 0)
-			{
-				// Counter (bash parry) succeeded: atomic consume avoids race with TickCounterWindow; zero bash stamina cost!
-				g_counterCost = 0.0f; g_counterUnpaid = 0;
-				immune = true; parry = true; parryPerfect = true; isCounter = true;
-			}
-			else if(inWin && (hasLatch || blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; parryPerfect = (tier == ParryCore::kPerfect); }
+			if(inWin && (hasLatch || blocked || InFront((Actor *)h.victimRef, h.attackerActor))) { immune = true; parry = true; parryPerfect = (tier == ParryCore::kPerfect); }
+		}
+		else if(!h.victim.isPlayer && g_cfg.parryEnabled && g_cfg.npcParry && h.attackerActor && h.attackerIsActor && h.sourceKind == 1)
+		{
+			bool npf = false;
+			if(NpcParryPeek(h.victim.id, h.attackerId, now, &npf, true)) { immune = true; parry = true; parryPerfect = npf; }
 		}
 
 		if(parry)
@@ -3740,15 +4173,23 @@ namespace
 			}
 		}
 
+		bool bashCounter = false;
+		if(parry && h.attackerActor && g_bashCtrAtk == h.attackerId && (DWORD)(now - g_bashCtrTick) < 400) { bashCounter = true; g_bashCtrAtk = 0; parryPerfect = true; }
+
 		if(perilHit)
 		{
-			if(!parry && !immune) { _MESSAGE("PERILOUS attack landed on player (block ignored) by %08X (boss=%d)", h.attackerId, perilBoss ? 1 : 0); KochoAddFlow(-15.0f, 0, false, now); }
+			if(!parry && !immune) { _MESSAGE("PERILOUS attack landed on player (guard broken=%d) by %08X (boss=%d)", g_cfg.perilGuardBreak ? 1 : 0, h.attackerId, perilBoss ? 1 : 0); KochoAddFlow(-15.0f, 0, false, now); }
 			if(parry) { _MESSAGE("PERILOUS attack parried: %08X takes extra posture", h.attackerId); KochoAddFlow(28.0f, 5, true, now); KochoSetAlert("PERILOUS PARRY!", false, now); }
 		}
 		else if(parry && h.victim.isPlayer)
 		{
 			KochoAddFlow(parryPerfect ? 22.0f : 12.0f, 5, true, now);
 			KochoSetAlert(parryPerfect ? "PERFECT PARRY!" : "PARRY", false, now);
+		}
+		else if(parry && !h.victim.isPlayer && h.attacker.isPlayer)
+		{
+			KochoAddFlow(parryPerfect ? -14.0f : -8.0f, 0, false, now);
+			KochoSetAlert("PARRIED", true, now);
 		}
 		else if(h.victim.isPlayer && h.attackerIsActor)
 		{
@@ -3761,10 +4202,13 @@ namespace
 			const int ak = isBash ? 3 : (isPA ? 2 : (h.sourceKind == 2 ? 4 : 1));
 			const float gain = isBash ? 12.0f : (isPA ? 14.0f : (h.sourceKind == 2 ? 10.0f : 8.0f));
 			KochoAddFlow(gain, ak, true, now);
+			g_kHitAt = now; g_kHitPower = isPA ? 1 : 0;
 			if(g_kocho.weaponCls == 1) g_kocho.swordHits++;
-			else if(g_kocho.weaponCls == 2 && g_kocho.daggerChain < 5) g_kocho.daggerChain++;
-			else if(g_kocho.weaponCls == 5 && g_kocho.bowStreak < 5) g_kocho.bowStreak++;
+			else if((g_kocho.weaponCls == 2 || g_kocho.weaponCls == 7) && g_kocho.daggerChain < 5) g_kocho.daggerChain++;
+			else if(g_kocho.weaponCls == 5 && g_kocho.bowStreak < 6) g_kocho.bowStreak++;
 			if(g_kocho.weaponCls == 6 && ak == 4) g_kocho.spellswordArmed = 1;
+			if(g_kocho.weaponCls == 7 && g_cfg.kochoPass[7] && (g_kocho.tier >= 2 || g_kocho.odActive) && (g_kocho.daggerChain % 3) == 0 && g_kocho.daggerChain > 0)
+				RestoreAV((Actor *)Engine::Player(), 26, 7.8f);		// Martial Rhythm: a cada 3.o golpe de punhos devolve estamina
 		}
 		const int atkCls = AttackClass(h);
 		if(h.victim.isPlayer) RefreshWornFromGame(now);	// v0.28.0: a classe de defesa do jogador nao depende do Papyrus
@@ -3773,7 +4217,8 @@ namespace
 		const bool heavyAtk = (h.flags & (TESHitEvent::kFlag_PowerAttack | TESHitEvent::kFlag_Bash)) != 0 || atkCls == 4;
 		const int diffEff = (atkCls > defCls && !heavyAtk) ? atkCls - defCls - 1 : atkCls - defCls;
 		const float cmult = powf(g_cfg.classDiffBase > 1.0f ? g_cfg.classDiffBase : 1.0f, (float)diffEff);
-		const float poiseDmg = (parry || immune) ? 0.0f : (blocked ? dmg * cmult * (h.victim.isPlayer ? g_cfg.blockedMult : g_cfg.npcBlockedMult) : dmg * cmult);
+		const bool perilBreak = perilHit && g_cfg.perilGuardBreak && !parry && !immune;	// v0.49.4: Perilous nao se bloqueia: quebra a guarda (poise a zero, stagger grande)
+		const float poiseDmg = (parry || immune) ? 0.0f : perilBreak ? 100000.0f : (blocked ? dmg * cmult * (h.victim.isPlayer ? g_cfg.blockedMult : g_cfg.npcBlockedMult) : dmg * cmult);
 		float lowHp = 1.0f;
 		if(h.victim.hpMax > 0.0f)
 		{
@@ -3798,6 +4243,7 @@ namespace
 			}
 		}
 
+		g_ohStage = 6;
 		bool doExec = false, bossStagger = false, kokusenEarly = false, execLethalOK = false;
 		bool applied = false, poiseBroke = false, postureBroke = false, poiseWasImmune = false, bleeding = false;
 		float before = 0.0f, after = 0.0f, pBefore = 0.0f, pAfter = 0.0f;
@@ -3876,7 +4322,7 @@ namespace
 						st.lockUntil = now + (DWORD)((h.victim.isPlayer ? g_cfg.lockSecondsPlayer : g_cfg.lockSecondsNpc) * 1000.0f);
 						{
 							const int baseSz = g_cfg.animTier[3];
-							pbSize = (h.attackerIsActor && h.attacker.mass >= g_cfg.giantMass) ? 4 : (heavyHit ? 3 : 2);
+							pbSize = (h.attackerIsActor && h.attacker.mass >= g_cfg.giantMass) ? 4 : ((heavyHit || perilBreak) ? 3 : 2);
 							if(pbSize < baseSz) pbSize = baseSz;
 						}
 						// v0.29.16 (como o Inpa): o alvo fica preso no stagger durante o lock. Golpe leve = medio, golpe forte/bash/gigante = grande (por mais tempo).
@@ -4087,7 +4533,7 @@ namespace
 			if(isArrowParry) _MESSAGE("PARRY [ARROW]: %08X deflected projectile %08X from %08X", h.victim.id, h.projId, h.attackerId);
 			else if(isSpellParry) _MESSAGE("PARRY [SPELL]: %08X deflected spell %08X from %08X", h.victim.id, h.sourceId, h.attackerId);
 			else _MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
-			// v0.48.12: FX de parry 100% nativo via EmitParryFX -> TickPendingParryFX (sem latencia Papyrus t6)
+			// v0.49.3: sem evento Papyrus (tipo 6): as faiscas e o som saem da DLL (EmitParryFX), uma so vez, no ponto de contacto
 			{
 				float c = 0.0f, m = 0.0f;
 				const bool okAV = ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f;
@@ -4103,30 +4549,41 @@ namespace
 					g_parryCapUntil = GetTickCount() + (DWORD)g_cfg.parryCapMs;
 				}
 			}
-			const int ak = ParryAttacker(h, now);
-			PerilousClear(h.attackerId);
-			if(h.attackerActor)
+			if(bashCounter)
 			{
-				if(ak == 4)
+				const float paid = g_bashPaid; g_bashPaid = 0.0f;
+				if(paid > 0.0f) RestoreAV((Actor *)h.victimRef, 26, paid);
+				static volatile LONG bcl = 0;
+				if(g_cfg.diag && InterlockedIncrement(&bcl) <= 40) _MESSAGE("BASH COUNTER: %08X countered by the bash (window %d ms), %.1f stamina refunded", h.attackerId, g_cfg.bashCounterMs, paid);
+			}
+			if(!h.victim.isPlayer && h.victimRef)
+			{
+				PlayBlockSound(true, parryPerfect, h.victimRef);
+				EmitParryFX(true, parryPerfect, h.victimRef);
+				if(h.attacker.isPlayer)
 				{
-					SendStaggerEvent((TESObjectREFR *)h.attackerActor, h.victim.id, 4);
-					_MESSAGE("POSTURE BREAK (by %s) -> BLEEDOUT: %08X", isCounter ? "counter" : "parry", h.attacker.id);
+					// o NPC aparou o jogador: o jogador perde estamina e, no parry perfeito, recua (evento vanilla staggerStart)
+					Actor * pla = (Actor *)Engine::Player();
+					float o = 0.0f, m = 0.0f;
+					const float cost = g_cfg.parryAttackerStamina * (parryPerfect ? 1.0f : 0.5f);
+					if(pla && cost > 0.0f && ReadAV(pla, 26, &o, &m) && o > 0.0f) RestoreAV(pla, 26, -(cost > o ? o : cost));
+					if(parryPerfect) SendPlayerAnimEvent("staggerStart", "npc-parry");
 				}
-				else if(isCounter)
-				{
-					// Counter (bash parry): Level 2 if enemy stamina > 50 pct, Level 3 if <= 50 pct
-					float aStam = 0.0f, aStamMax = 0.0f;
-					const bool hasStam = ReadAV(h.attackerActor, 26, &aStam, &aStamMax) && aStamMax > 0.0f;
-					const float pct = hasStam ? (aStam / aStamMax * 100.0f) : 100.0f;
-					const int cTier = (hasStam && pct <= 50.0f) ? 3 : 2;
-					if(!(g_cfg.staggerMode == 1 && NativeStaggerSize((TESObjectREFR *)h.attackerActor, cTier, h.victimRef)))
-						NativeStagger((TESObjectREFR *)h.attackerActor);
-					_MESSAGE("COUNTER [PERFECT]: %08X countered %08X -> stagger L%d (enemy stamina %.0f pct, bash cost 0)", h.victim.id, h.attackerId, cTier, pct);
-				}
-				// Standard parry: damages enemy stamina and posture (via ParryAttacker), NO stagger unless posture broke (ak == 4).
+			}
+			const int ak = ParryAttacker(h, now, bashCounter);
+			PerilousClear(h.attackerId);
+			if(ak && h.attackerActor)
+			{
+				if(g_cfg.staggerMode == 1 && ak != 4) NativeStaggerTier((TESObjectREFR *)h.attackerActor, 5, h.victimRef);
+				else SendStaggerEvent((TESObjectREFR *)h.attackerActor, h.victim.id, ak);
+				if(ak == 4) _MESSAGE("POSTURE BREAK (by parry) -> BLEEDOUT: %08X", h.attacker.id);
 			}
 		}
 
+		if(!parry && g_cfg.npcReactBlock && !h.victim.isPlayer && h.victimRef && h.victim.alive && h.attackerActor && h.attackerIsActor && h.sourceKind == 1 && !(h.flags & TESHitEvent::kFlag_Blocked))
+			TryNpcReactBlock(h.victim.id, h.victimRef, h.attackerActor, now);
+
+		g_ohStage = 7;
 		if(applied) InterlockedIncrement(&g_applied);
 		if(poiseBroke) InterlockedIncrement(&g_breaks);
 		if(postureBroke) InterlockedIncrement(&g_postureBreaks);
@@ -4142,6 +4599,7 @@ namespace
 				bleeding ? "[bleedout/immune] " : "", poiseBroke ? "POISE-BREAK " : "", postureBroke ? "POSTURE-BREAK" : "");
 		}
 
+		g_ohStage = 8;
 		if(kind && h.victim.isPlayer && g_cfg.logPlayerEvents && g_cfg.diag)
 		{
 			float sc = 0.0f, sm = 0.0f;
@@ -4166,15 +4624,19 @@ namespace
 				else handled = NativeStaggerTier(h.victimRef, kind, (TESObjectREFR *)h.attackerActor);
 			}
 			if(handled) { }
-			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7)
+			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3) && NoFall(h.victimRef))
 			{
-				// Valhalla Reborn pattern: if custom poise_* event returns 0, immediately fall back to native staggerStart
+				// v0.29.8: gigantes, Draugr, Falmer e espectros de gelo: o stagger vai pelo caminho que limita o nivel (nunca cai)
+				SendStaggerEvent(h.victimRef, h.attackerId, kind);
+				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
+			}
+			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && (!g_cfg.behavior || kind >= 2 || h.victim.isPlayer))
+			{
 				const bool okS = NativeStagger(h.victimRef);
 				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 			}
 			else SendStaggerEvent(h.victimRef, h.attackerId, kind);
 			if(kind >= 3 && kind <= 4) HudFlash(h.victimRef);
-			if(kind == 3 && poiseBroke && !holdBleed && !h.victim.isPlayer && g_cfg.holdMarkExec) SendMarkEvent(h.victimRef);
 		}
 	}
 
@@ -4184,7 +4646,9 @@ namespace
 		if(InterlockedIncrement(&fl) <= 10)
 		{
 			void * addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : NULL;
-			_MESSAGE("ONHIT-FAULT: code=0x%08X addr=0x%08X", (unsigned)code, (unsigned)(uintptr_t)addr);
+			char mn[MAX_PATH]; mn[0] = 0; HMODULE hm = NULL;
+			if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &hm) && hm) GetModuleFileNameA(hm, mn, MAX_PATH);
+			_MESSAGE("ONHIT-FAULT: code=0x%08X addr=0x%08X stage=%d module=%s", (unsigned)code, (unsigned)(uintptr_t)addr, (int)g_ohStage, mn[0] ? mn : "(none: heap/data)");
 		}
 		return EXCEPTION_EXECUTE_HANDLER;
 	}
@@ -4194,9 +4658,6 @@ namespace
 	public:
 		virtual EventResult ReceiveEvent(TESHitEvent * evn, EventDispatcher<TESHitEvent> * dispatcher)
 		{
-			static __declspec(thread) LONG s_onHitDepth = 0;
-			if(s_onHitDepth > 0) return kEvent_Continue;
-			++s_onHitDepth;
 			__try
 			{
 				const DWORD t0 = GetTickCount();
@@ -4210,7 +4671,6 @@ namespace
 			{
 				InterlockedIncrement(&g_faults);
 			}
-			--s_onHitDepth;
 			return kEvent_Continue;
 		}
 	};
@@ -4225,7 +4685,6 @@ namespace
 	bool			g_hdInstalled = false;
 
 	// amount < 0 = dano. Devolve o dano ajustado. Sem objetos com destrutor: pode usar __try.
-	volatile LONG g_ownRestoreBusy = 0;	// 1 = a vida esta a ser reposta pelo proprio mod (nunca conta como dano)
 
 	// ---- vidas extra: 2a vida no nivel Level2, 3a no nivel Level3; enchem ao dormir (o Papyrus repoe g_livesUsed)
 	int LivesUnlocked(Actor * a)
@@ -4327,17 +4786,16 @@ namespace
 				why = "deflect";
 				if(fr > 0.0f) InterlockedIncrement(&g_hdParryZero);
 			}
-			else if(isPlayer && (!attacker || attacker == self) && DeflectActive(now))
-			{
-				// Passive / DoT / cloak / environment damage with no direct attacker while actively deflecting
-				result = 0.0f;
-				why = "deflect-passive";
-				InterlockedIncrement(&g_hdParryZero);
-			}
 			else if(isPlayer && g_cfg.parryNoDamage && attacker && attacker != self && ParryWindowActive(now) && InFront(self, attacker))
 			{
 				result = 0.0f;
 				why = "parry";
+				InterlockedIncrement(&g_hdParryZero);
+			}
+			else if(!isPlayer && attacker && attacker != self && g_cfg.npcParry && NpcParryPeek(id, attacker->formID, now, NULL, false))
+			{
+				result = 0.0f;
+				why = "npc parry";
 				InterlockedIncrement(&g_hdParryZero);
 			}
 			else
@@ -4467,7 +4925,8 @@ namespace
 						if(specWhy[0] == 0) specWhy = pBoss ? "perilous boss" : "perilous";
 					}
 				}
-				float kBonus = 0.0f;
+				float kBonus = 0.0f, kDetonate = 0.0f, kStamRefund = 0.0f, kMagPct = 0.0f;
+				bool kStagger = false;
 				if(!isPlayer && attacker && attacker->formID == 0x14 && g_cfg.momEnabled && (g_kocho.tier > 0 || g_kocho.odActive) && postRed >= 0.5f)
 				{
 					const float maxPct = g_cfg.kochoDmgBonusPct * 0.01f;
@@ -4477,15 +4936,23 @@ namespace
 					else if(g_kocho.tier == 1) kBonus = maxPct * 0.17f;
 					if(g_kocho.tier >= 2 || g_kocho.odActive)
 					{
-						if(g_kocho.weaponCls == 1 && g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0)
-						{ kBonus += 0.18f; RestoreAV((Actor *)Engine::Player(), 26, 15.0f); }
-						else if(g_kocho.weaponCls == 2)
-						{ kBonus += (float)g_kocho.daggerChain * 0.06f; }
-						else if(g_kocho.weaponCls == 5)
-						{ kBonus += (float)g_kocho.bowStreak * 0.05f; }
-						else if(g_kocho.weaponCls == 6 && g_kocho.spellswordArmed)
-						{ kBonus += 0.25f; g_kocho.spellswordArmed = 0; }
+						// v0.50.0: as 7 passivas por arma; a Sobrecarga (e o nivel 3) reforcam-nas
+						const float amp = g_kocho.odActive ? g_cfg.kochoAmpOd : (g_kocho.tier >= 3 ? g_cfg.kochoAmpApex : 1.0f);
+						const int wc = g_kocho.weaponCls;
+						float pb = 0.0f;
+						if(wc >= 1 && wc <= 7 && g_cfg.kochoPass[wc])
+						{
+							const bool pwr = (g_kHitPower != 0 && (DWORD)(now - g_kHitAt) < 500);
+							if(wc == 1) { if(g_kocho.swordHits > 0 && (g_kocho.swordHits % 3) == 0) { pb = 0.18f; kStamRefund = 15.0f; } }
+							else if(wc == 2 || wc == 7) pb = (float)g_kocho.daggerChain * 0.06f;
+							else if(wc == 5) pb = (float)g_kocho.bowStreak * 0.05f;
+							else if(wc == 6) { if(g_kocho.spellswordArmed) { pb = 0.25f; g_kocho.spellswordArmed = 0; kMagPct = 0.06f; } }
+							else if(wc == 3) { kDetonate = KochoAxeLocked(id, postRed, pwr) * amp; }
+							else if(wc == 4) { pb = KochoSunderLocked(id, now, (g_kocho.tier >= 3 || g_kocho.odActive), &kStagger); }
+						}
+						kBonus += pb * amp;
 					}
+					if(1.0f + kBonus > g_cfg.kochoMaxMult) kBonus = g_cfg.kochoMaxMult - 1.0f;
 					if(kBonus > 0.0f)
 					{
 						specMult *= (1.0f + kBonus);
@@ -4493,6 +4960,9 @@ namespace
 					}
 				}
 				Unlock();
+				if(kStamRefund > 0.0f) RestoreAV((Actor *)Engine::Player(), 26, kStamRefund);
+				if(kMagPct > 0.0f) { float mc = 0.0f, mm = 0.0f; if(ReadAV((Actor *)Engine::Player(), 25, &mc, &mm)) RestoreAV((Actor *)Engine::Player(), 25, mm * kMagPct); }
+				if(kStagger) SendStaggerEvent((TESObjectREFR *)self, 0x14, 1);
 				if(!isPlayer && attacker && attacker->formID == 0x14 && g_bowShotMult > 1.01f && (LONG)(now - g_bowShotUntil) < 0)
 				{
 					specMult *= g_bowShotMult;
@@ -4500,9 +4970,10 @@ namespace
 					g_bowShotUntil = 0;
 					if(specWhy[0] == 0) specWhy = "charged bow";
 				}
-				if(specMult != 1.0f)
+				if(specMult != 1.0f || kDetonate > 0.0f)
 				{
 					result *= specMult;
+					if(kDetonate > 0.0f) result -= kDetonate;		// detonacao do sangramento (machado, golpe forte)
 					if(specWhy[0]) why = specWhy;
 					static volatile LONG kDiagLogged = 0;
 					if(g_cfg.diag && postRed >= 0.5f && InterlockedIncrement(&kDiagLogged) <= 60)
@@ -4784,7 +5255,7 @@ namespace
 	BleedAcc g_bleedAcc[8];
 	int g_bleedAccN = 0;
 	// NPC: ultimos blockStart vistos (para a carencia da guarda) e estado de stagger.
-	struct BlockSeen { UInt32 id; DWORD tick; };
+	struct BlockSeen { UInt32 id; DWORD tick; DWORD cdUntil; bool par; };
 	BlockSeen g_npcBlock[16];
 	volatile LONG g_vanillaBlocked = 0, g_guardBlocked = 0;
 	bool NpcAttackBusy(UInt32 id, DWORD now);
@@ -4812,8 +5283,111 @@ namespace
 			if(g_npcBlock[i].id == id) { slot = i; break; }
 			if(g_npcBlock[i].tick < g_npcBlock[slot].tick) slot = i;
 		}
+		if(g_npcBlock[slot].id != id) g_npcBlock[slot].cdUntil = 0;
 		g_npcBlock[slot].id = id; g_npcBlock[slot].tick = now;
+		// v0.50.0: a chance de parry sai UMA vez por guarda levantada (e nunca dentro do intervalo depois de um parry): o NPC nao aparou sempre
+		const UInt32 roll = (((id * 2654435761u) ^ (now * 40503u)) >> 7) % 100u;
+		g_npcBlock[slot].par = (g_cfg.npcParry && g_cfg.parryEnabled && (!g_npcBlock[slot].cdUntil || (LONG)(now - g_npcBlock[slot].cdUntil) >= 0) && (int)roll < g_cfg.npcParryChance);
 		Unlock();
+	}
+	// 0 = sem parry, 1 = normal, 2 = perfeito. Gasta a chance desta guarda e inicia o intervalo.
+	int NpcParryTier(UInt32 id, DWORD now)
+	{
+		int r = 0;
+		Lock();
+		for(int i = 0; i < 16; i++)
+		{
+			if(g_npcBlock[i].id != id || !g_npcBlock[i].tick || !g_npcBlock[i].par) continue;
+			const DWORD el = now - g_npcBlock[i].tick;
+			if(el <= (DWORD)g_cfg.npcParryPerfectMs) r = 2;
+			else if(el <= (DWORD)g_cfg.npcParryNormalMs) r = 1;
+			if(r) { g_npcBlock[i].par = false; g_npcBlock[i].cdUntil = now + (DWORD)g_cfg.npcParryCdMs; }
+			break;
+		}
+		Unlock();
+		return r;
+	}
+	void NpcParryLatchSet(UInt32 vic, UInt32 atk, bool perfect, DWORD now)
+	{
+		Lock();
+		int slot = 0;
+		for(int i = 0; i < 4; i++) { if(g_npcPL[i].vic == vic && g_npcPL[i].atk == atk) { slot = i; break; } if(g_npcPL[i].tick < g_npcPL[slot].tick) slot = i; }
+		g_npcPL[slot].vic = vic; g_npcPL[slot].atk = atk; g_npcPL[slot].tick = now; g_npcPL[slot].perfect = perfect;
+		Unlock();
+	}
+	bool NpcParryPeek(UInt32 vic, UInt32 atk, DWORD now, bool * perfect, bool consume)
+	{
+		bool r = false;
+		Lock();
+		for(int i = 0; i < 4; i++)
+		{
+			if(g_npcPL[i].tick && g_npcPL[i].vic == vic && g_npcPL[i].atk == atk && now - g_npcPL[i].tick <= (consume ? 400u : 300u))
+			{
+				r = true; if(perfect) *perfect = g_npcPL[i].perfect;
+				if(consume) g_npcPL[i].tick = 0;
+				break;
+			}
+		}
+		Unlock();
+		return r;
+	}
+	// v0.50.0: bloqueio reactivo. Depois de levar um golpe sem guarda, o NPC pode levantar a guarda por uns instantes, sem Papyrus:
+	// a DLL manda blockStart e e ela quem manda blockStop (TickNpcReact). Chance fixa, intervalo entre guardas, so com o atacante a frente.
+	bool SendActorAnimEvent(TESObjectREFR * ref, const char * ev)
+	{
+		if(!ref || !ev) return false;
+		BSFixedString name(ev);
+		void * holder = (UInt8 *)ref + 0x20;
+		void * fn = ReadVtblSlot(holder, g_cfg.nativeSlot);
+		if(!fn) return false;
+		bool result = false;
+		const bool ok = CallNotify(holder, fn, &name, &result);
+		return ok && result;
+	}
+	void TryNpcReactBlock(UInt32 id, TESObjectREFR * ref, Actor * attacker, DWORD now)
+	{
+		if(!ref || !attacker || ref->formType != kFormType_Character) return;
+		if(NpcNoGuard(id, now)) return;
+		if(!InFront((Actor *)ref, attacker)) return;
+		const UInt32 roll = (((id * 2246822519u) ^ (now * 3266489917u)) >> 9) % 100u;
+		if((int)roll >= g_cfg.npcReactChance) return;
+		int slot = -1;
+		Lock();
+		for(int i = 0; i < 12; i++)
+		{
+			if(g_react[i].id == id) { slot = i; break; }
+		}
+		if(slot < 0) { slot = 0; for(int i = 1; i < 12; i++) if(!g_react[i].id || (g_react[slot].id && (LONG)(g_react[i].cdUntil - g_react[slot].cdUntil) < 0)) { slot = i; if(!g_react[i].id) break; } }
+		if(g_react[slot].id == id && ((g_react[slot].cdUntil && (LONG)(now - g_react[slot].cdUntil) < 0) || g_react[slot].endAt)) { Unlock(); return; }
+		g_react[slot].id = id; g_react[slot].endAt = now + (DWORD)g_cfg.npcReactMs; g_react[slot].cdUntil = g_react[slot].endAt + (DWORD)g_cfg.npcReactCdMs;
+		Unlock();
+		if(SendActorAnimEvent(ref, "blockStart"))
+		{
+			NoteNpcBlockStart(id, now);
+			static volatile LONG rl = 0;
+			if(g_cfg.diag && InterlockedIncrement(&rl) <= 30) _MESSAGE("NPC reactive guard: %08X raises its guard for %d ms", id, g_cfg.npcReactMs);
+		}
+		else { Lock(); g_react[slot].endAt = 0; Unlock(); }
+	}
+	void FlushNpcReact(DWORD now, bool all)
+	{
+		UInt32 ids[8]; int n = 0;
+		Lock();
+		for(int i = 0; i < 12 && n < 8; i++)
+			if(g_react[i].endAt && (all || (LONG)(now - g_react[i].endAt) >= 0)) { ids[n++] = g_react[i].id; g_react[i].endAt = 0; }
+		Unlock();
+		for(int i = 0; i < n; i++)
+		{
+			Actor * a = ActorFromFormId(ids[i]);
+			if(a) SendActorAnimEvent((TESObjectREFR *)a, "blockStop");
+		}
+	}
+	void TickNpcReact(DWORD now)
+	{
+		static DWORD last = 0;
+		if(now - last < 100) return;
+		last = now;
+		FlushNpcReact(now, false);
 	}
 	bool NpcBlockInvalid(UInt32 id, DWORD now)
 	{
@@ -4916,11 +5490,55 @@ namespace
 				if(lagLogged < 150 && *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14 && !g_ownNotify)
 				{
 					const DWORD tl = GetTickCount();
-					if(_stricmp(evn->data, "blockStart") == 0 && g_blockDownTick && InterlockedExchange(&g_blockLagPending, 0) != 0 && tl - g_blockDownTick < 3000)
+					if(_stricmp(evn->data, "blockStart") == 0 && g_blockDownTick && tl - g_blockDownTick < 3000)
 					{ InterlockedIncrement(&lagLogged); _MESSAGE("BLOCK-LAG: blockStart reached the graph %u ms after the button press (parry window %d ms)", (unsigned)(tl - g_blockDownTick), (int)g_cfg.parryWindowMs); }
 					else if(_stricmp(evn->data, "blockStop") == 0 && g_blockUpTick && tl - g_blockUpTick < 3000)
 					{ InterlockedIncrement(&lagLogged); _MESSAGE("BLOCK-LAG: blockStop reached the graph %u ms after the button release", (unsigned)(tl - g_blockUpTick)); g_blockUpTick = 0; }
 				}
+			}
+			// v0.48.5: State Behavior Framework (opcional) - nunca engole eventos SBF_* para nao interferir com outros mods
+			if(evn && evn->data && holder && _strnicmp(evn->data, "SBF_", 4) == 0)
+			{
+				if(InterlockedCompareExchange(&g_sbfDetected, 1, 0) == 0)
+					_MESSAGE("SBF: detected State Behavior Framework events (enhanced state tracking active)");
+				const char * sn = evn->data;
+				const UInt32 sid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+				const DWORD snow = GetTickCount();
+				if(_stricmp(sn, "SBF_PowerAttackStart") == 0 || _stricmp(sn, "SBF_DWPowerAttackStart") == 0 || _stricmp(sn, "SBF_DWH2HPowerAttackStart") == 0)
+				{
+					if(sid == 0x14) g_powerIntent = snow;
+					else if(sid != 0 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 1);
+				}
+				else if(_stricmp(sn, "SBF_NormalAttackStart") == 0 || _stricmp(sn, "SBF_DWAttackStart") == 0 || _stricmp(sn, "SBF_RHAttackLeftStart") == 0 || _stricmp(sn, "SBF_RHAttackRightStart") == 0 || _stricmp(sn, "SBF_RHAttackLeftDiagStart") == 0 || _stricmp(sn, "SBF_RHAttackRightDiagStart") == 0 || _stricmp(sn, "SBF_LHAttackLeftStart") == 0)
+				{
+					if(sid != 0 && sid != 0x14 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 0);
+				}
+				else if(_stricmp(sn, "SBF_BashStart") == 0 || _stricmp(sn, "SBF_BashPowerStart") == 0)
+				{
+					if(sid == 0x14 && ModOn()) BashCounterOpen(snow);
+					if(sid != 0 && sid != 0x14 && g_cfg.stamEnabled && g_cfg.npcSwingCharge && ModOn()) QueueNpcSwing(sid, 2);
+				}
+				else if(_stricmp(sn, "SBF_StaggerStop") == 0 || _stricmp(sn, "SBF_BleedOutStop") == 0)
+				{
+					const bool isStag = (_stricmp(sn, "SBF_StaggerStop") == 0);
+					if(sid == 0x14)
+					{
+						if(isStag && g_playerBrokenUntil && (LONG)(snow - g_playerBrokenUntil) < 0)
+							g_playerBrokenUntil = 0;
+					}
+					else if(sid != 0)
+					{
+						Lock();
+						StateMap::iterator ss = g_states.find(sid);
+						if(ss != g_states.end())
+						{
+							if(isStag) { ss->second.lockUntil = 0; ss->second.lockTier = 0; ss->second.staggerUntil = 0; }
+							else { ss->second.bleedUntil = 0; }
+						}
+						Unlock();
+					}
+				}
+				return false;
 			}
 			// golpe forte: os "attackPowerStart*" sao ENTRADAS do grafo (o Papyrus nao as ve); o gancho ve-as no jogador e nos NPC
 			if(evn && evn->data && (_strnicmp(evn->data, "attackPower", 11) == 0 || _strnicmp(evn->data, "bashPower", 9) == 0 || _strnicmp(evn->data, "paStart", 7) == 0 || _strnicmp(evn->data, "powerAttack", 11) == 0) && holder)
@@ -4932,19 +5550,29 @@ namespace
 				if(pid == 0x14) g_powerIntent = pnow;
 
 			}
-			// Only explicit bleedout/get-up end clears bleedUntil; random staggerStop/poise_stop/recoilStop must NOT cancel an active staggerlock.
+			// v0.48.4: gancho de FIM forcado da privacao de ataques (staggerStop/staggerExit/poise_stop/recoilStop/bleedoutStop/GetUpEnd)
 			if(!g_ownNotify && evn && evn->data && holder)
 			{
 				const char * ename = evn->data;
+				const bool isStagEnd = (_stricmp(ename, "staggerStop") == 0 || _stricmp(ename, "staggerExit") == 0 || _stricmp(ename, "poise_stop") == 0 || _stricmp(ename, "recoilStop") == 0 || _stricmp(ename, "recoilEnd") == 0);
 				const bool isBleedEnd = (_stricmp(ename, "bleedoutStop") == 0 || _stricmp(ename, "GetUpEnd") == 0 || _stricmp(ename, "GetUpExit") == 0);
-				if(isBleedEnd)
+				if(isStagEnd || isBleedEnd)
 				{
 					const UInt32 eid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
-					if(eid != 0 && eid != 0x14)
+					if(eid == 0x14)
+					{
+						if(isStagEnd && g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0)
+							g_playerBrokenUntil = 0;
+					}
+					else if(eid != 0)
 					{
 						Lock();
 						StateMap::iterator es = g_states.find(eid);
-						if(es != g_states.end()) es->second.bleedUntil = 0;
+						if(es != g_states.end())
+						{
+							if(isBleedEnd) { es->second.bleedUntil = 0; }
+							if(isStagEnd) { es->second.lockUntil = 0; es->second.lockTier = 0; es->second.staggerUntil = 0; }
+						}
 						Unlock();
 					}
 				}
@@ -4965,7 +5593,7 @@ namespace
 						{
 							const LONG remBleed = hs->second.bleedUntil ? (LONG)(hs->second.bleedUntil - hn) : 0;
 							const LONG remLock  = hs->second.lockUntil  ? (LONG)(hs->second.lockUntil  - hn) : 0;
-							held = (remBleed > 0 && remBleed <= 4500) || (hs->second.lockTier >= 3 && remLock > 0 && remLock <= 700);
+							held = (remBleed > 0) || (hs->second.lockTier >= 3 && remLock > 0);	// v0.49.3: todo o tempo da quebra (antes so os ultimos 700 ms)
 						}
 					}
 					Unlock();
@@ -4975,6 +5603,7 @@ namespace
 						if(g_cfg.diag && InterlockedIncrement(&heldLogged) <= 12) _MESSAGE("NPC held: swallowed '%s' on %08X", evn->data, hid);
 						return true;
 					}
+					PerilousOnNpcAttack(hid, (TESObjectREFR *)((UInt8 *)holder - 0x20), hn);
 				}
 			}
 			// v0.30.0: o custo de estamina do golpe do NPC vem do evento de animacao do proprio ataque (tipo exacto: normal / forte / bash), sem ler estados a cada 60 ms
@@ -5092,6 +5721,19 @@ namespace
 		const bool r = ((NotifyFnT)orig)(holder, evn);
 		NoteBleedResult(holder, evn, r);
 		NoteBlockResend(holder, evn);
+		// v0.49.3: o grafo aceitou (ou recusou) o bloqueio do jogador? (com magia na mao o blockStart e recusado)
+		if(evn && evn->data && !g_ownNotify && ModOn())
+		{
+			__try
+			{
+				if(*(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14)
+				{
+					if(_stricmp(evn->data, "blockStart") == 0) { g_blockStartRefused = r ? 0 : 1; if(r) { if(!g_gameBlockOk) DispelRecentHostile(GetTickCount()); g_gameBlockOk = 1; g_gameBlockTick = GetTickCount(); } else g_gameBlockOk = 0; }
+					else if(_stricmp(evn->data, "blockStop") == 0) g_gameBlockOk = 0;
+				}
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+		}
 		// v0.28.0/v0.47.0: ataques do jogador (Bash SEMPRE nativo com debounce; Bow draw/release para Charge Bow)
 		if(r && evn && evn->data && !g_ownNotify)
 		{
@@ -5282,6 +5924,31 @@ namespace
 		}
 		_MESSAGE("resist GMST: manage=%s (maxRes=%.0f maxArmor=%.0f shield=%.2f weapon=%.2f blockMax=%.2f)",
 			g_cfg.manageResist ? "ON" : "game", g_cfg.resMaxRes, g_cfg.resMaxArmor, sVal, wVal, bVal);
+	}
+
+	// v0.50.1: o script do Inpa (zzzSekiro_player_main) fixava estes Game Settings da IA de combate dos NPCs a cada carregamento; sem ele o jogo voltava aos valores
+	// de origem (NPCs a bloquear/bater com escudo/ataque forte de forma diferente). Agora a DLL aplica os mesmos valores, guarda os originais e repoe-os com o mod
+	// desligado ou com [CombatAI] Manage=0.
+	void ApplyCombatAIGMST()
+	{
+		if(!g_dataLoaded) return;
+		static const struct { const char * name; float v; } rows[10] = {
+			{ "fAIPowerAttackNPCChance", 25.0f }, { "fAIPowerAttackCreatureChance", 45.0f },
+			{ "fCombatOffensiveBashChanceMin", 0.0f }, { "fCombatOffensiveBashChanceMax", 0.005f },
+			{ "fCombatBashChanceMin", 0.0f }, { "fCombatBashChanceMax", 0.01f },
+			{ "fCombatAttackChanceBlockingMultMin", 0.35f }, { "fCombatAttackChanceBlockingMultMax", 1.0f },
+			{ "fCombatBlockAttackChanceMin", 0.15f }, { "fCombatBlockChanceMin", 0.6f } };
+		int n = 0;
+		for(int i = 0; i < 10; i++)
+		{
+			if(ModOn() && g_cfg.aiManage) { if(SetGMSTFloat(rows[i].name, rows[i].v)) n++; }
+			else
+			{
+				std::map<std::string, float>::iterator it = g_gmstOrig.find(rows[i].name);
+				if(it != g_gmstOrig.end()) WriteGMSTRaw(rows[i].name, it->second);
+			}
+		}
+		_MESSAGE("combat AI GMST: manage=%s (%d of 10 set)", (ModOn() && g_cfg.aiManage) ? "ON" : "game", n);
 	}
 
 	bool GetGMSTFloat(const char * name, float * out)
@@ -5526,30 +6193,6 @@ namespace
 	}
 	Actor * ActorFromFormId(UInt32 id);
 	// After a player parry: stamina may not exceed before + refund (+3% regen allowance). Logs before/peak/after to find stray refunds.
-	bool N_TryExhaust(StaticFunctionTag *);
-	void SendExhaustEvent();
-	void N_SelfPoise(StaticFunctionTag *, bool heavy);
-	void TickCounterWindow(DWORD now)
-	{
-		if(!g_counterPending || (LONG)(now - g_counterEnd) < 0) return;
-		if(InterlockedExchange(&g_counterPending, 0) == 0) return;
-		const float cost = g_counterCost;
-		const bool unpaid = (g_counterUnpaid != 0);
-		g_counterCost = 0.0f;
-		g_counterUnpaid = 0;
-		if(!(cost > 0.0f) || !ModOn()) return;
-		PlayerCharacter * pl = Engine::Player();
-		if(!pl) return;
-		RestoreAV((Actor *)pl, 26, -cost);
-		float cur = 1.0f, mx = 0.0f;
-		const bool gotAfter = ReadAV((Actor *)pl, 26, &cur, &mx);
-		if(g_cfg.diag) _MESSAGE("COUNTER [MISS]: expired, charged bash cost=%.1f stamina", cost);
-		if(gotAfter && cur <= 0.0f && !g_playerExhausted)
-		{
-			if(N_TryExhaust(NULL)) SendExhaustEvent();
-		}
-		if(g_playerExhausted && unpaid) N_SelfPoise(NULL, false);
-	}
 	void TickParryCap(DWORD now)
 	{
 		if(!g_parryCapUntil) return;
@@ -5641,12 +6284,66 @@ namespace
 		return 0;
 	}
 	// same table the Papyrus DoParryFX used: shield 811, fist 812, dagger 813, mace / 2h axe 814, other 815
-	void PlayBlockSound(bool parry, bool isPerfect)
+	static bool PlayWavRelative(const char * relPath)
+	{
+		if(!relPath || !relPath[0]) return false;
+		__try
+		{
+			char exePath[MAX_PATH] = {0};
+			GetModuleFileNameA(NULL, exePath, MAX_PATH);
+			char * slash = strrchr(exePath, '\\');
+			if(slash) *(slash + 1) = 0;
+			char wavPath[MAX_PATH] = {0};
+			_snprintf_s(wavPath, sizeof(wavPath), _TRUNCATE, "%s%s", exePath, relPath);
+			if(GetFileAttributesA(wavPath) == INVALID_FILE_ATTRIBUTES) return false;
+			return PlaySoundA(wavPath, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT) != FALSE;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	static const char * PickParryWav(int style, bool isShield, bool isBlunt, bool isPerfect)
+	{
+		static volatile LONG s_rr = 0;
+		const unsigned idx = (unsigned)InterlockedIncrement(&s_rr);
+		if(style == 0)
+		{
+			// Inpa Sekiro (ficheiros reais em Data\sound\fx\inpa_sekiro\)
+			if(isShield)
+			{
+				if(isPerfect) { static const char * a[] = { "Data\\sound\\fx\\inpa_sekiro\\Shd_PerfectParry1.wav", "Data\\sound\\fx\\inpa_sekiro\\Shd_PerfectParry2.wav" }; return a[idx % 2]; }
+				{ static const char * a[] = { "Data\\sound\\fx\\inpa_sekiro\\Shd_Parry1.wav", "Data\\sound\\fx\\inpa_sekiro\\Shd_Parry2.wav", "Data\\sound\\fx\\inpa_sekiro\\Shd_Parry3.wav" }; return a[idx % 3]; }
+			}
+			if(isBlunt)
+			{
+				if(isPerfect) { static const char * a[] = { "Data\\sound\\fx\\inpa_sekiro\\blunt_PerfectParry1.wav", "Data\\sound\\fx\\inpa_sekiro\\blunt_PerfectParry2.wav" }; return a[idx % 2]; }
+				{ static const char * a[] = { "Data\\sound\\fx\\inpa_sekiro\\blunt_Parry1.wav", "Data\\sound\\fx\\inpa_sekiro\\blunt_Parry2.wav", "Data\\sound\\fx\\inpa_sekiro\\blunt_Parry3.wav" }; return a[idx % 3]; }
+			}
+			if(isPerfect) { static const char * a[] = { "Data\\sound\\fx\\inpa_sekiro\\PerfectParry1.wav", "Data\\sound\\fx\\inpa_sekiro\\PerfectParry2.wav", "Data\\sound\\fx\\inpa_sekiro\\PerfectParry3.wav", "Data\\sound\\fx\\inpa_sekiro\\PerfectParry4.wav" }; return a[idx % 4]; }
+			{ static const char * a[] = { "Data\\sound\\fx\\inpa_sekiro\\Parry1.wav", "Data\\sound\\fx\\inpa_sekiro\\Parry2.wav", "Data\\sound\\fx\\inpa_sekiro\\Parry3.wav", "Data\\sound\\fx\\inpa_sekiro\\Parry4.wav" }; return a[idx % 4]; }
+		}
+		// ParryALL (padrao, ficheiros reais em Data\sound\fx\ParryAll\)
+		if(isPerfect) { static const char * a[] = { "Data\\sound\\fx\\ParryAll\\ParryPerfect1.wav", "Data\\sound\\fx\\ParryAll\\ParryPerfect2.wav" }; return a[idx % 2]; }
+		if(isShield) { static const char * a[] = { "Data\\sound\\fx\\ParryAll\\ParryNormalShield1.wav", "Data\\sound\\fx\\ParryAll\\ParryNormalShield2.wav", "Data\\sound\\fx\\ParryAll\\ParryNormalShield3.wav" }; return a[idx % 3]; }
+		{ static const char * a[] = { "Data\\sound\\fx\\ParryAll\\ParryNormal1.wav", "Data\\sound\\fx\\ParryAll\\parrynormal2.wav", "Data\\sound\\fx\\ParryAll\\parrynormal3.wav" }; return a[idx % 3]; }
+	}
+
+	void PlayBlockSound(bool parry, bool isPerfect, TESObjectREFR * at)
 	{
 		if(!g_cfg.nativeSound || (!parry && !g_cfg.blockSound)) return;
-		TESObjectREFR * pl = (TESObjectREFR *)Engine::Player();
+		TESObjectREFR * pl = at ? at : (TESObjectREFR *)Engine::Player();
 		if(!pl) return;
-		const UInt32 local = ParryCore::ResolveLocalSoundId(g_leftType, (int)g_plWeaponType, parry, parry && isPerfect);
+		const bool isShield = (!at && g_leftType == 10);
+		const int wt = at ? 1 : (int)g_plWeaponType;
+		const bool isBlunt = (!isShield && (wt == 4 || wt == 6)); // maca / martelo
+		const char * wav = PickParryWav(g_cfg.fxStyle, isShield, isBlunt, parry && isPerfect);
+		if(PlayWavRelative(wav))
+		{
+			static volatile LONG slw = 0;
+			if(g_cfg.diag && InterlockedIncrement(&slw) <= 60)
+				_MESSAGE("native wav (%s): %s -> played", g_cfg.fxStyle == 0 ? "InpaSekiro" : "ParryALL", wav);
+			return;
+		}
+		const UInt32 local = ParryCore::ResolveLocalSoundId(at ? 0 : g_leftType, wt, parry, parry && isPerfect);
 		const bool ok = PlaySoundAt(pl, EspSoundId(local));
 		static volatile LONG sl = 0;
 		if(g_cfg.diag && InterlockedIncrement(&sl) <= 60) {
@@ -5668,101 +6365,74 @@ namespace
 		if(g_cfg.diag && InterlockedIncrement(&rl) <= 80) _MESSAGE("BLOCK-REACT: '%s' on the player (%s): %s, graph returned %d", ev, why, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
 	}
-	// v0.48.12: FX de parry/deflect 100% nativo na DLL (padrao Inpa Sekiro: SHIELD / WEAPON / NPC R Hand [RHnd]).
-	// Enderecos verificados no SKSE 1.7.3 (GameReferences.cpp para TESV.exe 1.9.32.0):
-	//   PlaceAtMe_Native    = 0x0090D1D0
-	//   MoveRefrToPosition  = 0x0090C9F0
-	//   g_invalidRefHandle  = 0x01310630
-	static volatile LONG g_pendingParryFx = 0;	// 0=nenhum, 1=normal, 2=perfect, 3=block
-	static volatile DWORD g_lastFxQueueTick = 0;
-
-	void EmitParryFX(bool isParry, bool isPerfect)
+	static float ReadHeadingSafe(TESObjectREFR * r)
 	{
-		if(!g_cfg.parryFx) return;
-		const DWORD now = GetTickCount();
-		if(now - g_lastFxQueueTick < 80 && !(isParry && isPerfect)) return;
-		g_lastFxQueueTick = now;
-		const LONG kind = isParry ? (isPerfect ? 2 : 1) : 3;
-		const LONG prev = g_pendingParryFx;
-		// Nao rebaixa um parry perfeito pendente no mesmo frame para normal/block
-		if(prev == 2 && kind != 2) return;
-		InterlockedExchange(&g_pendingParryFx, kind);
+		float z = 0.0f;
+		__try { z = r->rot.z; } __except(EXCEPTION_EXECUTE_HANDLER) { z = 0.0f; }
+		return z;
 	}
-
-	static bool SpawnNativeParryFXAtPlayer(LONG kind)
+	// v0.49.3: posicao mundial de um no do esqueleto (SKSE 1.7.3: TESObjectREFR::GetNiRootNode + NiAVObject::GetObjectByName + m_worldTransform.pos; o mesmo caminho do NetImmerse.GetNodePosition do SKSE)
+	static bool ReadNodeWorldPosRaw(TESObjectREFR * r, const char ** namePtr, float * out)
 	{
-		typedef TESObjectREFR * (* NahPlaceAtMeFn)(VMClassRegistry *, UInt32, TESObjectREFR *, TESForm *, SInt32, bool, bool);
-		typedef void (* NahMoveRefrFn)(TESObjectREFR *, UInt32 *, void *, void *, NiPoint3 *, NiPoint3 *);
-		const NahPlaceAtMeFn fnPlace = (NahPlaceAtMeFn)0x0090D1D0;
-		const NahMoveRefrFn fnMove = (NahMoveRefrFn)0x0090C9F0;
-		const UInt32 localId = (kind == 2) ? 0x00F39874u : ((kind == 3) ? 0x00579A83u : 0x0014D503u);
-		const UInt32 formId = EspSoundId(localId);
-		if(!formId) return false;
 		__try
 		{
-			PlayerCharacter * pl = Engine::Player();
-			if(!pl) return false;
-			TESForm * expl = LookupFormByID(formId);
-			if(!expl) return false;
-			TESObjectREFR * plRef = (TESObjectREFR *)pl;
-			TESObjectREFR * spawned = fnPlace(nullptr, 0, plRef, expl, 1, false, false);
-			if(!spawned) return false;
-
-			// Prioridade exata do Inpa Sekiro Combat LE: SHIELD -> WEAPON -> NPC R Hand [RHnd]
-			const char * nodeStr = "NPC R Hand [RHnd]";
-			Actor * a = (Actor *)pl;
-			if(a->processManager)
+			const int maxRoot = (r && r->formID == 0x14) ? 2 : 1;
+			for(int first = 0; first < maxRoot; first++)
 			{
-				TESForm * lh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Left];
-				TESForm * rh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Right];
-				if(lh && lh->formType == kFormType_Armor)
-					nodeStr = "SHIELD";
-				else if(rh && rh->formType == kFormType_Weapon)
-				{
-					TESObjectWEAP * w = (TESObjectWEAP *)rh;
-					const UInt8 wt = w->gameData.type;
-					if(wt >= TESObjectWEAP::GameData::kType_OneHandSword && wt <= TESObjectWEAP::GameData::kType_TwoHandAxe)
-						nodeStr = "WEAPON";
-				}
+				NiNode * root = r->GetNiRootNode(first);
+				if(!root) continue;
+				NiAVObject * n = root->GetObjectByName(namePtr);
+				if(!n) continue;
+				out[0] = n->m_worldTransform.pos.x; out[1] = n->m_worldTransform.pos.y; out[2] = n->m_worldTransform.pos.z;
+				return true;
 			}
-
-			NiPoint3 pos = plRef->pos;
-			NiAVObject * root = (NiAVObject *)plRef->GetNiNode();
-			bool gotNode = false;
-			if(root)
-			{
-				const char * namePtr = nodeStr;
-				NiAVObject * av = root->GetObjectByName(&namePtr);
-				if(av)
-				{
-					pos = av->m_worldTransform.pos;
-					gotNode = true;
-				}
-			}
-
-			UInt32 nullHandle = *(UInt32 *)0x01310630;
-			void * ws = CALL_MEMBER_FN(spawned, GetWorldspace)();
-			fnMove(spawned, &nullHandle, spawned->parentCell, ws, &pos, &plRef->rot);
-			static volatile LONG fxLog = 0;
-			if(g_cfg.diag && InterlockedIncrement(&fxLog) <= 40)
-				_MESSAGE("NATIVE-FX: kind=%d form=%08X node='%s' found=%d pos=(%.1f,%.1f,%.1f)", (int)kind, (unsigned)formId, nodeStr, gotNode ? 1 : 0, pos.x, pos.y, pos.z);
-			return true;
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			static volatile LONG fxErr = 0;
-			if(InterlockedIncrement(&fxErr) <= 10)
-				_MESSAGE("NATIVE-FX: exception caught while spawning form=%08X", (unsigned)formId);
 			return false;
 		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 	}
-
-	void TickPendingParryFX(DWORD now)
+	static bool ReadNodeWorldPos(TESObjectREFR * r, const char * name, float * out)
 	{
-		(void)now;
-		const LONG kind = InterlockedExchange(&g_pendingParryFx, 0);
-		if(kind == 0) return;
-		SpawnNativeParryFXAtPlayer(kind);
+		BSFixedString fs(name);
+		return ReadNodeWorldPosRaw(r, &fs.data, out);
+	}
+	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at)
+	{
+		if(!g_messaging || !g_cfg.parryFx) return;
+		static DWORD s_lastFxTick = 0;
+		const DWORD now = GetTickCount();
+		if(now - s_lastFxTick < 100 && !(isParry && isPerfect)) return;
+		s_lastFxTick = now;
+		EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+		if(!d) return;
+		const char * tag = isParry ? (g_cfg.fxStyle == 0 ? (isPerfect ? "inpa_perfect" : "inpa_normal") : (isPerfect ? "perfect" : "normal")) : "block";
+		const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
+		// v0.49.3: as faiscas saem da posicao EXACTA do no da arma ("WEAPON") ou do escudo ("SHIELD") do jogador; se o no nao for lido, 60 unidades a frente a 105 de altura.
+		// Vai empacotada em numArg: dx+128 | (dy+128)<<8 | dz<<16 (inteiros exactos num float, relativos ao jogador). O Papyrus desempacota e poe la o efeito.
+		(void)explId;
+		float packed = 0.0f;
+		TESObjectREFR * fxp = at ? at : (TESObjectREFR *)Engine::Player();
+		if(fxp)
+		{
+			const float rz = ReadHeadingSafe(fxp);
+			int dx = (int)(60.0f * sinf(rz)), dy = (int)(60.0f * cosf(rz)), dz = 105;
+			float np[3] = { 0.0f, 0.0f, 0.0f };
+			const bool haveNode = ReadNodeWorldPos(fxp, (!at && g_leftType == 10) ? "SHIELD" : "WEAPON", np) || ReadNodeWorldPos(fxp, "NPC R Hand [RHnd]", np) || ReadNodeWorldPos(fxp, "NPC L Hand [LHnd]", np);
+			if(haveNode)
+			{
+				dx = (int)(np[0] - fxp->pos.x); dy = (int)(np[1] - fxp->pos.y); dz = (int)(np[2] - fxp->pos.z);
+			}
+			static volatile LONG fxl = 0;
+			if(g_cfg.diag && InterlockedIncrement(&fxl) <= 6) _MESSAGE("FX position: %s offset %d, %d, %d from the player", haveNode ? ((g_leftType == 10) ? "SHIELD node" : "WEAPON node") : "fallback (node not read)", dx, dy, dz);
+			if(dx < -127) dx = -127;
+			if(dx > 127) dx = 127;
+			if(dy < -127) dy = -127;
+			if(dy > 127) dy = 127;
+			if(dz < 1) dz = 1;
+			if(dz > 255) dz = 255;
+			packed = (float)((dx + 128) + ((dy + 128) << 8) + (dz << 16));
+		}
+		PoiseModEvent evn("NahIDWin_ParryFX", tag, packed, (TESForm *)fxp);
+		SafeSend(d, &evn);
 	}
 	void PlayerBlockReact(const char * why, bool isPerfect)
 	{
@@ -5919,7 +6589,11 @@ namespace
 		{
 			if(it->first == 0x14) continue;
 			PoiseState & st = it->second;
-			if(st.bleedUntil && st.recoverFor != st.bleedUntil && (LONG)(now - (st.bleedUntil + 1500)) >= 0) { st.recoverFor = st.bleedUntil; ids[n++] = it->first; }
+			if(st.bleedUntil)
+			{
+				if(st.recoverFor != st.bleedUntil) { st.recoverFor = st.bleedUntil; st.recN = 0; }
+				if(st.recN < 3 && (LONG)(now - (st.bleedUntil + 1500 + (DWORD)st.recN * 2500)) >= 0) { st.recN++; ids[n++] = it->first; }
+			}
 		}
 		Unlock();
 		for(int i = 0; i < n; i++)
@@ -5933,10 +6607,45 @@ namespace
 		}
 	}
 
+	// v0.50.0: marca de execucao feita pela DLL, sem feiticos: Variable09 (indice 76) = 1 enquanto o NPC esta em bleedout / postura quebrada.
+	// A condicao dos idles de killmove (GetActorValue 76 >= 1 no alvo) le este valor.
+	bool SetMarkAV(Actor * a, float v)
+	{
+		__try { a->actorValueOwner.SetBase(76, v); return true; }
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	void TickKillMark(DWORD now)
+	{
+		static DWORD last = 0;
+		if(now - last < 200) return;
+		last = now;
+		UInt32 ids[24]; bool want[24]; int n = 0;
+		Lock();
+		for(StateMap::iterator it = g_states.begin(); it != g_states.end() && n < 24; ++it)
+		{
+			if(it->first == 0x14) continue;
+			PoiseState & st = it->second;
+			const bool w = ((LONG)(st.bleedUntil - now) > 0 && st.bleedUntil) || (g_cfg.holdMarkExec && st.lockUntil && (LONG)(st.lockUntil - now) > 0);
+			if(w == st.markOn) continue;
+			st.markOn = w; ids[n] = it->first; want[n] = w; n++;
+		}
+		Unlock();
+		for(int i = 0; i < n; i++)
+		{
+			Actor * a = ActorFromFormId(ids[i]);
+			if(!a) continue;
+			if(want[i] && !ActorAliveSafe(a)) continue;
+			const bool okm = SetMarkAV(a, want[i] ? 1.0f : 0.0f);
+			static volatile LONG ml = 0;
+			if(InterlockedIncrement(&ml) <= 10) _MESSAGE("kill mark %s on %08X (%s)", want[i] ? "ON" : "off", ids[i], okm ? "ok" : "write failed");
+		}
+	}
+
 	// v0.30.0: interruptor unico. Quando o estado efectivo muda (menu, Inpa, save novo) a DLL liga ou desliga TUDO de uma vez, sem precisar de gravar e carregar.
 	volatile LONG g_modLast = -1;
 	void ModOffCleanup()
 	{
+		FlushNpcReact(GetTickCount(), true);
 		ClearStates("mod off");
 		Lock();
 		g_regenHold.clear(); g_mom.clear(); g_swingEvents.clear(); g_swingEvLast.clear(); g_npcAtkPrev.clear(); g_npcAtkEnd.clear(); g_lockJobs.clear();
@@ -5986,7 +6695,7 @@ namespace
 		_MESSAGE("MOD SWITCH: %s (everything is %s now)", cur ? "ON" : "OFF", cur ? "applied" : "restored and stopped");
 		if(cur)
 		{
-			ApplyHealthGMST(); ApplyResistGMST(); ApplyStaminaGMST();
+			ApplyHealthGMST(); ApplyResistGMST(); ApplyStaminaGMST(); ApplyCombatAIGMST();
 			g_regenResend = 1;
 		}
 		else ModOffCleanup();
@@ -6056,7 +6765,7 @@ namespace
 		{ g_bowDrawing = 0; g_bowChargeDmgMult = 1.0f; return; }
 		float bw = 0.0f; int bty = 0;
 		ReadPlayerHand(1, &bw, &bty);
-		const bool holdingM1 = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+		const bool holdingM1 = (g_m1DownTick != 0);	// v0.49.3: botao de ataque direito segundo o jogo (evento de input), nao o rato cru
 		if((bty != 7 && bty != 9) || !holdingM1)
 		{
 			if(g_bowChargeDmgMult > 1.01f && (bty == 7 || bty == 9))
@@ -6088,10 +6797,39 @@ namespace
 		}
 	}
 
+	// v0.49.3: ganchos de motor ([Engine] CostHook / RegenHook, desligados por omissao). Ligados, o motor usa os nossos valores directamente
+	// e a compensacao frame-a-frame (TickStaminaRegen) e a cobranca por evento (PlayerSwingCore) deixam de existir: um unico dono.
+	volatile LONG g_engCostOn = 0;
+	volatile LONG g_engRegenOn = 0;
 	// v0.47.4: controlo nativo de regeneracao de estamina frame-a-frame (sem depender de Papyrus)
 	float PlayerArmor();
+	// v0.49.3: factor da regeneracao de estamina do jogador (0 = parada). As mesmas regras da compensacao por imagem.
+	float PlayerRegenFactor(DWORD now, float cur, float mx, PlayerCharacter * p)
+	{
+		const bool movingFast = ((p->actorState.flags04 & 0x0100) != 0);
+		const bool paused = movingFast ||
+			(g_bowDrawing != 0 && g_m1DownTick != 0) ||
+			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
+			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
+		if(paused) return 0.0f;
+		int cls = ArmorClass(PlayerArmor(), true);
+		if(cls < 1) cls = 1;
+		if(cls > 3) cls = 3;
+		float mult = 1.0f;
+		if(g_cfg.classRegen && g_cfg.classRegenPenalty > 0.0f)
+		{
+			float am = 1.0f - g_cfg.classRegenPenalty * (float)(cls - 1);
+			if(am < 0.10f) am = 0.10f;
+			mult *= am;
+		}
+		if(g_cfg.lowStamZone > 0.0f && (cur / mx) < g_cfg.lowStamZone && g_cfg.lowStamRegen > 0.0f && g_cfg.lowStamRegen < 1.0f)
+			mult *= g_cfg.lowStamRegen;
+		mult *= g_blockHeld ? g_cfg.regenBlockMult : g_cfg.regenNeutralMult;
+		return mult;
+	}
 	void TickStaminaRegen(DWORD now)
 	{
+		if(g_engRegenOn) return;	// v0.49.3: o gancho do motor e o dono da regeneracao
 		if(!g_cfg.stamEnabled || !ModOn() || AnyMenuOpen()) return;
 		PlayerCharacter * p = Engine::Player();
 		if(!p || Engine::LifeState((Actor *)p) != 0) return;
@@ -6104,7 +6842,7 @@ namespace
 		const float gain = (lastStam >= 0.0f && cur > lastStam && dtMs > 0 && dtMs < 500) ? (cur - lastStam) : 0.0f;
 		const bool movingFast = ((p->actorState.flags04 & 0x0100) != 0);	// v0.48.3: sprinting only (0x100), allow regen while jogging in combat
 		const bool paused = movingFast ||
-			(g_bowDrawing != 0 && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
+			(g_bowDrawing != 0 && g_m1DownTick != 0) ||
 			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
 			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
 		float adj = 0.0f;
@@ -6183,27 +6921,24 @@ namespace
 		return false;
 	}
 
-	// Verifica estado real do jogador antes de abrir janela de bloqueio/parry.
-	static bool CanPlayerBlock()
+	bool CanPlayerBlock()
 	{
-		if(AnyMenuOpen()) return false;
+		if(g_playerStaggering != 0) return false;
 		__try
 		{
-			PlayerCharacter * p = Engine::Player();
-			if(!p) return false;
-			Actor * a = (Actor *)p;
-			if(Engine::LifeState(a) != 0 || !a->actorState.IsWeaponDrawn()) return false;
-			if(a->processManager)
+			PlayerCharacter * pl = Engine::Player();
+			if(!pl) return false;
+			Actor * act = (Actor *)pl;
+			if(Engine::LifeState(act) != 0) return false;
+			if(!act->actorState.IsWeaponDrawn()) return false;
+			TESForm * left = act->GetEquippedObject(true);
+			if(left)
 			{
-				TESForm * lh = a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Left];
-				if(lh)
+				if(left->formType == kFormType_Spell || left->formType == kFormType_ScrollItem) return false;
+				if(left->formType == kFormType_Weapon)
 				{
-					if(lh->formType == kFormType_Spell || lh->formType == kFormType_ScrollItem) return false;
-					if(lh->formType == kFormType_Weapon)
-					{
-						TESObjectWEAP * w = (TESObjectWEAP *)lh;
-						if(w->gameData.type == TESObjectWEAP::GameData::kType_Staff || w->gameData.type == TESObjectWEAP::GameData::kType_Staff2) return false;
-					}
+					TESObjectWEAP * w = (TESObjectWEAP *)left;
+					if(w->gameData.type == TESObjectWEAP::GameData::kType_Staff) return false;
 				}
 			}
 			return true;
@@ -6219,7 +6954,6 @@ namespace
 		if(InterlockedExchange(&g_blockHeld, 1) != 0) return;
 		g_blockUpTick = 0;
 		g_blockDownTick = now;	// novo clique = nova janela de parry
-		InterlockedExchange(&g_blockLagPending, 1);
 	}
 
 	void OnBlockUp()
@@ -6227,7 +6961,7 @@ namespace
 		const DWORD now = GetTickCount();
 		ParryCore::OnBlockReleased(0x14, now);
 		g_blockUpTick = now;
-		InterlockedExchange(&g_blockLagPending, 0);
+		g_gameBlockOk = 0;
 		InterlockedExchange(&g_blockHeld, 0);
 	}
 
@@ -6348,12 +7082,18 @@ namespace
 			const bool isBlockStop = control && strings && (*control == strings->blockStop);
 			const bool isLeftAttack = control && strings && (*control == strings->leftAttack);
 			const bool isLegacyBlockControl = id && strcmp(id, "Left Attack/Block") == 0;
+			// v0.49.3: botao de ataque direito (rato, comando ou remapeado): o jogo diz quando esta premido
+			if(id && strcmp(id, "Right Attack/Block") == 0)
+			{
+				if(down) g_m1DownTick = GetTickCount() | 1u;
+				else if(up) g_m1DownTick = 0;
+			}
 			if(isBlockStart || isBlockStop || isLeftAttack || isLegacyBlockControl)
 			{
 				if(g_cfg.diag && (down || up) && InterlockedIncrement(&g_blockInputLogCount) <= 40)
 					_MESSAGE("block input: control=%s value=%.1f held=%.3f device=%d down=%d up=%d", id ? id : "(null)", value, be->timer, (int)ev->deviceType, down ? 1 : 0, up ? 1 : 0);
-				if((isBlockStart || isLeftAttack || isLegacyBlockControl) && down) OnBlockDown();
-				else if((isBlockStop || isLeftAttack || isLegacyBlockControl) && up) OnBlockUp();
+				if((isBlockStart && down) || ((isLeftAttack || isLegacyBlockControl) && down)) OnBlockDown();
+				else if(isBlockStop || ((isLeftAttack || isLegacyBlockControl) && up)) OnBlockUp();
 			}
 			else if(down && g_cfg.execKey && g_cfg.execEnabled && id && strcmp(id, "Activate") == 0 && !AnyMenuOpen())
 			{
@@ -6549,12 +7289,23 @@ namespace
 		{
 			if(now - g_lastBashChargeTick < 250) return;
 			g_lastBashChargeTick = now;
+			BashCounterOpen(now);
 			int tl; ReadPlayerHand(0, &w, &tl);
 			if(w <= 0.0f) w = wR;
 			ty = tyR;
 		}
 		else if(left) ReadPlayerHand(0, &w, &ty);
 		else { w = wR; ty = tyR; }
+		if(g_engCostOn)
+		{
+			// v0.49.3 (CostHook): o motor ja cobrou o golpe com os nossos valores; aqui so se verifica a exaustao
+			float c1 = 1.0f, m1 = 0.0f;
+			if(ReadAV((Actor *)pl, 26, &c1, &m1) && c1 <= 0.0f && !g_playerExhausted)
+			{
+				if(N_TryExhaust(NULL)) SendExhaustEvent();
+			}
+			return;
+		}
 		static DWORD lastTick = 0;
 		static float lastPaid = 0.0f;
 		if(mode == 1) g_powerIntent = 0;
@@ -6568,27 +7319,12 @@ namespace
 		if(InterlockedIncrement(&seen) == 1) _MESSAGE("native swing: first player swing charged by the DLL (event %s)", ev);
 		else if(g_cfg.diag && seen < 60) _MESSAGE("native swing: %s hand %d weight %.1f type %d mode %d -> %.1f", ev, left ? 0 : 1, w, ty, (int)effMode, cost);
 		bool unpaid = false;	// v0.29.1: o golpe so custa poise se a estamina nao chegava para o pagar
-		if(cost > 0.0f && effMode == 2)
-		{
-			// Counter (bash parry): defer bash stamina cost until counter window expires (zero cost if counter lands).
-			// Bash animation startup + HitEvent dispatch lags behind instant block-parry, so add 150 ms (floor 350 ms).
-			DWORD cWin = (DWORD)(g_cfg.parryPerfectMs > 0 ? g_cfg.parryPerfectMs : 200) + 150;
-			if(cWin < 350) cWin = 350;
-			if(cWin > 600) cWin = 600;
-			float c0 = 1.0f, m0 = 0.0f;
-			if(ReadAV((Actor *)pl, 26, &c0, &m0) && c0 < cost) g_counterUnpaid = 1;
-			else g_counterUnpaid = 0;
-			g_counterCost = cost;
-			g_counterEnd = now + cWin;
-			InterlockedExchange(&g_counterPending, 1);
-			if(g_cfg.diag) _MESSAGE("COUNTER [ARMED]: window=%u ms deferred bash cost=%.1f", (unsigned)cWin, cost);
-			return;
-		}
 		if(cost > 0.0f)
 		{
 			float c0 = 1.0f, m0 = 0.0f;
 			if(ReadAV((Actor *)pl, 26, &c0, &m0) && c0 < cost) unpaid = true;
 			RestoreAV((Actor *)pl, 26, -cost);
+			if(mode == 2) g_bashPaid = cost;
 			float cur = 1.0f, mx = 0.0f;
 			const bool gotAfter = ReadAV((Actor *)pl, 26, &cur, &mx);
 			static volatile LONG avLogged = 0;
@@ -6600,6 +7336,110 @@ namespace
 			}
 		}
 		if(g_playerExhausted && unpaid) N_SelfPoise(NULL, effMode == 1);
+	}
+
+	// ---- v0.49.3: ganchos de motor, verificados por desmontagem do TESV.exe 1.9.32.0 (os bytes sao conferidos antes de aplicar; se nao baterem nada e tocado) ----
+	// Custo do golpe: 0x0059A540 float __cdecl (ActorValueOwner * = actor + 0x60, BGSAttackData *). O proprio motor classifica o golpe
+	// em attackData+0x18: bit 1 = bash, bit 2 = golpe forte; golpe leve devolve 0 no jogo base. Chamadas: 0x006E75B8 (cobra) e 0x006F1598 (verifica se ha estamina).
+	// Regeneracao: 0x006DF560 float __thiscall (Actor *, int indiceAV). Unica chamada da regeneracao por imagem: 0x006E08E9 (taxa x tempo -> restaura).
+	typedef float (__cdecl * EngAttackCostFn)(void *, void *);
+	typedef float (__thiscall * EngRegenRateFn)(void *, int);
+	static EngAttackCostFn g_engOrigCost = (EngAttackCostFn)0x0059A540;
+	static EngRegenRateFn g_engOrigRegen = (EngRegenRateFn)0x006DF560;
+
+	static float __cdecl HookEngineAttackCost(void * avOwner, void * attackData)
+	{
+		float out = g_engOrigCost(avOwner, attackData);
+		if(!g_engCostOn || !avOwner || !attackData) return out;
+		__try
+		{
+			Actor * a = (Actor *)((UInt8 *)avOwner - 0x60);
+			if(a && a->formID == 0x14 && ModOn() && g_cfg.stamEnabled)
+			{
+				const UInt32 fl = *(UInt32 *)((UInt8 *)attackData + 0x18);
+				const int mode = (fl & 2u) ? 2 : ((fl & 4u) ? 1 : 0);
+				float w = 0.0f, wR = 0.0f; int ty = 0, tyR = 0;
+				ReadPlayerHand(1, &wR, &tyR);
+				w = wR; ty = tyR;
+				if(mode == 2) { int tl = 0; ReadPlayerHand(0, &w, &tl); if(w <= 0.0f) w = wR; }
+				SInt32 effMode = mode;
+				const float c = CalcSwingCost(mode, ty, w, &effMode);
+				out = (c > 0.0f) ? c : 0.0f;
+				if(mode == 2) g_bashPaid = out;
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
+		return out;
+	}
+
+	static float __fastcall HookEngineRegenRate(void * actor, void * edx, int av)
+	{
+		(void)edx;
+		float r = g_engOrigRegen(actor, av);
+		if(!g_engRegenOn || av != 26 || !actor) return r;
+		__try
+		{
+			if(((Actor *)actor)->formID == 0x14 && ModOn() && g_cfg.stamEnabled && !AnyMenuOpen())
+			{
+				float cur = 0.0f, mx = 0.0f;
+				if(ReadAV((Actor *)actor, 26, &cur, &mx) && mx > 0.0f) r *= PlayerRegenFactor(GetTickCount(), cur, mx, (PlayerCharacter *)actor);
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
+		return r;
+	}
+
+	static bool PatchEngineCall(uintptr_t site, uintptr_t expectTarget, void * hook, const char * what)
+	{
+		bool ok = false;
+		__try
+		{
+			UInt8 * p = (UInt8 *)site;
+			if(p[0] != 0xE8)
+			{
+				_MESSAGE("engine hook '%s': byte at %08X is %02X, not a call - left untouched", what, (unsigned)site, (unsigned)p[0]);
+			}
+			else
+			{
+				const int rel = *(int *)(p + 1);
+				if((uintptr_t)((intptr_t)site + 5 + rel) != expectTarget)
+				{
+					_MESSAGE("engine hook '%s': call at %08X goes to %08X, expected %08X - left untouched", what, (unsigned)site, (unsigned)((intptr_t)site + 5 + rel), (unsigned)expectTarget);
+				}
+				else
+				{
+					DWORD oldP = 0;
+					if(VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldP))
+					{
+						*(int *)(p + 1) = (int)((intptr_t)hook - ((intptr_t)site + 5));
+						VirtualProtect(p, 5, oldP, &oldP);
+						FlushInstructionCache(GetCurrentProcess(), p, 5);
+						ok = true;
+					}
+				}
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("engine hook '%s': exception while patching (caught)", what); }
+		return ok;
+	}
+
+	void InstallEngineHooks()
+	{
+		static volatile LONG done = 0;
+		if(InterlockedCompareExchange(&done, 1, 0) != 0) return;
+		if(g_cfg.engCostHook)
+		{
+			int n = 0;
+			if(PatchEngineCall(0x006E75B8, 0x0059A540, (void *)&HookEngineAttackCost, "attack cost (charge)")) n++;
+			if(PatchEngineCall(0x006F1598, 0x0059A540, (void *)&HookEngineAttackCost, "attack cost (check)")) n++;
+			if(n == 2) { g_engCostOn = 1; _MESSAGE("engine hook: attack stamina cost ON (the engine charges the DLL cost)"); }
+			else _MESSAGE("engine hook: attack stamina cost OFF (%d of 2 call sites patched; the event-based charge stays)", n);
+		}
+		if(g_cfg.engRegenHook)
+		{
+			if(PatchEngineCall(0x006E08E9, 0x006DF560, (void *)&HookEngineRegenRate, "stamina regen rate")) { g_engRegenOn = 1; _MESSAGE("engine hook: stamina regen rate ON (single owner, per-frame compensation off)"); }
+			else _MESSAGE("engine hook: stamina regen rate OFF (the per-frame compensation stays)");
+		}
 	}
 
 	// Custo de estamina de um golpe do jogador. mode: 0 balanco normal, 1 golpe forte, 2 golpe de escudo.
@@ -7111,11 +7951,10 @@ namespace
 			TickNpcSwingEvents(now);
 			TickRegenHold(now);
 			TickRecover(now);
-			TickCounterWindow(now);
+			TickKillMark(now);
+			TickNpcReact(now);
 			TickParryCap(now);
 			TickBlockReact(now);
-			TickPendingParryFX(now);
-			if((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) { if(!g_m1DownTick) g_m1DownTick = now; } else { g_m1DownTick = 0; }
 			TickPerilous(now);
 			static bool s_presentTried = false;
 			if(!s_presentTried && g_cfg.kochoHudEnabled)
@@ -7291,6 +8130,7 @@ namespace
 				InstallHitHook();
 				InstallProjectileHook();
 				InstallPlayerAddTargetHook();
+				InstallEngineHooks();
 				InstallPlayerAnimGraphHook();
 				InstallFrameHook();
 				InstallAttackInputHook();
@@ -7346,10 +8186,7 @@ static void KhaosOnRecoverGame()
 	g_states.clear();
 	g_exhaustBlockUntil = 0;
 	g_deflectOn = 0;
-	g_counterPending = 0;
-	g_counterCost = 0.0f;
-	g_counterUnpaid = 0;
-	g_blockHeld = 0;
+	g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 	g_bowDrawing = 0;
 	g_bowChargeDmgMult = 1.0f;
 	g_bowShotMult = 1.0f;
@@ -7432,8 +8269,16 @@ static void KhaosOnResetDefaults()
 	KhaosHost::WriteIniI("Magic", "DeflectRecast", 1);
 	KhaosHost::WriteIniI("Magic", "DeflectReflectPct", 50);
 	KhaosHost::WriteIniI("Parry", "WindowMs", 1200);
-	KhaosHost::WriteIniI("Parry", "PerfectWindowMs", 200);
-	KhaosHost::WriteIniI("Parry", "AttackerStagger", 1);
+	KhaosHost::WriteIniI("Parry", "PerfectWindowMs", 150);
+	KhaosHost::WriteIniI("Parry", "AttackerStagger", 0);
+	KhaosHost::WriteIniI("Parry", "BashCounter", 1);
+	KhaosHost::WriteIniI("Parry", "BashCounterWindowMs", 350);
+	KhaosHost::WriteIniI("NpcParry", "Enabled", 1);
+	KhaosHost::WriteIniI("NpcParry", "ChancePercent", 30);
+	KhaosHost::WriteIniI("NpcParry", "PerfectWindowMs", 100);
+	KhaosHost::WriteIniI("NpcParry", "NormalWindowMs", 400);
+	KhaosHost::WriteIniI("NpcParry", "ReactiveBlock", 1);
+	KhaosHost::WriteIniI("NpcParry", "ReactiveChancePercent", 35);
 	KhaosHost::WriteIniI("Parry", "BlockReactEvents", 1);
 	KhaosHost::WriteIniI("Difficulty", "Profile", 1);
 	KhaosHost::WriteIniI("Difficulty", "ManagePlayerDamage", 0);
