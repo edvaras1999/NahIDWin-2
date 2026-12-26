@@ -338,7 +338,7 @@ namespace
 		int		manageResist;
 		int		aiManage;
 		float	kokusenCritMult, kokusenLethalHpFrac;
-		int		perilEnabled, perilChance, perilBossChance, perilWindowMs;
+		int		perilEnabled, perilChance, perilBossChance, perilWindowMs, perilGlobalCdMs;
 		float	perilCooldown, perilDmgMult, perilBossDmgMult, perilPoiseMult, perilBossPoiseMult, perilPostureMult, perilBossPostureMult;
 		int		perilGuardBreak;
 		float	perilParryPosture, perilRange;
@@ -880,7 +880,8 @@ namespace
 		c.perilPostureMult	= IniF("Perilous", "PostureMult", 1.5f);
 		c.perilBossPostureMult	= IniF("Perilous", "BossPostureMult", 2.0f);
 		c.perilParryPosture = IniF("Perilous", "ParryPosture", 0.5f);
-		c.perilRange	= IniF("Perilous", "Range", 700.0f);
+		c.perilRange	= IniF("Perilous", "Range", 300.0f);
+		c.perilGlobalCdMs	= IniI("Perilous", "GlobalCooldownMs", 6000);
 		c.perilSound	= IniI("Perilous", "SoundEnabled", 1);
 		c.perilSlowMo	= IniI("Perilous", "SlowMoEnabled", 1);
 		c.perilSlowMoMult	= IniF("Perilous", "SlowMoMult", 0.35f);
@@ -1055,9 +1056,10 @@ namespace
 	volatile DWORD	g_parryUntil = 0;		// janela do parry: o jogador carregou no bloqueio ha pouco
 	volatile DWORD	g_parryReadyAt = 0;		// ate quando a janela esta em recarga
 	volatile LONG	g_parryHitDone = 0;		// o parry desta janela ja foi confirmado
-	struct PerilSlot { int prev; DWORD ready; DWORD until; DWORD startAt; bool isBoss; };
+	struct PerilSlot { int prev; DWORD ready; DWORD until; DWORD startAt; DWORD powerTick; bool isBoss; };
 	std::map<UInt32, PerilSlot> g_peril;
 	DWORD g_perilTick = 0;
+	DWORD g_perilGlobalReady = 0;
 	DWORD g_perilSlowUntil = 0;
 	volatile DWORD g_dodgeUntil = 0;
 	volatile DWORD g_dodgeCdUntil = 0;
@@ -1335,6 +1337,7 @@ namespace
 		if(_strnicmp(name, "StepDodge", 9) == 0) return true;
 		if(_strnicmp(name, "SBF_Dodge", 9) == 0) return true;
 		if(_strnicmp(name, "SBF_Roll", 8) == 0) return true;
+		if(_stricmp(name, "RollTrigger") == 0 || _stricmp(name, "SidestepTrigger") == 0) return true; // The Ultimate Dodge Mod (TUDM)
 		if(_stricmp(name, "DodgeStart") == 0 || _stricmp(name, "SneakSprintRoll") == 0) return true;
 		if(_strnicmp(name, "Dodge", 5) == 0 && _stricmp(name, "DodgeStop") != 0 && _stricmp(name, "DodgeEnd") != 0) return true;
 		return false;
@@ -3002,7 +3005,7 @@ namespace
 		g_parryHitDone = 0;
 		g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_perilSlowUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -3786,6 +3789,7 @@ namespace
 			if(outIsBoss) *outIsBoss = (st.boss || st.mass >= g_cfg.giantMass);
 			const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
 			if(dx * dx + dy * dy > g_cfg.perilRange * g_cfg.perilRange) return -1;
+			if(!InFront(a, (Actor *)pc)) return -1;
 			return (int)((a->actorState.flags08 >> 28) & 0xF);
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { return -1; }
@@ -3846,17 +3850,19 @@ namespace
 			Lock();
 			{
 				PerilSlot & sl = g_peril[ids[i]];
-				const bool attacking = (as == 1 || as == 2);
-				if(attacking && sl.prev == 0 && now >= sl.ready && chance > 0 && (rand() % 100) < chance)
+				const bool isPower = (sl.powerTick != 0 && (DWORD)(now - sl.powerTick) < 1200);
+				const bool attacking = isPower && (as == 1 || as == 2);
+				if(attacking && sl.prev == 0 && now >= sl.ready && now >= g_perilGlobalReady && chance > 0 && (rand() % 100) < chance)
 				{
 					sl.startAt = now;
 					sl.until = now + (DWORD)g_cfg.perilWindowMs;
 					sl.ready = now + (DWORD)(g_cfg.perilCooldown * 1000.0f);
+					g_perilGlobalReady = now + (DWORD)(g_cfg.perilGlobalCdMs > 0 ? g_cfg.perilGlobalCdMs : 0);
 					sl.isBoss = isBoss;
 					start = true;
 				}
-				sl.prev = (as == 0) ? 0 : (attacking ? 1 : sl.prev);
-				if(as == 0 || as >= 3) sl.prev = 0;
+				if(as == 0 && !isPower) sl.prev = 0;
+				else if(attacking) sl.prev = 1;
 				if(g_peril.size() > 400) g_peril.clear();
 			}
 			Unlock();
@@ -5726,7 +5732,15 @@ namespace
 		{
 			__try
 			{
-				if(*(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14)
+				const UInt32 _hid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
+				if(_hid != 0x14 && _hid != 0 && _strnicmp(evn->data, "attackPowerStart", 16) == 0)
+				{
+					const DWORD _now = GetTickCount();
+					Lock();
+					g_peril[_hid].powerTick = _now;
+					Unlock();
+				}
+				if(_hid == 0x14)
 				{
 					if(_stricmp(evn->data, "blockStart") == 0) { g_blockStartRefused = r ? 0 : 1; if(r) { if(!g_gameBlockOk) DispelRecentHostile(GetTickCount()); g_gameBlockOk = 1; g_gameBlockTick = GetTickCount(); } else g_gameBlockOk = 0; }
 					else if(_stricmp(evn->data, "blockStop") == 0) g_gameBlockOk = 0;
@@ -6625,7 +6639,7 @@ namespace
 		{
 			if(it->first == 0x14) continue;
 			PoiseState & st = it->second;
-			const bool w = ((LONG)(st.bleedUntil - now) > 0 && st.bleedUntil) || (g_cfg.holdMarkExec && st.lockUntil && (LONG)(st.lockUntil - now) > 0);
+			const bool w = (g_cfg.execStyle != 0) && (((LONG)(st.bleedUntil - now) > 0 && st.bleedUntil) || (g_cfg.holdMarkExec && st.lockUntil && (LONG)(st.lockUntil - now) > 0));
 			if(w == st.markOn) continue;
 			st.markOn = w; ids[n] = it->first; want[n] = w; n++;
 		}
