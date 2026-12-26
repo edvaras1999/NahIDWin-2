@@ -1332,45 +1332,7 @@ namespace
 	// o motor deixava ~1 de dano mesmo com o parry). Mesma condicao que o gancho de dano: janela do parry + atacante a frente.
 	void TriggerSlowMo(float mult, DWORD ms, const char * tag, DWORD now);
 	void KochoSetAlert(const char * msg, bool neg, DWORD now);
-	static bool AnyNearbyAttackingHostile(DWORD now, UInt32 * outId, bool * outPeril)
-	{
-		PlayerCharacter * pc = Engine::Player();
-		if(!pc) return false;
-		UInt32 ids[64]; int n = 0;
-		Lock();
-		for(std::map<UInt32, PerilSlot>::iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
-		{
-			if(now < pit->second.until)
-			{
-				if(outId) *outId = pit->first;
-				if(outPeril) *outPeril = true;
-				Unlock();
-				return true;
-			}
-		}
-		for(std::set<UInt32>::iterator it = g_combatants.begin(); it != g_combatants.end() && n < 64; ++it) ids[n++] = *it;
-		Unlock();
-		__try
-		{
-			for(int i = 0; i < n; i++)
-			{
-				if(ids[i] == 0x14) continue;
-				Actor * a = ActorFromFormId(ids[i]);
-				if(!a || (a->flags1 & Actor::kFlags_IsPlayerTeammate) || Engine::LifeState(a) != 0) continue;
-				const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
-				if(dx * dx + dy * dy > 320.0f * 320.0f) continue;
-				const int as = (int)((a->actorState.flags08 >> 28) & 0xF);
-				if((as == 1 || as == 2) && InFront(a, (Actor *)pc))
-				{
-					if(outId) *outId = ids[i];
-					if(outPeril) *outPeril = false;
-					return true;
-				}
-			}
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
-		return false;
-	}
+	static bool AnyNearbyAttackingHostile(DWORD now, UInt32 * outId, bool * outPeril);
 	static void OnPlayerDodgeTrigger(const char * src, DWORD now)
 	{
 		if(!g_cfg.dodgeSlowMo) return;
@@ -2941,6 +2903,45 @@ namespace
 
 	// Atores em combate que o ciclo vigia (ataque perigoso, estado de ataque).
 	std::set<UInt32> g_combatants;
+	static bool AnyNearbyAttackingHostile(DWORD now, UInt32 * outId, bool * outPeril)
+	{
+		PlayerCharacter * pc = Engine::Player();
+		if(!pc) return false;
+		UInt32 ids[64]; int n = 0;
+		Lock();
+		for(std::map<UInt32, PerilSlot>::iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
+		{
+			if(now < pit->second.until)
+			{
+				if(outId) *outId = pit->first;
+				if(outPeril) *outPeril = true;
+				Unlock();
+				return true;
+			}
+		}
+		for(std::set<UInt32>::iterator it = g_combatants.begin(); it != g_combatants.end() && n < 64; ++it) ids[n++] = *it;
+		Unlock();
+		__try
+		{
+			for(int i = 0; i < n; i++)
+			{
+				if(ids[i] == 0x14) continue;
+				Actor * a = ActorFromFormId(ids[i]);
+				if(!a || (a->flags1 & Actor::kFlags_IsPlayerTeammate) || Engine::LifeState(a) != 0) continue;
+				const float dx = a->pos.x - pc->pos.x, dy = a->pos.y - pc->pos.y;
+				if(dx * dx + dy * dy > 320.0f * 320.0f) continue;
+				const int as = (int)((a->actorState.flags08 >> 28) & 0xF);
+				if((as == 1 || as == 2) && InFront(a, (Actor *)pc))
+				{
+					if(outId) *outId = ids[i];
+					if(outPeril) *outPeril = false;
+					return true;
+				}
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		return false;
+	}
 
 	void NoteCombatant(TESObjectREFR * ref, UInt32 id)
 	{
