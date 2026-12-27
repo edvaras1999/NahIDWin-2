@@ -1335,6 +1335,7 @@ namespace
 	void TriggerSlowMo(float mult, DWORD ms, const char * tag, DWORD now);
 	void KochoSetAlert(const char * msg, bool neg, DWORD now);
 	static bool AnyNearbyAttackingHostile(DWORD now, UInt32 * outId, bool * outPeril);
+	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx);
 	static void OnPlayerDodgeTrigger(const char * src, DWORD now)
 	{
 		if(!g_cfg.dodgeSlowMo) return;
