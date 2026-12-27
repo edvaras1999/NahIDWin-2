@@ -55,6 +55,8 @@
 #pragma comment(lib, "winmm.lib")
 #include "ParryCore.h"
 #include "KhaosHost.h"
+#include "KhaosIntegrator.h"
+#include "KhaosSettingsV1.h"
 
 #include <shlobj.h>
 #include <ctype.h>
@@ -8458,6 +8460,7 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 	KhaosHost::SetIniPath(g_iniPath);
 	KhaosHost::SetCallbacks(&KhaosOnConfigChanged, &KhaosOnRecoverGame, &KhaosOnApplyProfile, &KhaosOnResetDefaults, [](const char * m) { _MESSAGE("%s", m); });
 	LoadConfig();
+	KhaosSettingsV1::SyncFromIni();
 	g_messaging = (SKSEMessagingInterface *)skse->QueryInterface(kInterface_Messaging);
 	if(!g_messaging || !g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage))
 	{
@@ -8505,3 +8508,6 @@ void KHAOS_RenderFrame(void * hwnd, void * device, int width, int height)
 bool KHAOS_ProcessWndProc(void * hwnd, unsigned int msg, uintptr_t wParam, intptr_t lParam) { return KhaosHost::ProcessWndProc(hwnd, msg, wParam, lParam); }
 
 };
+
+KHAOS_REGISTER_SETTINGS(KhaosSettingsV1::g_page)
+
