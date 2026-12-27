@@ -1157,6 +1157,8 @@ namespace
 	volatile DWORD	g_deflectStart = 0;
 	volatile UInt32	g_parryAtkId = 0;		// anti-duplicacao: um ataque conta um parry so
 	volatile DWORD	g_parryAtkTick = 0;
+	float			g_parryPreStam = -1.0f;
+	float			g_parryPreMax = 0.0f;
 	struct MagicAtk { UInt32 id; DWORD tick; };
 	MagicAtk		g_magicAtk[4];			// atacantes de magia recentes do jogador
 	struct DotEntry { UInt32 key; DWORD tick; };
@@ -1398,6 +1400,11 @@ namespace
 		if(g_cfg.parrySlowMo && g_cfg.parrySlowMoMs > 0 && g_cfg.parrySlowMoMult < 0.99f)
 			TriggerSlowMo(g_cfg.parrySlowMoMult, (DWORD)g_cfg.parrySlowMoMs, "PARRY", now);
 		float b = 0.0f, a = 0.0f;
+		{
+			float pc = 0.0f, pm = 0.0f;
+			if(ReadAV(pl, 26, &pc, &pm) && pm > 0.0f) { g_parryPreStam = pc; g_parryPreMax = pm; }
+			else { g_parryPreStam = -1.0f; g_parryPreMax = 0.0f; }
+		}
 		if(ScaleHitDamage(hit, 0.0f, &b, &a))
 		{
 			static volatile LONG logged = 0;
@@ -4611,14 +4618,25 @@ namespace
 			else _MESSAGE("PARRY: %08X parried %08X", h.victim.id, h.attackerId);
 			// v0.49.3: sem evento Papyrus (tipo 6): as faiscas e o som saem da DLL (EmitParryFX), uma so vez, no ponto de contacto
 			{
-				// Duas janelas limpas (sem devolucao posterior nem teto artificial):
+				// Duas janelas limpas:
 				// - Parry Perfeito: custo nulo + bonus de estamina (DefenderStaminaRecoverFraction)
 				// - Parry Normal: custo nulo apenas (BlockStamina ja foi saltado)
-				if(parryPerfect && g_cfg.parryDefStaminaRecover > 0.0f)
+				float sc = 0.0f, sm = 0.0f;
+				const bool haveAV = ReadAV((Actor *)h.victimRef, 26, &sc, &sm) && sm > 0.0f;
+				const float pre = (h.victim.isPlayer && g_parryPreStam >= 0.0f) ? g_parryPreStam : sc;
+				float bonus = 0.0f;
+				if(haveAV && parryPerfect && g_cfg.parryDefStaminaRecover > 0.0f)
 				{
-					float c = 0.0f, m = 0.0f;
-					if(ReadAV((Actor *)h.victimRef, 26, &c, &m) && m > 0.0f)
-						RestoreAV((Actor *)h.victimRef, 26, m * g_cfg.parryDefStaminaRecover);
+					bonus = sm * g_cfg.parryDefStaminaRecover;
+					RestoreAV((Actor *)h.victimRef, 26, bonus);
+				}
+				if(h.victim.isPlayer && haveAV)
+				{
+					static volatile LONG psLog = 0;
+					if(InterlockedIncrement(&psLog) <= 40)
+						_MESSAGE("PARRY STAMINA [%s]: pre=%.1f hit=%.1f bonus=%.1f after=%.1f max=%.1f",
+							parryPerfect ? "PERFECT" : "NORMAL", pre, sc, bonus, sc + bonus > sm ? sm : sc + bonus, sm);
+					g_parryPreStam = -1.0f;
 				}
 			}
 			if(bashCounter)
@@ -6068,11 +6086,16 @@ namespace
 		static bool have[10] = { false, false, false, false, false, false, false, false, false, false };
 		const bool on = ModOn() && g_cfg.stamEnabled;
 		const float want[10] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, g_cfg.stCombatGmst, g_cfg.stDelayMax, g_cfg.stDamagedDelay };
+		static bool missLogged[10] = { false };
 		for(int i = 0; i < 10; i++)
 		{
 			float cur = 0.0f;
-			if(!GetGMSTFloat(names[i], &cur)) continue;
-			if(!have[i]) { orig[i] = cur; have[i] = true; }
+			if(!GetGMSTFloat(names[i], &cur))
+			{
+				if(!missLogged[i]) { missLogged[i] = true; _MESSAGE("stamina GMST missing: %s", names[i]); }
+				continue;
+			}
+			if(!have[i]) { orig[i] = cur; have[i] = true; if(i == 5 || i == 6) _MESSAGE("stamina: %s initial=%.3f", names[i], cur); }
 			const bool managed = on && (i < 7 ? g_cfg.stZeroCosts != 0 : (g_cfg.stOwnRegen != 0 && CombatOpen()));
 			const float target = managed ? want[i] : orig[i];
 			if(fabsf(cur - target) > 0.0001f && SetGMSTFloat(names[i], target))
@@ -6726,6 +6749,15 @@ namespace
 			if(!a) continue;
 			if(want[i] && !ActorAliveSafe(a)) continue;
 			const bool okm = SetMarkAV(a, want[i] ? 1.0f : 0.0f);
+			if(g_messaging)
+			{
+				EventDispatcher<PoiseModEvent> * dk = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
+				if(dk)
+				{
+					PoiseModEvent evk("NahIDWin_KillMark", "", want[i] ? 1.0f : 0.0f, (TESForm *)a);
+					dk->SendEvent(&evk);
+				}
+			}
 			static volatile LONG ml = 0;
 			if(InterlockedIncrement(&ml) <= 10) _MESSAGE("kill mark %s on %08X (%s)", want[i] ? "ON" : "off", ids[i], okm ? "ok" : "write failed");
 		}
@@ -7189,14 +7221,24 @@ namespace
 			{
 				TryExecuteKey();
 			}
-			if(down && !AnyMenuOpen())
+			if(down && KhaosHost::BindDodgeFlag() && (GetTickCount() - KhaosHost::BindDodgeArmedTick() >= 250))
 			{
 				if(InterlockedCompareExchange(&KhaosHost::BindDodgeFlag(), 0, 1) == 1)
 				{
 					if(ev->deviceType == 0 && be->keyMask == 1)
 					{
+						KhaosHost::SetStatus("Captura cancelada.");
 						KochoSetAlert("CAPTURA CANCELADA", true, GetTickCount());
 						_MESSAGE("dodge key capture canceled (ESC)");
+					}
+					else if(ev->deviceType == 0 && be->keyMask == 14)
+					{
+						KhaosHost::WriteIniI("SlowMo", "DodgeKey", 0);
+						KhaosHost::WriteIniI("SlowMo", "DodgeDevice", -1);
+						g_cfg.dodgeKey = 0;
+						g_cfg.dodgeDevice = -1;
+						KhaosHost::SetStatus("Tecla de dodge reposta para Auto.");
+						_MESSAGE("dodge key reset to Auto");
 					}
 					else
 					{
@@ -7204,11 +7246,19 @@ namespace
 						KhaosHost::WriteIniI("SlowMo", "DodgeDevice", (int)ev->deviceType);
 						g_cfg.dodgeKey = (int)be->keyMask;
 						g_cfg.dodgeDevice = (int)ev->deviceType;
+						char kname[48] = {};
+						KhaosHost::FormatKeyMaskName((int)be->keyMask, (int)ev->deviceType, kname, sizeof(kname));
+						char sbuf[96] = {};
+						sprintf_s(sbuf, "Tecla de dodge guardada: %s", kname);
+						KhaosHost::SetStatus(sbuf);
 						KochoSetAlert("DODGE KEY GUARDADA!", false, GetTickCount());
-						_MESSAGE("dodge key captured: keyMask=%u device=%d", (unsigned)be->keyMask, (int)ev->deviceType);
+						_MESSAGE("dodge key captured: %s (keyMask=%u device=%d)", kname, (unsigned)be->keyMask, (int)ev->deviceType);
 					}
 				}
-				else if(g_cfg.dodgeSlowMo && g_cfg.dodgeKey > 0 && be->keyMask == (UInt32)g_cfg.dodgeKey && (g_cfg.dodgeDevice < 0 || (int)ev->deviceType == g_cfg.dodgeDevice))
+			}
+			else if(down && !AnyMenuOpen())
+			{
+				if(g_cfg.dodgeSlowMo && g_cfg.dodgeKey > 0 && be->keyMask == (UInt32)g_cfg.dodgeKey && (g_cfg.dodgeDevice < 0 || (int)ev->deviceType == g_cfg.dodgeDevice))
 				{
 					OnPlayerDodgeTrigger("DodgeKey", GetTickCount());
 				}

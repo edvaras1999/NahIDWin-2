@@ -30,6 +30,7 @@ Event OnInit()
 	RegisterForModEvent("NahIDWin_Reflect", "OnNahReflect")
 	RegisterForModEvent("NahIDWin_Dispel", "OnNahDispel")
 	RegisterForModEvent("NahIDWin_Perilous", "OnNahPerilous")
+	RegisterForModEvent("NahIDWin_KillMark", "OnNahKillMark")
 	RegisterForModEvent("NahIDWin_Exhaust", "OnNahExhaust")
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
 	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
@@ -68,6 +69,7 @@ Function OnNahLoad(string eventName, string strArg, float numArg, Form sender)
 	RegisterForModEvent("NahIDWin_Reflect", "OnNahReflect")
 	RegisterForModEvent("NahIDWin_Dispel", "OnNahDispel")
 	RegisterForModEvent("NahIDWin_Perilous", "OnNahPerilous")
+	RegisterForModEvent("NahIDWin_KillMark", "OnNahKillMark")
 	RegisterForModEvent("NahIDWin_Exhaust", "OnNahExhaust")
 	RegisterForModEvent("NahIDWin_Repair", "OnNahRepair")
 	RegisterForModEvent("NahIDWin_Regen", "OnNahRegen")
@@ -806,6 +808,22 @@ Function OnNahPerilous(string eventName, string strArg, float numArg, Form sende
 	Sound mk = Game.GetFormFromFile(0x00006E76, "NahIDWin.esp") as Sound
 	if mk
 		mk.Play(a)
+	endif
+EndFunction
+
+Function OnNahKillMark(string eventName, string strArg, float numArg, Form sender)
+	Actor a = sender as Actor
+	if !a
+		return
+	endif
+	Spell db = Game.GetFormFromFile(0x00000847, "NahIDWin.esp") as Spell
+	if !db
+		return
+	endif
+	if numArg > 0.5 && !a.IsDead()
+		db.Cast(a, a)
+	else
+		a.DispelSpell(db)
 	endif
 EndFunction
 

@@ -236,6 +236,90 @@ namespace KhaosHost
 		kActBindDodge = 7
 	};
 	inline volatile LONG & BindDodgeFlag() { static volatile LONG f = 0; return f; }
+	inline DWORD & BindDodgeArmedTick() { static DWORD t = 0; return t; }
+
+	inline void FormatKeyMaskName(int keyMask, int deviceType, char * out, size_t outSz)
+	{
+		if(keyMask <= 0) { sprintf_s(out, outSz, "Auto"); return; }
+		if(deviceType == 1)
+		{
+			switch(keyMask)
+			{
+				case 0: sprintf_s(out, outSz, "MouseL"); return;
+				case 1: sprintf_s(out, outSz, "MouseR"); return;
+				case 2: sprintf_s(out, outSz, "MouseM"); return;
+				case 3: sprintf_s(out, outSz, "Mouse4"); return;
+				case 4: sprintf_s(out, outSz, "Mouse5"); return;
+				case 5: sprintf_s(out, outSz, "Mouse6"); return;
+				case 6: sprintf_s(out, outSz, "Mouse7"); return;
+				case 7: sprintf_s(out, outSz, "Mouse8"); return;
+				case 8: sprintf_s(out, outSz, "WheelUp"); return;
+				case 9: sprintf_s(out, outSz, "WheelDown"); return;
+				default: sprintf_s(out, outSz, "Mouse%d", keyMask + 1); return;
+			}
+		}
+		if(deviceType == 2)
+		{
+			switch(keyMask)
+			{
+				case 0x0001: sprintf_s(out, outSz, "Pad_Up"); return;
+				case 0x0002: sprintf_s(out, outSz, "Pad_Down"); return;
+				case 0x0004: sprintf_s(out, outSz, "Pad_Left"); return;
+				case 0x0008: sprintf_s(out, outSz, "Pad_Right"); return;
+				case 0x0010: sprintf_s(out, outSz, "Pad_Start"); return;
+				case 0x0020: sprintf_s(out, outSz, "Pad_Back"); return;
+				case 0x0040: sprintf_s(out, outSz, "Pad_L3"); return;
+				case 0x0080: sprintf_s(out, outSz, "Pad_R3"); return;
+				case 0x0100: sprintf_s(out, outSz, "Pad_LB"); return;
+				case 0x0200: sprintf_s(out, outSz, "Pad_RB"); return;
+				case 0x1000: sprintf_s(out, outSz, "Pad_A"); return;
+				case 0x2000: sprintf_s(out, outSz, "Pad_B"); return;
+				case 0x4000: sprintf_s(out, outSz, "Pad_X"); return;
+				case 0x8000: sprintf_s(out, outSz, "Pad_Y"); return;
+				case 0x0009: sprintf_s(out, outSz, "Pad_LT"); return;
+				case 0x000A: sprintf_s(out, outSz, "Pad_RT"); return;
+				default: sprintf_s(out, outSz, "Pad_%X", keyMask); return;
+			}
+		}
+		// DirectInput keyboard scan codes (deviceType == 0)
+		switch(keyMask)
+		{
+			case 1: sprintf_s(out, outSz, "ESC"); return;
+			case 14: sprintf_s(out, outSz, "Backspace"); return;
+			case 15: sprintf_s(out, outSz, "Tab"); return;
+			case 28: sprintf_s(out, outSz, "Enter"); return;
+			case 29: sprintf_s(out, outSz, "LCtrl"); return;
+			case 42: sprintf_s(out, outSz, "LShift"); return;
+			case 54: sprintf_s(out, outSz, "RShift"); return;
+			case 56: sprintf_s(out, outSz, "LAlt"); return;
+			case 57: sprintf_s(out, outSz, "Space"); return;
+			case 58: sprintf_s(out, outSz, "Caps"); return;
+			case 157: sprintf_s(out, outSz, "RCtrl"); return;
+			case 184: sprintf_s(out, outSz, "RAlt"); return;
+			case 200: sprintf_s(out, outSz, "Up"); return;
+			case 203: sprintf_s(out, outSz, "Left"); return;
+			case 205: sprintf_s(out, outSz, "Right"); return;
+			case 208: sprintf_s(out, outSz, "Down"); return;
+			case 199: sprintf_s(out, outSz, "Home"); return;
+			case 201: sprintf_s(out, outSz, "PgUp"); return;
+			case 207: sprintf_s(out, outSz, "End"); return;
+			case 209: sprintf_s(out, outSz, "PgDn"); return;
+			case 210: sprintf_s(out, outSz, "Insert"); return;
+			case 211: sprintf_s(out, outSz, "Delete"); return;
+			default: break;
+		}
+		if(keyMask >= 59 && keyMask <= 68) { sprintf_s(out, outSz, "F%d", keyMask - 58); return; }
+		if(keyMask == 87) { sprintf_s(out, outSz, "F11"); return; }
+		if(keyMask == 88) { sprintf_s(out, outSz, "F12"); return; }
+		// Windows GetKeyNameTextA for standard DIK scan codes
+		char nameBuf[48] = {};
+		if(GetKeyNameTextA((LONG)(keyMask << 16), nameBuf, (int)sizeof(nameBuf)) > 0 && nameBuf[0])
+		{
+			sprintf_s(out, outSz, "%s", nameBuf);
+			return;
+		}
+		sprintf_s(out, outSz, "Key%d", keyMask);
+	}
 
 	struct MenuItem
 	{
@@ -428,8 +512,7 @@ namespace KhaosHost
 		list.push_back({ 1, kInt,    Tr("    Dodge window",            "    Janela de esquiva",        "    Ventana esquiva"),        "SlowMo",        "PerfectDodgeWindowMs",           50, 600, 25, 250, "%d ms", nullptr, 0, kActNone });
 		list.push_back({ 1, kToggle, Tr("    I-frames (zero dmg)",     "    I-frames (dano zero)",     "    I-frames (dano cero)"),   "SlowMo",        "PerfectDodgeIFrames",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 1, kInt,    Tr("    Cooldown",                "    Recarga",                  "    Enfriamiento"),           "SlowMo",        "PerfectDodgeCooldownMs",         0, 5000, 100, 1200, "%d ms", nullptr, 0, kActNone });
-		list.push_back({ 1, kInt,    Tr("    Dodge key (0=auto)",      "    Tecla de dodge (0=auto)",  "    Tecla dodge (0=auto)"),     "SlowMo",        "DodgeKey",                       0, 512, 1, 0, "%d", nullptr, 0, kActNone });
-		list.push_back({ 1, kAction, Tr("    Capture dodge key",       "    Capturar tecla de dodge",  "    Capturar tecla dodge"),     "",              "",                               0, 0, 0, 0, nullptr, nullptr, 0, kActBindDodge });
+		list.push_back({ 1, kAction, Tr("    Dodge key (real-time)",   "    Tecla de dodge",           "    Tecla de dodge"),           "SlowMo",        "DodgeKey",                       0, 0, 0, 0, nullptr, nullptr, 0, kActBindDodge });
 		list.push_back({ 1, kAction, "", "", "", 0, 0, 0, 0, nullptr, nullptr, 0, kActEndSec });
 
 		// Tab 2: Poise & Posture (secoes expansiveis)
@@ -662,7 +745,7 @@ namespace KhaosHost
 		if(it.kind == kAction)
 		{
 			if(it.action == kActToggleSec) { SecOpenRef((int)it.minV) = SecOpenRef((int)it.minV) ? 0 : 1; return; }
-			if(it.action == kActBindDodge) { InterlockedExchange(&BindDodgeFlag(), 1); SetStatus("Feche o menu e prima a tecla/botao de dodge (ESC cancela)."); return; }
+			if(it.action == kActBindDodge) { BindDodgeArmedTick() = GetTickCount(); InterlockedExchange(&BindDodgeFlag(), 1); SetStatus(Tr("Press any key/button now (ESC cancels, Backspace=Auto).", "Prima qualquer tecla/botao agora (ESC cancela, Backspace=Auto).", "Pulsa cualquier tecla/boton ahora (ESC cancela, Backspace=Auto).")); return; }
 			if(it.action == kActRecover && Cbs().onRecoverGame) { Cbs().onRecoverGame(); SetStatus("Jogo recuperado / estados limpos."); }
 			else if(it.action == kActReset && Cbs().onResetDefaults) { Cbs().onResetDefaults(); SetStatus("Padroes do INI repostos."); }
 			return;
@@ -810,6 +893,16 @@ namespace KhaosHost
 		else if(it.action == kActToggleSec)
 		{
 			sprintf_s(out, outSz, "%s", SecOpenRef((int)it.minV) ? Tr("[-] Hide", "[-] Ocultar", "[-] Ocultar") : Tr("[+] Open", "[+] Abrir", "[+] Abrir"));
+		}
+		else if(it.action == kActBindDodge)
+		{
+			if(BindDodgeFlag()) sprintf_s(out, outSz, "%s", Tr("[Press key...]", "[Prima tecla...]", "[Pulsa tecla...]"));
+			else
+			{
+				const int km = ReadIniI("SlowMo", "DodgeKey", 0);
+				const int dv = ReadIniI("SlowMo", "DodgeDevice", -1);
+				FormatKeyMaskName(km, dv, out, outSz);
+			}
 		}
 		else
 		{
@@ -1266,6 +1359,16 @@ namespace KhaosHost
 	inline void HandleKey(UINT vk)
 	{
 		MenuState & st = St();
+		if(BindDodgeFlag())
+		{
+			if(GetTickCount() - BindDodgeArmedTick() < 250) return;
+			if(vk == VK_ESCAPE)
+			{
+				InterlockedExchange(&BindDodgeFlag(), 0);
+				SetStatus(Tr("Dodge key capture canceled.", "Captura de tecla de dodge cancelada.", "Captura de tecla cancelada."));
+			}
+			return;
+		}
 		if(st.hudEditMode)
 		{
 			const float px = Hud().posX, py = Hud().posY, sc = Hud().scale * 100.0f;
@@ -1934,9 +2037,9 @@ namespace KhaosHost
 			}
 			else
 			{
-				const float bw = 110.0f;
+				const float bw = (it.action == kActBindDodge) ? 148.0f : 110.0f;
 				const float bx = (float)(rxI + rwI) - bw - 8.0f;
-				AddRect(bx, ry + 4.0f, bw, 22.0f, t.btnHover);
+				AddRect(bx, ry + 4.0f, bw, 22.0f, (it.action == kActBindDodge && BindDodgeFlag()) ? t.onBg : t.btnHover);
 				const float tw = MeasureText(vbuf, 13.0f);
 				AddText(bx + (bw - tw) * 0.5f, ry + 6.0f, 0xFFFFFFFFu, vbuf, 13.0f);
 			}
