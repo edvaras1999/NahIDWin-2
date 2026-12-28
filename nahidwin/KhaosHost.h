@@ -413,10 +413,13 @@ namespace KhaosHost
 		int		perilIsBoss;	// 1 = Perilous de Boss
 		float	perilFrac;		// 0..1 progresso do aviso
 		float	hudAlpha;		// 0..1 fade global do painel Kocho
+		int		killMarkActive;	// 1 = Deathblow disponivel (overlay 2D seguro)
+		float	killMarkX;		// 0..1 coord X no ecra
+		float	killMarkY;		// 0..1 coord Y no ecra
 	};
 	inline HudState & Hud()
 	{
-		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f, 0.0f };
+		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f, 0.0f, 0, 0.5f, 0.36f };
 		return h;
 	}
 	inline void SetHudState(const HudState & s) { Hud() = s; }
@@ -1746,6 +1749,27 @@ namespace KhaosHost
 			AddRect(px - pw * 0.5f - 8.0f * sc, py + d + 4.0f * sc, pw + 16.0f * sc, 20.0f * sc, 0x771A0808u);
 			AddText(px - pw * 0.5f, py + d + 7.0f * sc, 0xFFFFD166u, plbl, 14.0f * sc);
 		}
+
+		// Simbolo Deathblow em ecra (inspirado no PerilMark do Freeflow Combat: visivel mesmo com ENB/malhas de criaturas)
+		if(h.killMarkActive)
+		{
+			const float kx = (float)width * (h.killMarkX > 0.05f && h.killMarkX < 0.95f ? h.killMarkX : 0.5f);
+			const float ky = (float)height * (h.killMarkY > 0.05f && h.killMarkY < 0.95f ? h.killMarkY : 0.36f);
+			const float pulse = 0.88f + 0.12f * sinf((float)GetTickCount() * 0.018f);
+			const float r = 20.0f * sc * pulse;
+			const float ri = r * 0.62f;
+			AddTri(kx, ky - r, kx + r, ky, kx, ky + r, 0xEEFF1A1Au);
+			AddTri(kx, ky - r, kx, ky + r, kx - r, ky, 0xEEFF1A1Au);
+			AddTri(kx, ky - ri, kx + ri, ky, kx, ky + ri, 0xCC1A0404u);
+			AddTri(kx, ky - ri, kx, ky + ri, kx - ri, ky, 0xCC1A0404u);
+			const float rc = r * 0.28f;
+			AddTri(kx, ky - rc, kx + rc, ky, kx, ky + rc, 0xFFFFE57Fu);
+			AddTri(kx, ky - rc, kx, ky + rc, kx - rc, ky, 0xFFFFE57Fu);
+			const char * dlbl = "DEATHBLOW [E]";
+			const float dw = MeasureText(dlbl, 13.0f * sc);
+			AddRect(kx - dw * 0.5f - 7.0f * sc, ky + r + 4.0f * sc, dw + 14.0f * sc, 18.0f * sc, 0x881A0404u);
+			AddText(kx - dw * 0.5f, ky + r + 6.0f * sc, 0xFFFFE57Fu, dlbl, 13.0f * sc);
+		}
 	}
 
 	// v0.48.1: Hook independente de IDirect3DDevice9::Present (slot 17)
@@ -1760,7 +1784,7 @@ namespace KhaosHost
 		if(!dev || IsMenuOpen()) return;
 		const HudState & h = Hud();
 		if(!h.show) return;
-		if(h.hudAlpha <= 0.01f && !h.perilActive && h.alertAlpha <= 0.02f) return;
+		if(h.hudAlpha <= 0.01f && !h.perilActive && !h.killMarkActive && h.alertAlpha <= 0.02f) return;
 		if(dev->TestCooperativeLevel() != D3D_OK) return;
 
 		IDirect3DSurface9 * bb = nullptr;
@@ -1894,7 +1918,7 @@ namespace KhaosHost
 	{
 		if(!devicePtr || width < 320 || height < 240) return;
 		const HudState & hud = Hud();
-		const bool wantHud = hud.show && (hud.hudAlpha > 0.01f || hud.alertAlpha > 0.02f || hud.perilActive);
+		const bool wantHud = hud.show && (hud.hudAlpha > 0.01f || hud.alertAlpha > 0.02f || hud.perilActive || hud.killMarkActive);
 		const bool menuOpen = IsMenuOpen();
 		if(!menuOpen && !wantHud) return;
 

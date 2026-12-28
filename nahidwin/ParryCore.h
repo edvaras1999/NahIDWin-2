@@ -37,10 +37,16 @@ namespace ParryCore
 		UInt32		lastAttackerId;
 		DWORD		lastHitLatchTick;
 		ParryTier	lastHitLatchTier;
+		// GuardTaps anti-spam (inspirado no Freeflow Combat)
+		int			wastedTaps;
+		DWORD		tapCooldownUntil;
+		LONG		guardMet;
+		int			tapPenalty; // 0=ok, 1=sem Perfect, 2=sem Parry
 
 		ActorState() :
 			blockDownTick(0), blockUpTick(0), lastParryTick(0), lastTriggerTick(0),
-			blockHeld(0), lastTier(kNone), lastAttackerId(0), lastHitLatchTick(0), lastHitLatchTier(kNone) {}
+			blockHeld(0), lastTier(kNone), lastAttackerId(0), lastHitLatchTick(0), lastHitLatchTier(kNone),
+			wastedTaps(0), tapCooldownUntil(0), guardMet(0), tapPenalty(0) {}
 	};
 
 	inline std::map<UInt32, ActorState> & States()
@@ -76,6 +82,14 @@ namespace ParryCore
 		}
 		st.blockHeld = 1;
 		st.blockUpTick = 0;
+		st.guardMet = 0;
+		// GuardTaps: se o cooldown ja expirou, limpa o contador de spam
+		if(st.tapCooldownUntil && (LONG)(now - st.tapCooldownUntil) >= 0)
+		{
+			st.wastedTaps = 0;
+			st.tapCooldownUntil = 0;
+		}
+		st.tapPenalty = (st.wastedTaps == 0) ? 0 : (st.wastedTaps == 1 ? 1 : 2);
 		// Respeita cooldown: so abre uma nova janela de parry se passou tempo suficiente desde o ultimo parry/janela
 		if(cfg.cooldownMs <= 0 || st.lastTriggerTick == 0 || (DWORD)(now - st.lastTriggerTick) >= (DWORD)cfg.cooldownMs)
 		{
@@ -93,8 +107,31 @@ namespace ParryCore
 	{
 		Lock();
 		ActorState & st = States()[actorId];
+		if(st.blockHeld && !st.guardMet && st.blockDownTick != 0)
+		{
+			const DWORD heldMs = (DWORD)(now - st.blockDownTick);
+			if(heldMs < 650)
+			{
+				st.wastedTaps++;
+				st.tapCooldownUntil = now + 1200;
+			}
+		}
 		st.blockUpTick = now;
 		st.blockHeld = 0;
+		Unlock();
+	}
+
+	inline void NoteGuardMet(UInt32 actorId, bool wasParry)
+	{
+		Lock();
+		ActorState & st = States()[actorId];
+		st.guardMet = 1;
+		if(wasParry)
+		{
+			st.wastedTaps = 0;
+			st.tapCooldownUntil = 0;
+			st.tapPenalty = 0;
+		}
 		Unlock();
 	}
 
@@ -118,11 +155,12 @@ namespace ParryCore
 
 		if(cfg.requireHeld && !st.blockHeld) return kNone;
 		if(!st.blockDownTick) return kNone;
+		if(st.tapPenalty >= 2) return kNone;
 
 		const DWORD elapsed = (DWORD)(now - st.blockDownTick);
 		if(elapsed > (DWORD)cfg.normalWindowMs) return kNone;
 
-		if(cfg.perfectWindowMs > 0 && elapsed <= (DWORD)cfg.perfectWindowMs)
+		if(st.tapPenalty == 0 && cfg.perfectWindowMs > 0 && elapsed <= (DWORD)cfg.perfectWindowMs)
 			return kPerfect;
 		return kNormal;
 	}

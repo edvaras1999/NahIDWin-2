@@ -1065,6 +1065,70 @@ namespace
 	DWORD g_perilTick = 0;
 	DWORD g_perilGlobalReady = 0;
 	DWORD g_perilSlowUntil = 0;
+	struct SlowBeatState
+	{
+		bool on;
+		float base;
+		float now;
+		float scale;
+		float left;
+		DWORD lastTick;
+		SlowBeatState() : on(false), base(1.0f), now(1.0f), scale(1.0f), left(0.0f), lastTick(0) {}
+		void Begin(float targetScale, DWORD ms, DWORD tick)
+		{
+			if(targetScale < 0.1f) targetScale = 0.1f;
+			if(targetScale > 1.0f) targetScale = 1.0f;
+			const float sec = (float)ms / 1000.0f;
+			if(!on)
+			{
+				base = 1.0f;
+				now = 1.0f;
+				on = true;
+				lastTick = tick;
+			}
+			if(targetScale < scale || left <= 0.05f) scale = targetScale;
+			if(sec > left) left = sec;
+		}
+		void Reset()
+		{
+			on = false; base = 1.0f; now = 1.0f; scale = 1.0f; left = 0.0f; lastTick = 0;
+		}
+		bool Step(DWORD tick, bool forceStop, float * outMult)
+		{
+			if(!on) return false;
+			if(forceStop)
+			{
+				*outMult = base;
+				Reset();
+				return true;
+			}
+			float dt = lastTick ? (float)(tick - lastTick) / 1000.0f : 0.016f;
+			lastTick = tick;
+			if(dt < 0.0f) dt = 0.0f;
+			if(dt > 0.1f) dt = 0.1f;
+			left -= dt;
+			const float goal = (left > 0.0f) ? scale : base;
+			const float step = 1.75f;
+			if(goal < now)
+			{
+				float cand = now / step;
+				now = (cand < goal) ? goal : cand;
+			}
+			else if(goal > now)
+			{
+				float cand = now * step;
+				now = (cand > goal) ? goal : cand;
+			}
+			*outMult = now;
+			if(left <= 0.0f && now >= base - 0.01f)
+			{
+				*outMult = base;
+				Reset();
+			}
+			return true;
+		}
+	};
+	SlowBeatState g_slowBeat;
 	volatile DWORD g_dodgeUntil = 0;
 	volatile DWORD g_dodgeCdUntil = 0;
 	int   g_sgtmState = 0; // 0=unchecked, 1=ok, -1=mismatch
@@ -1718,9 +1782,9 @@ namespace
 						{
 							g_deflectOn = 1; g_deflectStart = now;
 							if(!repeatTick && tier == ParryCore::kPerfect) PlayBlockSound(true, true);
-							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14)
+							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
 							{
-								// v0.50.0: tambem nos toques repetidos (como o Ward do Inpa: devolve de 0,5 em 0,5 s por conjurador enquanto durar)
+								// v0.54.0: devolve apenas no impacto inicial de um Parry/Deflect real (nao vira metralhadora em rajadas/concentracao)
 								int slot = 0; bool fire = true;
 								for(int i = 0; i < 4; i++)
 								{
@@ -2002,8 +2066,10 @@ namespace
 	};
 
 	// ---- v0.25.4: lista de bosses ([BossList] no INI, mesmo formato do TrueHUD: NPC=Plugin.esm:0xID, Race=..., NPCBlacklist=...)
-	std::set<UInt32>	g_bossNpc, g_bossRace, g_bossNpcBL, g_bossLogged;
-	bool				g_bossListLoaded = false;
+	std::set<UInt32>			g_bossNpc, g_bossRace, g_bossNpcBL, g_bossLogged;
+	std::map<UInt32, float>		g_raceWeightOverride;
+	std::map<UInt32, bool>		g_raceUnblockOverride;
+	bool						g_bossListLoaded = false;
 	UInt32 ResolveFormRef(const char * line)
 	{
 		char buf[256];
@@ -2032,11 +2098,12 @@ namespace
 	void LoadBossList()
 	{
 		g_bossNpc.clear(); g_bossRace.clear(); g_bossNpcBL.clear();
+		g_raceWeightOverride.clear(); g_raceUnblockOverride.clear();
 		FILE * f = fopen(g_iniPath, "r");
 		if(!f) { g_bossListLoaded = true; return; }
 		char ln[512];
 		bool inSec = false;
-		int nN = 0, nR = 0, nB = 0;
+		int nN = 0, nR = 0, nB = 0, nW = 0, nU = 0;
 		while(fgets(ln, sizeof(ln), f))
 		{
 			char * t = ln;
@@ -2047,7 +2114,20 @@ namespace
 			if(!eq) continue;
 			*eq = 0;
 			for(char * e = t + strlen(t); e > t && (e[-1] == ' ' || e[-1] == '\t'); ) *--e = 0;
-			const UInt32 fid = ResolveFormRef(eq + 1);
+			char * rhs = eq + 1;
+			if(_stricmp(t, "Weight") == 0 || _stricmp(t, "Unblockable") == 0)
+			{
+				char * eq2 = strchr(rhs, '=');
+				if(!eq2) continue;
+				*eq2 = 0;
+				const UInt32 fid = ResolveFormRef(rhs);
+				if(!fid) continue;
+				const float val = (float)atof(eq2 + 1);
+				if(_stricmp(t, "Weight") == 0 && val > 0.0f) { g_raceWeightOverride[fid] = val; nW++; }
+				else if(_stricmp(t, "Unblockable") == 0) { g_raceUnblockOverride[fid] = (val > 0.0f); nU++; }
+				continue;
+			}
+			const UInt32 fid = ResolveFormRef(rhs);
 			if(!fid) continue;
 			if(_stricmp(t, "NPC") == 0) { g_bossNpc.insert(fid); nN++; }
 			else if(_stricmp(t, "Race") == 0) { g_bossRace.insert(fid); nR++; }
@@ -2055,7 +2135,7 @@ namespace
 		}
 		fclose(f);
 		g_bossListLoaded = true;
-		_MESSAGE("boss list loaded: %d NPCs, %d races, %d blacklisted", nN, nR, nB);
+		_MESSAGE("boss list loaded: %d NPCs, %d races, %d blacklisted, %d weight overrides, %d unblockable overrides", nN, nR, nB, nW, nU);
 	}
 	// Boss = NPC da lista (NPC= / Race=), exceto lista negra. Opcional: regra de nivel (UseLevelRule).
 	bool IsBossActor(Actor * a)
@@ -2154,6 +2234,8 @@ namespace
 				if(race && race->formType == kFormType_Race)
 				{
 					mass = race->data.mass;
+					std::map<UInt32, float>::const_iterator wit = g_raceWeightOverride.find(race->formID);
+					if(wit != g_raceWeightOverride.end() && wit->second > 0.0f) mass = wit->second;
 					unarmed = race->data.unarmedDamage;
 					const char * rn = race->fullName.name.data;
 					if(rn && g_cfg.orcPoiseMult > 0.0f)
@@ -2161,7 +2243,7 @@ namespace
 						char low[64]; strncpy_s(low, sizeof(low), rn, _TRUNCATE); _strlwr_s(low, sizeof(low));
 						if(strstr(low, "orc") || strstr(low, "orsimer")) c.raceMult = g_cfg.orcPoiseMult;
 					}
-					c.cls = ClassifyRaceName(rn, race->data.mass);
+					c.cls = ClassifyRaceName(rn, mass);
 				}
 				c.mass = (mass > 0.0f && mass < 10000.0f) ? mass : 1.0f;
 				c.unarmed = (unarmed > 0.0f && unarmed < 10000.0f) ? unarmed : 0.0f;
@@ -3057,7 +3139,7 @@ namespace
 		g_parryHitDone = 0;
 		g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -3843,6 +3925,16 @@ namespace
 				break;
 			}
 		}
+		for(StateMap::iterator sit = g_states.begin(); sit != g_states.end(); ++sit)
+		{
+			if(sit->first != 0x14 && sit->second.markOn)
+			{
+				hs.killMarkActive = 1;
+				hs.killMarkX = 0.5f;
+				hs.killMarkY = 0.36f;
+				break;
+			}
+		}
 		Unlock();
 		KhaosHost::SetHudState(hs);
 	}
@@ -3891,7 +3983,7 @@ namespace
 		if(g_cfg.perilSlowMo && g_cfg.perilSlowMoMs > 0 && g_cfg.perilSlowMoMult < 0.99f && !AnyMenuOpen())
 		{
 			g_perilSlowUntil = now + (DWORD)g_cfg.perilSlowMoMs;
-			SetGlobalTimeMultSafe(g_cfg.perilSlowMoMult);
+			g_slowBeat.Begin(g_cfg.perilSlowMoMult, (DWORD)g_cfg.perilSlowMoMs, now);
 		}
 		KochoSetAlert(isBoss ? "PERILOUS BOSS!" : "PERILOUS!", true, now);
 		SendPerilousEvent(id);
@@ -3902,17 +3994,27 @@ namespace
 		const DWORD until = now + ms;
 		if(!g_perilSlowUntil || (LONG)(until - g_perilSlowUntil) > 0)
 			g_perilSlowUntil = until;
-		SetGlobalTimeMultSafe(mult);
+		g_slowBeat.Begin(mult, ms, now);
 		static volatile LONG sml = 0;
 		if(g_cfg.diag && InterlockedIncrement(&sml) <= 60)
 			_MESSAGE("SLOW-MO [%s]: %.2fx for %u ms", tag ? tag : "?", mult, (unsigned)ms);
 	}
 	void TickPerilous(DWORD now)
 	{
-		if(g_perilSlowUntil && ((LONG)(now - g_perilSlowUntil) >= 0 || !ModOn() || AnyMenuOpen()))
+		if(g_slowBeat.on || g_perilSlowUntil)
 		{
-			g_perilSlowUntil = 0;
-			SetGlobalTimeMultSafe(1.0f);
+			const bool forceStop = (!ModOn() || AnyMenuOpen());
+			float smOut = 1.0f;
+			if(g_slowBeat.Step(now, forceStop, &smOut))
+			{
+				SetGlobalTimeMultSafe(smOut);
+				if(!g_slowBeat.on) g_perilSlowUntil = 0;
+			}
+			else if(forceStop || (LONG)(now - g_perilSlowUntil) >= 0)
+			{
+				g_perilSlowUntil = 0;
+				SetGlobalTimeMultSafe(1.0f);
+			}
 		}
 		if(!g_cfg.perilEnabled || now - g_perilTick < 60) return;
 		g_perilTick = now;
@@ -3925,7 +4027,16 @@ namespace
 			bool isBoss = false;
 			const int as = ReadPerilousCandidate(ids[i], &isBoss);
 			if(as < 0) continue;
-			const int chance = isBoss ? g_cfg.perilBossChance : g_cfg.perilChance;
+			int chance = isBoss ? g_cfg.perilBossChance : g_cfg.perilChance;
+			if(!g_raceUnblockOverride.empty())
+			{
+				Actor * pa = ActorFromFormId(ids[i]);
+				if(pa && pa->race)
+				{
+					std::map<UInt32, bool>::const_iterator uit = g_raceUnblockOverride.find(pa->race->formID);
+					if(uit != g_raceUnblockOverride.end()) chance = uit->second ? 100 : 0;
+				}
+			}
 			bool start = false;
 			Lock();
 			{
@@ -4611,9 +4722,17 @@ namespace
 			}
 		}
 
+		if(blocked && !parry && h.victim.isPlayer)
+			ParryCore::NoteGuardMet(h.victim.id, false);
 		if(parry)
 		{
 			InterlockedIncrement(&g_parries);
+			if(h.victim.isPlayer)
+			{
+				ParryCore::NoteGuardMet(h.victim.id, true);
+				const DWORD py = now + 550;
+				if((LONG)(py - g_perilGlobalReady) > 0) g_perilGlobalReady = py;
+			}
 			const bool isArrowParry = (h.projId != 0 && h.sourceKind != 2);
 			const bool isSpellParry = (h.sourceKind == 2);
 			if(isArrowParry) _MESSAGE("PARRY [ARROW]: %08X deflected projectile %08X from %08X", h.victim.id, h.projId, h.attackerId);
@@ -5624,8 +5743,13 @@ namespace
 					const bool isStag = (_stricmp(sn, "SBF_StaggerStop") == 0);
 					if(sid == 0x14)
 					{
-						if(isStag && g_playerBrokenUntil && (LONG)(snow - g_playerBrokenUntil) < 0)
-							g_playerBrokenUntil = 0;
+						if(isStag)
+						{
+							g_playerStaggering = 0;
+							if(!g_blockHeld) g_gameBlockOk = 0;
+							if(g_playerBrokenUntil && (LONG)(snow - g_playerBrokenUntil) < 0)
+								g_playerBrokenUntil = 0;
+						}
 					}
 					else if(sid != 0)
 					{
@@ -5662,8 +5786,13 @@ namespace
 					const UInt32 eid = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
 					if(eid == 0x14)
 					{
-						if(isStagEnd && g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0)
-							g_playerBrokenUntil = 0;
+						if(isStagEnd)
+						{
+							g_playerStaggering = 0;
+							if(!g_blockHeld) g_gameBlockOk = 0;
+							if(g_playerBrokenUntil && (LONG)(GetTickCount() - g_playerBrokenUntil) < 0)
+								g_playerBrokenUntil = 0;
+						}
 					}
 					else if(eid != 0)
 					{
@@ -7269,11 +7398,128 @@ namespace
 		}
 	}
 
+	// ---- Captura assincrona de Dodge Key (funciona mesmo quando KHA-OS consome eventos da janela)
+	struct XI_Gamepad { WORD wButtons; BYTE bLeftTrigger, bRightTrigger; SHORT sThumbLX, sThumbLY, sThumbRX, sThumbRY; };
+	struct XI_State   { DWORD dwPacketNumber; XI_Gamepad Gamepad; };
+	typedef DWORD (WINAPI * XInputGetStateFn)(DWORD, XI_State *);
+
+	static XInputGetStateFn GetXInput()
+	{
+		static XInputGetStateFn fn = nullptr;
+		static bool tried = false;
+		if(!tried)
+		{
+			tried = true;
+			HMODULE m = LoadLibraryA("xinput1_3.dll");
+			if(!m) m = LoadLibraryA("xinput9_1_0.dll");
+			if(!m) m = LoadLibraryA("xinput1_4.dll");
+			if(m) fn = (XInputGetStateFn)GetProcAddress(m, "XInputGetState");
+		}
+		return fn;
+	}
+
+	// outDev: 0=Keyboard (DI scan code), 1=Mouse (0..4), 2=Gamepad (XInput bit / LT=0x0009, RT=0x000A)
+	static bool PollAsyncInput(int & outDev, UInt32 & outCode, bool & outCancel)
+	{
+		outDev = 0; outCode = 0; outCancel = false;
+		if(GetAsyncKeyState(VK_ESCAPE) & 0x8000) { outCancel = true; return true; }
+		static const struct { int vk; UInt32 code; } kMouse[] = {
+			{ VK_LBUTTON, 0 }, { VK_RBUTTON, 1 }, { VK_MBUTTON, 2 },
+			{ VK_XBUTTON1, 3 }, { VK_XBUTTON2, 4 }
+		};
+		for(int i = 0; i < 5; ++i)
+		{
+			if(GetAsyncKeyState(kMouse[i].vk) & 0x8000)
+			{
+				outDev = 1; outCode = kMouse[i].code; return true;
+			}
+		}
+		for(int vk = 0x08; vk <= 0xDF; ++vk)
+		{
+			if(vk == VK_ESCAPE || vk == VK_TAB || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) continue;
+			if(!(GetAsyncKeyState(vk) & 0x8000)) continue;
+			UINT sc = MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
+			if(sc == 0) continue;
+			if(vk == VK_RCONTROL)    sc = 157;
+			else if(vk == VK_RMENU)  sc = 184;
+			else if(vk == VK_RSHIFT) sc = 54;
+			else if(vk == VK_HOME)   sc = 199;
+			else if(vk == VK_UP)     sc = 200;
+			else if(vk == VK_LEFT)   sc = 203;
+			else if(vk == VK_RIGHT)  sc = 205;
+			else if(vk == VK_END)    sc = 207;
+			else if(vk == VK_DOWN)   sc = 208;
+			else if(vk == VK_INSERT) sc = 210;
+			else if(vk == VK_DELETE) sc = 211;
+			outDev = 0; outCode = (UInt32)sc; return true;
+		}
+		if(XInputGetStateFn xinput = GetXInput())
+		{
+			XI_State st = {};
+			if(xinput(0, &st) == ERROR_SUCCESS)
+			{
+				static const WORD kPadBits[] = {
+					0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020,
+					0x0040, 0x0080, 0x0100, 0x0200, 0x1000, 0x2000, 0x4000, 0x8000
+				};
+				for(int i = 0; i < 14; ++i)
+				{
+					if(st.Gamepad.wButtons & kPadBits[i]) { outDev = 2; outCode = kPadBits[i]; return true; }
+				}
+				if(st.Gamepad.bLeftTrigger > 120)  { outDev = 2; outCode = 0x0009; return true; }
+				if(st.Gamepad.bRightTrigger > 120) { outDev = 2; outCode = 0x000A; return true; }
+			}
+		}
+		return false;
+	}
+
+	static void TickAsyncDodgeBind(DWORD now)
+	{
+		if(!KhaosHost::BindDodgeFlag()) return;
+		if((DWORD)(now - KhaosHost::BindDodgeArmedTick()) < 250) return;
+		static DWORD s_lastPoll = 0;
+		if((DWORD)(now - s_lastPoll) < 16) return;
+		s_lastPoll = now;
+		int dev = 0; UInt32 code = 0; bool cancel = false;
+		if(!PollAsyncInput(dev, code, cancel)) return;
+		if(InterlockedCompareExchange(&KhaosHost::BindDodgeFlag(), 0, 1) != 1) return;
+		if(cancel)
+		{
+			KhaosHost::SetStatus("Captura cancelada.");
+			KochoSetAlert("CAPTURA CANCELADA", true, now);
+			_MESSAGE("dodge key capture canceled (ESC, async)");
+		}
+		else if(dev == 0 && code == 14)
+		{
+			KhaosHost::WriteIniI("SlowMo", "DodgeKey", 0);
+			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", -1);
+			g_cfg.dodgeKey = 0;
+			g_cfg.dodgeDevice = -1;
+			KhaosHost::SetStatus("Tecla de dodge reposta para Auto.");
+			_MESSAGE("dodge key reset to Auto (async)");
+		}
+		else
+		{
+			KhaosHost::WriteIniI("SlowMo", "DodgeKey", (int)code);
+			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", dev);
+			g_cfg.dodgeKey = (int)code;
+			g_cfg.dodgeDevice = dev;
+			char kname[48] = {};
+			KhaosHost::FormatKeyMaskName((int)code, dev, kname, sizeof(kname));
+			char sbuf[96] = {};
+			sprintf_s(sbuf, "Tecla de dodge guardada: %s", kname);
+			KhaosHost::SetStatus(sbuf);
+			KochoSetAlert("DODGE KEY GUARDADA!", false, now);
+			_MESSAGE("dodge key captured (async): %s (keyMask=%u device=%d)", kname, (unsigned)code, dev);
+		}
+	}
+
 	class InputSink : public BSTEventSink<InputEvent>
 	{
 	public:
 		virtual EventResult ReceiveEvent(InputEvent ** evn, InputEventDispatcher * dispatcher)
 		{
+			if(KhaosHost::BindDodgeFlag()) return kEvent_Abort;
 			__try
 			{
 				if(evn && *evn && !KhaosHost::IsMenuOpen()) OnInput(*evn);
@@ -8122,6 +8368,7 @@ namespace
 			TickNpcReact(now);
 			TickParryCap(now);
 			TickBlockReact(now);
+			TickAsyncDodgeBind(now);
 			TickPerilous(now);
 			static bool s_presentTried = false;
 			if(!s_presentTried && g_cfg.kochoHudEnabled)
