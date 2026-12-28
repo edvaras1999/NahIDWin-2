@@ -122,6 +122,8 @@ namespace KhaosSettingsV1
 		ID_HUD_POS_X,
 		ID_HUD_POS_Y,
 		ID_HUD_SCALE,
+		ID_HUD_BG_TRANSPARENT,
+		ID_HUD_SHOW_BORDER,
 
 		ID_PERILOUS_ENABLED,
 		ID_PERILOUS_CHANCE,
@@ -257,6 +259,8 @@ namespace KhaosSettingsV1
 		{ ID_HUD_POS_X,               "Kocho",         "HudPosX",                       true,  84.0f,  5.0f,   95.0f },
 		{ ID_HUD_POS_Y,               "Kocho",         "HudPosY",                       true,  76.0f,  5.0f,   95.0f },
 		{ ID_HUD_SCALE,               "Kocho",         "HudScale",                      true,  100.0f, 60.0f, 180.0f },
+		{ ID_HUD_BG_TRANSPARENT,      "Kocho",         "HudBgTransparent",              false, 0.0f,   0.0f,    1.0f },
+		{ ID_HUD_SHOW_BORDER,         "Kocho",         "HudShowBorder",                 false, 1.0f,   0.0f,    1.0f },
 
 		{ ID_PERILOUS_ENABLED,        "Interruptores", "Perilous",                      false, 1.0f,   0.0f,    1.0f },
 		{ ID_PERILOUS_CHANCE,         "Perilous",      "ChancePercent",                 false, 15.0f,  0.0f,  100.0f },
@@ -374,6 +378,13 @@ namespace KhaosSettingsV1
 			cache[id] = (float)iv;
 			KhaosHost::WriteIniI(b->sec, b->key, iv);
 		}
+
+		if(id == ID_HUD_ENABLED)        KhaosHost::Hud().show          = ((int)(cache[id] + 0.5f) != 0) ? 1 : 0;
+		else if(id == ID_HUD_POS_X)     KhaosHost::Hud().posX          = cache[id];
+		else if(id == ID_HUD_POS_Y)     KhaosHost::Hud().posY          = cache[id];
+		else if(id == ID_HUD_SCALE)     KhaosHost::Hud().scale         = cache[id] / 100.0f;
+		else if(id == ID_HUD_BG_TRANSPARENT) KhaosHost::Hud().bgTransparent = ((int)(cache[id] + 0.5f) != 0) ? 1 : 0;
+		else if(id == ID_HUD_SHOW_BORDER)    KhaosHost::Hud().showBorder    = ((int)(cache[id] + 0.5f) != 0) ? 1 : 0;
 
 		if(id == ID_PROFILE && KhaosHost::Cbs().onApplyProfile)
 		{
@@ -550,9 +561,11 @@ namespace KhaosSettingsV1
 		{ ID_HUD_ENABLED,  "Unified HUD",           KhaosUI::Check },
 		{ ID_ACT_EDIT_HUD, "Edit HUD (drag/pad)",   KhaosUI::Action },
 		{ ID_HUD_PRESET,   "HUD preset",            KhaosUI::Choice, 0, 0, c_hudPreset, KhaosUI::Count(c_hudPreset) },
-		{ ID_HUD_POS_X,    "HUD X (%)",             KhaosUI::Slider, 5, 95 },
-		{ ID_HUD_POS_Y,    "HUD Y (%)",             KhaosUI::Slider, 5, 95 },
-		{ ID_HUD_SCALE,    "HUD scale (%)",         KhaosUI::Slider, 60, 180 }
+		{ ID_HUD_POS_X,          "HUD X (%)",              KhaosUI::Slider, 5, 95 },
+		{ ID_HUD_POS_Y,          "HUD Y (%)",              KhaosUI::Slider, 5, 95 },
+		{ ID_HUD_SCALE,          "HUD scale (%)",          KhaosUI::Slider, 60, 180 },
+		{ ID_HUD_BG_TRANSPARENT, "Transparent background", KhaosUI::Check },
+		{ ID_HUD_SHOW_BORDER,    "Show border",            KhaosUI::Check }
 	};
 	static const KhaosUI::Setting s_perilous[] = {
 		{ ID_PERILOUS_ENABLED,       "Perilous attacks",        KhaosUI::Check },

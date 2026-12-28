@@ -398,6 +398,8 @@ namespace KhaosHost
 		float	posX;			// 0..100 % da largura
 		float	posY;			// 0..100 % da altura
 		float	scale;			// 0.6..1.8
+		int		bgTransparent;	// 1 = fundo transparente (sem preenchimento)
+		int		showBorder;		// 1 = mostrar borda da caixa
 		int		kochoActive;	// 1 = mostrar barra Kocho
 		float	flow;			// 0..100
 		int		tier;			// 0..3 (Kindled/Surging/Apex)
@@ -420,10 +422,24 @@ namespace KhaosHost
 	};
 	inline HudState & Hud()
 	{
-		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f, 0.0f, 0, 0.5f, 0.36f };
+		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 1, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f, 0.0f, 0, 0.5f, 0.36f };
 		return h;
 	}
-	inline void SetHudState(const HudState & s) { Hud() = s; }
+	inline void SetHudState(const HudState & s)
+	{
+		HudState & cur = Hud();
+		if(St().hudEditMode)
+		{
+			const float px = cur.posX, py = cur.posY;
+			cur = s;
+			cur.posX = px;
+			cur.posY = py;
+		}
+		else
+		{
+			cur = s;
+		}
+	}
 
 	inline int TabCount() { return 6; }
 	inline const char * TabName(int tab)
@@ -2481,21 +2497,35 @@ namespace KhaosHost
 		const bool wantPanel = editMode || ((hs.show != 0) && (hs.kochoActive != 0 || hs.hudAlpha > 0.05f || hs.overdrive != 0 || hs.alertAlpha > 0.05f));
 		const bool wantPeril = !editMode && (hs.show != 0) && (hs.perilActive != 0);
 
+		float sc = hs.scale;
+		if(sc < 0.6f) sc = 0.6f;
+		if(sc > 1.8f) sc = 1.8f;
+
 		if(wantPanel)
 		{
-			const int pw = rc.right - 22;
-			const int ph = (rc.bottom > 80) ? 54 : (rc.bottom - 16);
-			const int px = 11;
-			const int py = rc.bottom - ph - 10;
+			const int padX = (int)(11.0f * sc + 0.5f);
+			const int padB = (int)(10.0f * sc + 0.5f);
+			const int pw = rc.right - padX * 2;
+			const int phTarget = (int)(54.0f * sc + 0.5f);
+			const int ph = (rc.bottom > phTarget + padB + 4) ? phTarget : (rc.bottom - padB - 4);
+			const int px = padX;
+			const int py = rc.bottom - ph - padB;
+			const bool drawBg = (hs.bgTransparent == 0);
+			const bool drawBorder = editMode || (hs.showBorder != 0);
 
-			HBRUSH cardBr = CreateSolidBrush(RGB(14, 16, 22));
-			HPEN cardPen = CreatePen(PS_SOLID, editMode ? 2 : 1,
-				editMode ? RGB(95, 210, 255) : (hs.overdrive ? RGB(245, 190, 70) : RGB(80, 92, 112)));
-			HBRUSH oldBr = (HBRUSH)SelectObject(hdc, cardBr);
-			HPEN oldPen = (HPEN)SelectObject(hdc, cardPen);
-			RoundRect(hdc, px, py, px + pw, py + ph, 10, 10);
-			SelectObject(hdc, oldBr); SelectObject(hdc, oldPen);
-			DeleteObject(cardBr); DeleteObject(cardPen);
+			if(drawBg || drawBorder)
+			{
+				HBRUSH cardBr = drawBg ? CreateSolidBrush(RGB(14, 16, 22)) : (HBRUSH)GetStockObject(NULL_BRUSH);
+				HPEN cardPen = drawBorder ? CreatePen(PS_SOLID, editMode ? 2 : 1,
+					editMode ? RGB(95, 210, 255) : (hs.overdrive ? RGB(245, 190, 70) : RGB(80, 92, 112))) : (HPEN)GetStockObject(NULL_PEN);
+				HBRUSH oldBr = (HBRUSH)SelectObject(hdc, cardBr);
+				HPEN oldPen = (HPEN)SelectObject(hdc, cardPen);
+				const int rnd = (int)(10.0f * sc + 0.5f);
+				RoundRect(hdc, px, py, px + pw, py + ph, rnd, rnd);
+				SelectObject(hdc, oldBr); SelectObject(hdc, oldPen);
+				if(drawBg) DeleteObject(cardBr);
+				if(drawBorder) DeleteObject(cardPen);
+			}
 
 			SetBkMode(hdc, TRANSPARENT);
 			static const char * kRanks[10] = { "F", "E", "D", "C", "B", "A", "S", "SS", "SSS", "Z" };
@@ -2506,26 +2536,31 @@ namespace KhaosHost
 				: (hs.tier == 2 ? RGB(245, 150, 55)
 				: (hs.tier == 1 ? RGB(95, 195, 245) : RGB(155, 168, 188)))));
 
-			HFONT rFont = CreateFontA(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			const int rFontSz = -(int)(22.0f * sc + 0.5f);
+			const int cFontSz = -(int)(13.0f * sc + 0.5f);
+			const int innerX = (int)(10.0f * sc + 0.5f);
+			const int rankRight = (int)(62.0f * sc + 0.5f);
+
+			HFONT rFont = CreateFontA(rFontSz, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
 			HFONT oldF = (HFONT)SelectObject(hdc, rFont);
 			SetTextColor(hdc, tierCol);
-			RECT rRc{ px + 10, py + 4, px + 62, py + 34 };
+			RECT rRc{ px + innerX, py + (int)(4.0f * sc), px + rankRight, py + (int)(34.0f * sc) };
 			DrawTextA(hdc, kRanks[rIdx], -1, &rRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-			HFONT cFont = CreateFontA(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			HFONT cFont = CreateFontA(cFontSz, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
 			SelectObject(hdc, cFont);
 			SetTextColor(hdc, RGB(230, 236, 244));
 			char topLine[64];
-			if(editMode) sprintf_s(topLine, "POS %.0f%% , %.0f%%", hs.posX, hs.posY);
+			if(editMode) sprintf_s(topLine, "POS %.0f%% , %.0f%%  %.0f%%", hs.posX, hs.posY, sc * 100.0f);
 			else if(hs.overdrive) sprintf_s(topLine, "OVERDRIVE %.1fs", hs.odRemain);
 			else sprintf_s(topLine, "FLOW  %d HIT%s", hs.combo, hs.combo == 1 ? "" : "S");
-			RECT tRc{ px + 62, py + 10, px + pw - 10, py + 30 };
+			RECT tRc{ px + rankRight, py + (int)(10.0f * sc), px + pw - innerX, py + (int)(30.0f * sc) };
 			DrawTextA(hdc, topLine, -1, &tRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
 			// Flow bar
-			const int bx = px + 10, by = py + 36, bw = pw - 20, bh = 8;
+			const int bx = px + innerX, by = py + (int)(36.0f * sc + 0.5f), bw = pw - innerX * 2, bh = (int)(8.0f * sc + 0.5f);
 			HBRUSH barBg = CreateSolidBrush(RGB(34, 38, 48));
-			RECT bgRc{ bx, by, bx + bw, by + bh };
+			RECT bgRc{ bx, by, bx + bw, by + (bh > 2 ? bh : 2) };
 			FillRect(hdc, &bgRc, barBg);
 			DeleteObject(barBg);
 
@@ -2536,16 +2571,18 @@ namespace KhaosHost
 			if(fw > 0)
 			{
 				HBRUSH barFg = CreateSolidBrush(tierCol);
-				RECT fgRc{ bx, by, bx + fw, by + bh };
+				RECT fgRc{ bx, by, bx + fw, by + (bh > 2 ? bh : 2) };
 				FillRect(hdc, &fgRc, barFg);
 				DeleteObject(barFg);
 			}
 
 			// Edit banner or Alert line above panel
+			const int hintH = (int)(20.0f * sc + 0.5f);
+			const int hintGap = (int)(4.0f * sc + 0.5f);
 			if(editMode)
 			{
 				HBRUSH hintBr = CreateSolidBrush(RGB(20, 42, 62));
-				RECT hRc{ px, py - 24, px + pw, py - 4 };
+				RECT hRc{ px, py - hintGap - hintH, px + pw, py - hintGap };
 				FillRect(hdc, &hRc, hintBr);
 				DeleteObject(hintBr);
 				SetTextColor(hdc, RGB(150, 225, 255));
@@ -2554,7 +2591,7 @@ namespace KhaosHost
 			else if(hs.alertAlpha > 0.05f && hs.alert[0] != '\0')
 			{
 				SetTextColor(hdc, hs.alertNeg ? RGB(245, 90, 90) : RGB(120, 235, 160));
-				RECT aRc{ px, py - 24, px + pw, py - 4 };
+				RECT aRc{ px, py - hintGap - hintH, px + pw, py - hintGap };
 				DrawTextA(hdc, hs.alert, -1, &aRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 			}
 
@@ -2688,7 +2725,8 @@ namespace KhaosHost
 				const HudState & hs = Hud();
 				const int gw = s_gameRect.right - s_gameRect.left;
 				const int gh = s_gameRect.bottom - s_gameRect.top;
-				const int ow = 232, oh = 122;
+				float sc = hs.scale; if(sc < 0.6f) sc = 0.6f; if(sc > 1.8f) sc = 1.8f;
+				const int ow = (int)(232.0f * sc + 0.5f), oh = (int)(122.0f * sc + 0.5f);
 				int ox = s_gameRect.left + (int)(gw * (hs.posX / 100.0f)) - ow / 2;
 				int oy = s_gameRect.top + (int)(gh * (hs.posY / 100.0f)) - oh / 2;
 				SetWindowPos(hwnd, HWND_TOPMOST, ox, oy, ow, oh, SWP_SHOWWINDOW | SWP_NOACTIVATE);
@@ -2729,7 +2767,8 @@ namespace KhaosHost
 			if(!GetWindowRect(fg, &s_gameRect)) return 0;
 			const int gw = s_gameRect.right - s_gameRect.left;
 			const int gh = s_gameRect.bottom - s_gameRect.top;
-			const int ow = 232, oh = 122;
+			float sc = hs.scale; if(sc < 0.6f) sc = 0.6f; if(sc > 1.8f) sc = 1.8f;
+			const int ow = (int)(232.0f * sc + 0.5f), oh = (int)(122.0f * sc + 0.5f);
 			int ox = s_gameRect.left + (int)(gw * (hs.posX / 100.0f)) - ow / 2;
 			int oy = s_gameRect.top + (int)(gh * (hs.posY / 100.0f)) - oh / 2;
 			SetWindowPos(hwnd, HWND_TOPMOST, ox, oy, ow, oh, SWP_NOACTIVATE | SWP_SHOWWINDOW);

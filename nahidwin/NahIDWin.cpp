@@ -350,7 +350,7 @@ namespace
 		float	parrySlowMoMult;
 		int		dodgeSlowMo, dodgeSlowMoMs, dodgePerfectMs, dodgeIFrames, dodgeCdMs, dodgeKey, dodgeDevice;
 		float	dodgeSlowMoMult;
-		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset;
+		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset, kochoHudBgTransparent, kochoHudShowBorder;
 		int		kochoPass[8];			// v0.50.0: passivas por arma (1 espada, 2 punhal, 3 machado, 4 maca, 5 arco, 6 spellsword, 7 punhos)
 		float	kochoAmpOd, kochoAmpApex, kochoMaxMult;
 		float	kochoDmgBonusPct, kochoHudX, kochoHudY, kochoHudScale;
@@ -914,6 +914,8 @@ namespace
 		c.kochoHudX		= IniF("Kocho", "HudPosX", 84.0f);
 		c.kochoHudY		= IniF("Kocho", "HudPosY", 76.0f);
 		c.kochoHudScale	= IniF("Kocho", "HudScale", 100.0f);
+		c.kochoHudBgTransparent	= IniI("Kocho", "HudBgTransparent", 0);
+		c.kochoHudShowBorder	= IniI("Kocho", "HudShowBorder", 1);
 		c.bossHealthPct	= IniF("Bosses", "HealthPercent", 100.0f);
 		c.bossInvuln	= IniF("Bosses", "InvulnSeconds", 3.0f);
 		c.bossLevelRule	= IniI("Bosses", "UseLevelRule", 0);
@@ -1536,7 +1538,7 @@ namespace
 	bool DeflectActive(DWORD now);
 	void NoteMagicAttacker(UInt32 id, DWORD now);
 	void PlayBlockSound(bool parry, bool isPerfect, TESObjectREFR * at = NULL);
-	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at = NULL);
+	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at = NULL, const char * forceTag = NULL);
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier);
 	bool SendPlayerAnimEvent(const char * ev, const char * why);
 
@@ -1860,11 +1862,13 @@ namespace
 							blocked = true;
 							if(mag > 0.0f)
 							{
+								// Ignora picos secundários anómalos de concentração (ex.: AddTarget duplo com mag=200 em vez de ~8-25)
+								const float effMag = (mag > 60.0f && sl->lastChargeTick != 0 && (DWORD)(now - sl->lastChargeTick) < 150) ? 25.0f : mag;
 								DWORD dt = (DWORD)(now - sl->lastChargeTick);
 								if(dt >= 100)
 								{
 									if(dt > 400) dt = 400;
-									sl->dotAccum += mag * ((float)dt / 1000.0f);
+									sl->dotAccum += effMag * ((float)dt / 1000.0f);
 									sl->lastChargeTick = now;
 									if(sl->dotAccum >= 1.0f)
 									{
@@ -1892,6 +1896,7 @@ namespace
 						{
 							g_deflectOn = 1; g_deflectStart = now;
 							if(!repeatTick && tier == ParryCore::kPerfect) PlayBlockSound(true, true);
+							if(repeatTick) EmitParryFX(false, false, (TESObjectREFR *)Engine::Player(), "magic_block");
 							// v0.55.0: volta a refletir concentracao (raio/fogo/gelo); NahIDWinBridge.psc corta o canal com InterruptCast() apos 0.35s
 							const UInt32 baseSpell = spellId & 0x00FFFFFFu;
 							const bool isConcSpell = (baseSpell == 0x02DD2Au || baseSpell == 0x02B96Bu || baseSpell == 0x02B96Cu || baseSpell == 0x012FCDu || baseSpell == 0x07D996u || baseSpell == 0x03E07Du);
@@ -1915,9 +1920,9 @@ namespace
 							{
 								tgtSrc = isHardLock ? "caster+hard-lock" : "caster+soft-lock";
 							}
-							if(g_cfg.deflectRecast && castable && reflectTarget && reflectTarget->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
+							if(g_cfg.deflectRecast && castable && reflectTarget && reflectTarget->formID != 0x14 && (tier != ParryCore::kNone || (!repeatTick && blockGrace)))
 							{
-								// v0.54.1: devolve apenas no impacto inicial de um Parry/Deflect real com cooldown maior (evita rajadas em concentracao)
+								// v0.55.2: permite devolver durante rajada quando entra numa janela de parry/deflect real; cooldown de 1500 ms por alvo evita spam
 								int slot = 0; bool fire = true;
 								for(int i = 0; i < 4; i++)
 								{
@@ -1929,6 +1934,7 @@ namespace
 									g_reflectId[slot] = reflectTarget->formID;
 									g_reflectTick[slot] = now;
 									SendReflectEvent((TESObjectREFR *)reflectTarget, spellId);
+									EmitParryFX(true, tier == ParryCore::kPerfect, (TESObjectREFR *)Engine::Player(), (tier == ParryCore::kPerfect) ? "magic_perfect" : "magic_deflect");
 									didReflect = true;
 									if(g_cfg.diag) _MESSAGE("DEFLECT TARGET: %08X via %s", (unsigned)reflectTarget->formID, tgtSrc);
 								}
@@ -2815,7 +2821,7 @@ namespace
 	RecentAtk		g_recentAtk[4];
 	volatile LONG	g_ownNotify = 0;		// 1 = chamada vinda do proprio mod (nunca filtrar)
 	void EnsureNotifyHook(TESObjectREFR * ref);
-	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at);
+	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at, const char * forceTag);
 	void PlayerBlockReact(const char * why, bool isPerfect);
 	bool CallNotify(void * holder, void * fn, const BSFixedString * name, bool * result)
 	{
@@ -4041,6 +4047,8 @@ namespace
 		hs.posX = g_cfg.kochoHudX;
 		hs.posY = g_cfg.kochoHudY;
 		hs.scale = g_cfg.kochoHudScale / 100.0f;
+		hs.bgTransparent = g_cfg.kochoHudBgTransparent ? 1 : 0;
+		hs.showBorder = g_cfg.kochoHudShowBorder ? 1 : 0;
 		hs.kochoActive = (g_cfg.momEnabled && (g_kocho.flow > 0.5f || g_kocho.odActive)) ? 1 : 0;
 		hs.flow = g_kocho.flow;
 		hs.tier = g_kocho.tier;
@@ -6787,7 +6795,7 @@ namespace
 		BSFixedString fs(name);
 		return ReadNodeWorldPosRaw(r, &fs.data, out);
 	}
-	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at)
+	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at, const char * forceTag)
 	{
 		if(!g_messaging || !g_cfg.parryFx) return;
 		static DWORD s_lastFxTick = 0;
@@ -6796,7 +6804,7 @@ namespace
 		s_lastFxTick = now;
 		EventDispatcher<PoiseModEvent> * d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
 		if(!d) return;
-		const char * tag = isParry ? (g_cfg.fxStyle == 0 ? (isPerfect ? "inpa_perfect" : "inpa_normal") : (isPerfect ? "perfect" : "normal")) : (g_cfg.fxStyle == 0 ? "inpa_block" : "block");
+		const char * tag = (forceTag && forceTag[0]) ? forceTag : (isParry ? (g_cfg.fxStyle == 0 ? (isPerfect ? "inpa_perfect" : "inpa_normal") : (isPerfect ? "perfect" : "normal")) : (g_cfg.fxStyle == 0 ? "inpa_block" : "block"));
 		const float explId = (float)(isParry ? (isPerfect ? 0xF39874 : 0x14D503) : 0x579A83);
 		// v0.49.3: as faiscas saem da posicao EXACTA do no da arma ("WEAPON") ou do escudo ("SHIELD") do jogador; se o no nao for lido, 60 unidades a frente a 105 de altura.
 		// Vai empacotada em numArg: dx+128 | (dy+128)<<8 | dz<<16 (inteiros exactos num float, relativos ao jogador). O Papyrus desempacota e poe la o efeito.
@@ -6843,8 +6851,8 @@ namespace
 				g_blockReactStopAt = now + (DWORD)(g_cfg.blockReactStopMs > 50 ? g_cfg.blockReactStopMs : 50);
 		}
 		PlayBlockSound(isParry, isPerfect);
-		// Efeito visual apenas no parry; bloqueio normal nao tem faiscas.
-		if(isParry) EmitParryFX(true, isPerfect);
+		// Dispara faiscas tanto no parry como no bloqueio normal (com rate limit de 100 ms em EmitParryFX).
+		EmitParryFX(isParry, isPerfect);
 	}
 	void TickBlockReact(DWORD now)
 	{
@@ -7377,6 +7385,11 @@ namespace
 	void OnBlockUp()
 	{
 		const DWORD now = GetTickCount();
+		if(g_deflectOn || (g_deflectStart && (DWORD)(now - g_deflectStart) < 2500))
+		{
+			DispelRecentHostile(now);
+			g_deflectOn = 0;
+		}
 		ParryCore::OnBlockReleased(0x14, now);
 		g_blockUpTick = now;
 		g_gameBlockOk = 0;
