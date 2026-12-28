@@ -1782,11 +1782,11 @@ namespace
 						{
 							g_deflectOn = 1; g_deflectStart = now;
 							if(!repeatTick && tier == ParryCore::kPerfect) PlayBlockSound(true, true);
-							// v0.54.3: nao envia Spell.Cast() para feiticos de concentracao/canalizacao (causavam raio infinito na espada do jogador)
+							// v0.55.0: volta a refletir concentracao (raio/fogo/gelo); NahIDWinBridge.psc corta o canal com InterruptCast() apos 0.35s
 							const UInt32 baseSpell = spellId & 0x00FFFFFFu;
 							const bool isConcSpell = (baseSpell == 0x02DD2Au || baseSpell == 0x02B96Bu || baseSpell == 0x02B96Cu || baseSpell == 0x012FCDu || baseSpell == 0x07D996u || baseSpell == 0x03E07Du);
 							bool didReflect = false;
-							if(g_cfg.deflectRecast && castable && !isConcSpell && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
+							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
 							{
 								// v0.54.1: devolve apenas no impacto inicial de um Parry/Deflect real com cooldown maior (evita rajadas em concentracao)
 								int slot = 0; bool fire = true;
@@ -1799,7 +1799,7 @@ namespace
 							}
 							static volatile LONG al = 0;
 							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
-								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), didReflect ? " - cast back" : (isConcSpell ? " (concentration, blocked)" : (repeatTick ? " (stream, blocked)" : " (blocked)")));
+								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), didReflect ? (isConcSpell ? " - cast back (conc)" : " - cast back") : (repeatTick ? " (stream, blocked)" : " (blocked)"));
 							return false;	// impede a criacao do ActiveEffect (sem fogo/gelo/veneno/ticks)
 						}
 					}
@@ -7363,6 +7363,7 @@ namespace
 				{
 					if(ev->deviceType == 0 && be->keyMask == 1)
 					{
+						KhaosHost::CapturePopupClose();
 						KhaosHost::SetStatus("Captura cancelada.");
 						KochoSetAlert("CAPTURA CANCELADA", true, GetTickCount());
 						_MESSAGE("dodge key capture canceled (ESC)");
@@ -7373,6 +7374,8 @@ namespace
 						KhaosHost::WriteIniI("SlowMo", "DodgeDevice", -1);
 						g_cfg.dodgeKey = 0;
 						g_cfg.dodgeDevice = -1;
+						KhaosSettingsV1::RefreshDodgeKeyLabel();
+						KhaosHost::CapturePopupShowCaptured(0, 14);
 						KhaosHost::SetStatus("Tecla de dodge reposta para Auto.");
 						_MESSAGE("dodge key reset to Auto");
 					}
@@ -7477,6 +7480,46 @@ namespace
 		return false;
 	}
 
+	static void ApplyCapturedDodgeKey(int dev, UInt32 code, bool cancel, DWORD now)
+	{
+		if(cancel)
+		{
+			KhaosHost::CapturePopupClose();
+			KhaosHost::SetStatus("Captura cancelada.");
+			KochoSetAlert("CAPTURA CANCELADA", true, now);
+			_MESSAGE("dodge key capture canceled (ESC, popup)");
+		}
+		else if(dev == 0 && code == 14)
+		{
+			KhaosHost::WriteIniI("SlowMo", "DodgeKey", 0);
+			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", -1);
+			g_cfg.dodgeKey = 0;
+			g_cfg.dodgeDevice = -1;
+			KhaosSettingsV1::SyncFromIni();
+			KhaosSettingsV1::RefreshDodgeKeyLabel();
+			KhaosHost::CapturePopupShowCaptured(0, 14);
+			KhaosHost::SetStatus("Tecla de dodge reposta para Auto.");
+			_MESSAGE("dodge key reset to Auto (popup)");
+		}
+		else
+		{
+			KhaosHost::WriteIniI("SlowMo", "DodgeKey", (int)code);
+			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", dev);
+			g_cfg.dodgeKey = (int)code;
+			g_cfg.dodgeDevice = dev;
+			KhaosSettingsV1::SyncFromIni();
+			KhaosSettingsV1::RefreshDodgeKeyLabel();
+			KhaosHost::CapturePopupShowCaptured(dev, code);
+			char kname[48] = {};
+			KhaosHost::FormatKeyMaskName((int)code, dev, kname, sizeof(kname));
+			char sbuf[96] = {};
+			sprintf_s(sbuf, "Tecla de dodge guardada: %s", kname);
+			KhaosHost::SetStatus(sbuf);
+			KochoSetAlert("DODGE KEY GUARDADA!", false, now);
+			_MESSAGE("dodge key captured (popup): %s (keyMask=%u device=%d)", kname, (unsigned)code, dev);
+		}
+	}
+
 	static void TickAsyncDodgeBind(DWORD now)
 	{
 		if(!KhaosHost::BindDodgeFlag()) return;
@@ -7487,37 +7530,7 @@ namespace
 		int dev = 0; UInt32 code = 0; bool cancel = false;
 		if(!PollAsyncInput(dev, code, cancel)) return;
 		if(InterlockedCompareExchange(&KhaosHost::BindDodgeFlag(), 0, 1) != 1) return;
-		if(cancel)
-		{
-			KhaosHost::SetStatus("Captura cancelada.");
-			KochoSetAlert("CAPTURA CANCELADA", true, now);
-			_MESSAGE("dodge key capture canceled (ESC, async)");
-		}
-		else if(dev == 0 && code == 14)
-		{
-			KhaosHost::WriteIniI("SlowMo", "DodgeKey", 0);
-			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", -1);
-			g_cfg.dodgeKey = 0;
-			g_cfg.dodgeDevice = -1;
-			KhaosSettingsV1::SyncFromIni();
-			KhaosHost::SetStatus("Tecla de dodge reposta para Auto.");
-			_MESSAGE("dodge key reset to Auto (async)");
-		}
-		else
-		{
-			KhaosHost::WriteIniI("SlowMo", "DodgeKey", (int)code);
-			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", dev);
-			g_cfg.dodgeKey = (int)code;
-			g_cfg.dodgeDevice = dev;
-			KhaosSettingsV1::SyncFromIni();
-			char kname[48] = {};
-			KhaosHost::FormatKeyMaskName((int)code, dev, kname, sizeof(kname));
-			char sbuf[96] = {};
-			sprintf_s(sbuf, "Tecla de dodge guardada: %s", kname);
-			KhaosHost::SetStatus(sbuf);
-			KochoSetAlert("DODGE KEY GUARDADA!", false, now);
-			_MESSAGE("dodge key captured (async): %s (keyMask=%u device=%d)", kname, (unsigned)code, dev);
-		}
+		ApplyCapturedDodgeKey(dev, code, cancel, now);
 	}
 
 	static volatile LONG g_asyncBindThreadRunning = 0;
@@ -7533,6 +7546,7 @@ namespace
 	}
 	static void StartAsyncDodgeBindThread()
 	{
+		KhaosHost::CapturePopupShow();
 		if(InterlockedCompareExchange(&g_asyncBindThreadRunning, 1, 0) != 0) return;
 		HANDLE h = CreateThread(nullptr, 0, AsyncDodgeBindThread, nullptr, 0, nullptr);
 		if(h) CloseHandle(h);
@@ -8400,6 +8414,7 @@ namespace
 			{
 				s_presentTried = true;
 				const bool ok = KhaosHost::InstallPresentHookFromDummy();
+				KhaosHost::StartKochoOverlayFallback();
 				_MESSAGE("HUD Present hook: %s", ok ? "installed (independent of KHA OS)" : "waiting for KHA OS device");
 			}
 			TickKocho(now);

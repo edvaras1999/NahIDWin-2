@@ -287,8 +287,26 @@ namespace KhaosSettingsV1
 		return nullptr;
 	}
 
+	inline char * DodgeKeyLabelBuf() { static char buf[64] = "Dodge Input    (Auto)"; return buf; }
+	inline void RefreshDodgeKeyLabel()
+	{
+		const int key = KhaosHost::ReadIniI("SlowMo", "DodgeKey", 0);
+		const int dev = KhaosHost::ReadIniI("SlowMo", "DodgeDevice", -1);
+		if(key <= 0 || dev < 0)
+		{
+			sprintf_s(DodgeKeyLabelBuf(), 64, "Dodge Input    (Auto)");
+		}
+		else
+		{
+			char kn[40] = { 0 };
+			KhaosHost::FormatKeyMaskName(key, dev, kn, sizeof(kn));
+			sprintf_s(DodgeKeyLabelBuf(), 64, "Dodge Input    (%s)", kn);
+		}
+	}
+
 	inline void SyncFromIni()
 	{
+		RefreshDodgeKeyLabel();
 		float * cache = Cache();
 		for(unsigned i = 0; i < KhaosUI::Count(g_bindings); ++i)
 		{
@@ -320,6 +338,7 @@ namespace KhaosSettingsV1
 			KhaosHost::BindDodgeArmedTick() = GetTickCount();
 			InterlockedExchange(&KhaosHost::BindDodgeFlag(), 1);
 			if(KhaosHost::BindDodgeStartHook()) KhaosHost::BindDodgeStartHook()();
+			else KhaosHost::CapturePopupShow();
 			KhaosHost::SetStatus("Prima qualquer tecla/botao agora (ESC cancela, Backspace=Auto).");
 			return;
 		}
@@ -428,14 +447,14 @@ namespace KhaosSettingsV1
 		{ ID_SLOWMO_PARRY_MULT,    "Time multiplier", KhaosUI::Slider, 0.10f, 1.0f },
 		{ ID_SLOWMO_PARRY_MS,      "Duration (ms)",   KhaosUI::Slider, 50, 1000 }
 	};
-	static const KhaosUI::Setting s_perfectDodge[] = {
+	static KhaosUI::Setting s_perfectDodge[] = {
 		{ ID_PDODGE_ENABLED,     "Perfect dodge",          KhaosUI::Check },
 		{ ID_PDODGE_MULT,        "Time multiplier",        KhaosUI::Slider, 0.10f, 1.0f },
 		{ ID_PDODGE_MS,          "Slow-mo duration (ms)",  KhaosUI::Slider, 50, 1200 },
 		{ ID_PDODGE_WINDOW_MS,   "Dodge window (ms)",      KhaosUI::Slider, 50, 600 },
 		{ ID_PDODGE_IFRAMES,     "I-frames (zero dmg)",    KhaosUI::Check },
 		{ ID_PDODGE_COOLDOWN_MS, "Cooldown (ms)",          KhaosUI::Slider, 0, 5000 },
-		{ ID_ACT_BIND_DODGE,     "Capture dodge key",      KhaosUI::Action }
+		{ ID_ACT_BIND_DODGE,     DodgeKeyLabelBuf(),       KhaosUI::Action }
 	};
 	static const KhaosUI::Group g_parry[] = {
 		{ "PARRY",          s_parry,        KhaosUI::Count(s_parry),        0 },

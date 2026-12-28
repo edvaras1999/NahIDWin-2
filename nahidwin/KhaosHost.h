@@ -1854,10 +1854,13 @@ namespace KhaosHost
 		sb->Release();
 	}
 
+	inline volatile LONG & PresentHookActive() { static volatile LONG a = 0; return a; }
+
 	inline HRESULT WINAPI HookPresent(IDirect3DDevice9 * dev, const RECT * src, const RECT * dst, HWND hwnd, const RGNDATA * dirty)
 	{
 		if(!InHudPresent() && dev)
 		{
+			InterlockedExchange(&PresentHookActive(), 1);
 			static bool s_loggedFirst = false;
 			if(!s_loggedFirst && Cbs().onLog) { s_loggedFirst = true; Cbs().onLog("HUD Present hook: first frame reached"); }
 			InHudPresent() = true;
@@ -2229,5 +2232,420 @@ namespace KhaosHost
 			return true;
 		}
 		return false;
+	}
+
+	// =========================================================================
+	// v0.55.0: SkyDodge-style CapturePopup (Nordic themed, live KHA-OS theme)
+	// =========================================================================
+	struct CapturePopupState
+	{
+		HWND hwnd = nullptr;
+		HWND prevFg = nullptr;
+		HANDLE thread = nullptr;
+		CRITICAL_SECTION lock{};
+		bool lockInit = false;
+		bool captured = false;
+		char keyText[64] = { 0 };
+		COLORREF bg = RGB(16, 18, 22);
+		COLORREF border = RGB(107, 116, 130);
+		COLORREF frameBg = RGB(24, 27, 33);
+		COLORREF text = RGB(232, 236, 242);
+		COLORREF textDim = RGB(140, 149, 164);
+		COLORREF accent = RGB(220, 230, 242);
+		COLORREF saved = RGB(118, 185, 138);
+		int rounding = 8;
+		int frameRounding = 5;
+	};
+	inline CapturePopupState & CapPopup() { static CapturePopupState s; return s; }
+
+	inline COLORREF CapToColorRef(const float rgba[4])
+	{
+		auto clampB = [](float v) -> BYTE {
+			if(v < 0.0f) v = 0.0f;
+			if(v > 1.0f) v = 1.0f;
+			return (BYTE)(v * 255.0f + 0.5f);
+		};
+		return RGB(clampB(rgba[0]), clampB(rgba[1]), clampB(rgba[2]));
+	}
+
+	inline void CapReadKhaosTheme(CapturePopupState & st)
+	{
+		HMODULE mod = GetModuleHandleA("KHAOS.dll");
+		if(!mod) return;
+		auto getSnap = (KHAOS_UI_GetThemeSnapshotFn)GetProcAddress(mod, "KHAOS_UI_GetThemeSnapshot");
+		if(!getSnap) return;
+		KHAOS_UI_ThemeSnapshot snap{};
+		snap.apiVersion = KHAOS_UI_THEME_API_VERSION;
+		snap.structSize = sizeof(snap);
+		if(!getSnap(&snap) || snap.colorCount < KHAOS_UI_COLOR_COUNT) return;
+		st.bg = CapToColorRef(snap.colors[KHAOS_UI_COLOR_POPUP_BG]);
+		st.border = CapToColorRef(snap.colors[KHAOS_UI_COLOR_BORDER]);
+		st.frameBg = CapToColorRef(snap.colors[KHAOS_UI_COLOR_FRAME_BG]);
+		st.text = CapToColorRef(snap.colors[KHAOS_UI_COLOR_TEXT]);
+		st.textDim = CapToColorRef(snap.colors[KHAOS_UI_COLOR_TEXT_DISABLED]);
+		st.accent = CapToColorRef(snap.colors[KHAOS_UI_COLOR_CHECK_MARK]);
+		st.rounding = (int)((snap.popupRounding > 0.f ? snap.popupRounding : snap.windowRounding) + 0.5f);
+		st.frameRounding = (int)(snap.frameRounding + 0.5f);
+		if(st.rounding < 2) st.rounding = 4;
+		if(st.frameRounding < 2) st.frameRounding = 4;
+	}
+
+	inline void CapEnsureLock()
+	{
+		auto & st = CapPopup();
+		if(!st.lockInit) { InitializeCriticalSection(&st.lock); st.lockInit = true; }
+	}
+
+	inline void CapRestoreFocus()
+	{
+		auto & st = CapPopup();
+		if(st.prevFg && IsWindow(st.prevFg)) SetForegroundWindow(st.prevFg);
+		st.prevFg = nullptr;
+	}
+
+	inline LRESULT CALLBACK CapPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+	{
+		constexpr UINT_PTR kTimerAutoClose = 1001;
+		constexpr UINT WM_CAP_SHOW = WM_APP + 1;
+		constexpr UINT WM_CAP_CAPTURED = WM_APP + 2;
+		constexpr UINT WM_CAP_CLOSE = WM_APP + 3;
+		auto & st = CapPopup();
+		switch(msg)
+		{
+		case WM_PAINT:
+		{
+			PAINTSTRUCT ps;
+			HDC hdc = BeginPaint(hwnd, &ps);
+			RECT rc; GetClientRect(hwnd, &rc);
+			bool captured = false; char text[64] = { 0 };
+			EnterCriticalSection(&st.lock);
+			captured = st.captured;
+			strncpy_s(text, st.keyText, _TRUNCATE);
+			const COLORREF bgC = st.bg, brdC = st.border, frmC = st.frameBg, txtC = st.text, dimC = st.textDim, accC = st.accent, savC = st.saved;
+			const int rnd = st.rounding, frnd = st.frameRounding;
+			LeaveCriticalSection(&st.lock);
+
+			HBRUSH bg = CreateSolidBrush(bgC);
+			FillRect(hdc, &rc, bg);
+			DeleteObject(bg);
+
+			HPEN outerPen = CreatePen(PS_SOLID, 1, brdC);
+			HPEN oldPen = (HPEN)SelectObject(hdc, outerPen);
+			HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+			RoundRect(hdc, 0, 0, rc.right, rc.bottom, rnd * 2, rnd * 2);
+			SelectObject(hdc, oldBrush); SelectObject(hdc, oldPen); DeleteObject(outerPen);
+
+			SetBkMode(hdc, TRANSPARENT);
+			HFONT titleFont = CreateFontA(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			HFONT oldFont = (HFONT)SelectObject(hdc, titleFont);
+			SetTextColor(hdc, txtC);
+			RECT titleRc{ 20, 12, rc.right - 20, 32 };
+			DrawTextA(hdc, "DODGE INPUT", -1, &titleRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+			RECT boxRc{ 26, 38, rc.right - 26, 80 };
+			HBRUSH boxBg = CreateSolidBrush(frmC);
+			oldBrush = (HBRUSH)SelectObject(hdc, boxBg);
+			HPEN boxPen = CreatePen(PS_SOLID, captured ? 2 : 1, captured ? savC : accC);
+			oldPen = (HPEN)SelectObject(hdc, boxPen);
+			RoundRect(hdc, boxRc.left, boxRc.top, boxRc.right, boxRc.bottom, frnd * 2, frnd * 2);
+			SelectObject(hdc, oldBrush); SelectObject(hdc, oldPen);
+			DeleteObject(boxBg); DeleteObject(boxPen);
+
+			HFONT keyFont = CreateFontA(-16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			SelectObject(hdc, keyFont);
+			SetTextColor(hdc, captured ? savC : txtC);
+			if(text[0] != '\0') DrawTextA(hdc, text, -1, &boxRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+			HFONT hintFont = CreateFontA(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			SelectObject(hdc, hintFont);
+			SetTextColor(hdc, dimC);
+			RECT hintRc{ 14, 88, rc.right - 14, 108 };
+			DrawTextA(hdc, captured ? "Saved" : "Press a key or Esc to cancel (Backspace = Auto).", -1, &hintRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+			SelectObject(hdc, oldFont);
+			DeleteObject(titleFont); DeleteObject(keyFont); DeleteObject(hintFont);
+			EndPaint(hwnd, &ps);
+			return 0;
+		}
+		case WM_CAP_SHOW:
+			KillTimer(hwnd, kTimerAutoClose);
+			if(!st.prevFg) { HWND fg = GetForegroundWindow(); if(fg && fg != hwnd) st.prevFg = fg; }
+			ShowWindow(hwnd, SW_SHOW);
+			SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+			SetForegroundWindow(hwnd);
+			SetFocus(hwnd);
+			InvalidateRect(hwnd, nullptr, TRUE);
+			return 0;
+		case WM_CAP_CAPTURED:
+			InvalidateRect(hwnd, nullptr, TRUE);
+			SetTimer(hwnd, kTimerAutoClose, 420, nullptr);
+			return 0;
+		case WM_CAP_CLOSE:
+			KillTimer(hwnd, kTimerAutoClose);
+			ShowWindow(hwnd, SW_HIDE);
+			CapRestoreFocus();
+			return 0;
+		case WM_TIMER:
+			if(wp == kTimerAutoClose)
+			{
+				KillTimer(hwnd, kTimerAutoClose);
+				ShowWindow(hwnd, SW_HIDE);
+				CapRestoreFocus();
+			}
+			return 0;
+		default:
+			return DefWindowProcA(hwnd, msg, wp, lp);
+		}
+	}
+
+	inline DWORD WINAPI CapPopupThreadProc(LPVOID)
+	{
+		WNDCLASSEXA wc{};
+		wc.cbSize = sizeof(wc);
+		wc.lpfnWndProc = CapPopupProc;
+		wc.hInstance = GetModuleHandleA(nullptr);
+		wc.lpszClassName = "NahIDWin_CapturePopupWnd";
+		wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+		RegisterClassExA(&wc);
+
+		const int w = 340, h = 118;
+		const int sx = GetSystemMetrics(SM_CXSCREEN);
+		HWND hwnd = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NahIDWin_CapturePopupWnd", "NahIDWin Capture", WS_POPUP, (sx - w) / 2, 72, w, h, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+		if(!hwnd) return 0;
+		HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 16, 16);
+		SetWindowRgn(hwnd, rgn, TRUE);
+		CapPopup().hwnd = hwnd;
+		PostMessageA(hwnd, WM_APP + 1, 0, 0);
+
+		MSG msg;
+		while(GetMessageA(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+		return 0;
+	}
+
+	inline void CapturePopupShow()
+	{
+		CapEnsureLock();
+		auto & st = CapPopup();
+		EnterCriticalSection(&st.lock);
+		CapReadKhaosTheme(st);
+		st.captured = false;
+		st.keyText[0] = '\0';
+		LeaveCriticalSection(&st.lock);
+		if(!st.hwnd)
+		{
+			if(!st.thread) st.thread = CreateThread(nullptr, 0, CapPopupThreadProc, nullptr, 0, nullptr);
+			return;
+		}
+		PostMessageA(st.hwnd, WM_APP + 1, 0, 0);
+	}
+
+	inline void CapturePopupShowCaptured(int device, unsigned int code)
+	{
+		CapEnsureLock();
+		char name[48] = { 0 };
+		if(device == 0 && code == 14) strncpy_s(name, "Auto", _TRUNCATE);
+		else FormatKeyMaskName((int)code, device, name, sizeof(name));
+		auto & st = CapPopup();
+		EnterCriticalSection(&st.lock);
+		st.captured = true;
+		strncpy_s(st.keyText, name, _TRUNCATE);
+		LeaveCriticalSection(&st.lock);
+		if(st.hwnd) PostMessageA(st.hwnd, WM_APP + 2, 0, 0);
+	}
+
+	inline void CapturePopupClose()
+	{
+		auto & st = CapPopup();
+		if(st.hwnd) PostMessageA(st.hwnd, WM_APP + 3, 0, 0);
+	}
+
+	// =========================================================================
+	// v0.55.0: Kocho HUD Win32 Layered Overlay Fallback (independent of D3D9)
+	// =========================================================================
+	inline volatile LONG & KochoOverlayStarted() { static volatile LONG s = 0; return s; }
+	inline DWORD & KochoOverlayStartTick() { static DWORD t = 0; return t; }
+
+	inline void KochoOverlayPaint(HWND hwnd)
+	{
+		PAINTSTRUCT ps;
+		HDC hdc = BeginPaint(hwnd, &ps);
+		RECT rc; GetClientRect(hwnd, &rc);
+
+		const COLORREF kKey = RGB(1, 0, 1);
+		HBRUSH keyBr = CreateSolidBrush(kKey);
+		FillRect(hdc, &rc, keyBr);
+		DeleteObject(keyBr);
+
+		const HudState & hs = Hud();
+		const bool wantPanel = (hs.show != 0) && (hs.kochoActive != 0 || hs.hudAlpha > 0.05f || hs.overdrive != 0 || hs.alertAlpha > 0.05f);
+		const bool wantPeril = (hs.show != 0) && (hs.perilActive != 0);
+
+		if(wantPanel)
+		{
+			const int pw = 210, ph = 54;
+			const int px = 10, py = rc.bottom - ph - 10;
+
+			HBRUSH cardBr = CreateSolidBrush(RGB(14, 16, 22));
+			HPEN cardPen = CreatePen(PS_SOLID, 1, hs.overdrive ? RGB(245, 190, 70) : RGB(80, 92, 112));
+			HBRUSH oldBr = (HBRUSH)SelectObject(hdc, cardBr);
+			HPEN oldPen = (HPEN)SelectObject(hdc, cardPen);
+			RoundRect(hdc, px, py, px + pw, py + ph, 10, 10);
+			SelectObject(hdc, oldBr); SelectObject(hdc, oldPen);
+			DeleteObject(cardBr); DeleteObject(cardPen);
+
+			SetBkMode(hdc, TRANSPARENT);
+			static const char * kRanks[10] = { "F", "E", "D", "C", "B", "A", "S", "SS", "SSS", "Z" };
+			const int rIdx = (hs.rank < 0) ? 0 : (hs.rank > 9 ? 9 : hs.rank);
+			const COLORREF tierCol = hs.overdrive ? RGB(255, 200, 70)
+				: (hs.tier >= 3 ? RGB(240, 85, 85)
+				: (hs.tier == 2 ? RGB(245, 150, 55)
+				: (hs.tier == 1 ? RGB(95, 195, 245) : RGB(155, 168, 188))));
+
+			HFONT rFont = CreateFontA(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			HFONT oldF = (HFONT)SelectObject(hdc, rFont);
+			SetTextColor(hdc, tierCol);
+			RECT rRc{ px + 10, py + 4, px + 62, py + 34 };
+			DrawTextA(hdc, kRanks[rIdx], -1, &rRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+			HFONT cFont = CreateFontA(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			SelectObject(hdc, cFont);
+			SetTextColor(hdc, RGB(230, 236, 244));
+			char topLine[64];
+			if(hs.overdrive) sprintf_s(topLine, "OVERDRIVE %.1fs", hs.odRemain);
+			else sprintf_s(topLine, "FLOW  %d HIT%s", hs.combo, hs.combo == 1 ? "" : "S");
+			RECT tRc{ px + 62, py + 10, px + pw - 10, py + 30 };
+			DrawTextA(hdc, topLine, -1, &tRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+			// Flow bar
+			const int bx = px + 10, by = py + 36, bw = pw - 20, bh = 8;
+			HBRUSH barBg = CreateSolidBrush(RGB(34, 38, 48));
+			RECT bgRc{ bx, by, bx + bw, by + bh };
+			FillRect(hdc, &bgRc, barBg);
+			DeleteObject(barBg);
+
+			float frac = hs.overdrive ? (hs.odMax > 0.01f ? hs.odRemain / hs.odMax : 0.0f) : (hs.flow / 100.0f);
+			if(frac < 0.0f) frac = 0.0f;
+			if(frac > 1.0f) frac = 1.0f;
+			const int fw = (int)(bw * frac + 0.5f);
+			if(fw > 0)
+			{
+				HBRUSH barFg = CreateSolidBrush(tierCol);
+				RECT fgRc{ bx, by, bx + fw, by + bh };
+				FillRect(hdc, &fgRc, barFg);
+				DeleteObject(barFg);
+			}
+
+			// Alert line above panel
+			if(hs.alertAlpha > 0.05f && hs.alert[0] != '\0')
+			{
+				SetTextColor(hdc, hs.alertNeg ? RGB(245, 90, 90) : RGB(120, 235, 160));
+				RECT aRc{ px, py - 24, px + pw, py - 4 };
+				DrawTextA(hdc, hs.alert, -1, &aRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+			}
+
+			SelectObject(hdc, oldF);
+			DeleteObject(rFont); DeleteObject(cFont);
+		}
+
+		if(wantPeril)
+		{
+			const int bx = 10, by = 6, bw = 210, bh = 22;
+			HBRUSH pBr = CreateSolidBrush(hs.perilIsBoss ? RGB(175, 30, 30) : RGB(195, 115, 25));
+			RECT pRc{ bx, by, bx + bw, by + bh };
+			FillRect(hdc, &pRc, pBr);
+			DeleteObject(pBr);
+			SetBkMode(hdc, TRANSPARENT);
+			HFONT pFont = CreateFontA(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+			HFONT oldF = (HFONT)SelectObject(hdc, pFont);
+			SetTextColor(hdc, RGB(255, 255, 255));
+			DrawTextA(hdc, hs.perilIsBoss ? "! BOSS PERILOUS !" : "! PERILOUS !", -1, &pRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+			SelectObject(hdc, oldF);
+			DeleteObject(pFont);
+		}
+
+		EndPaint(hwnd, &ps);
+	}
+
+	inline LRESULT CALLBACK KochoOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+	{
+		if(msg == WM_PAINT) { KochoOverlayPaint(hwnd); return 0; }
+		if(msg == WM_TIMER && wp == 2001)
+		{
+			// If D3D9 Present hook became active, keep Win32 overlay hidden
+			if(PresentHookActive() || IsMenuOpen() || Hud().show == 0)
+			{
+				ShowWindow(hwnd, SW_HIDE);
+				return 0;
+			}
+			// Wait 1.5s grace period before falling back to Win32 overlay
+			if((DWORD)(GetTickCount() - KochoOverlayStartTick()) < 1500)
+			{
+				ShowWindow(hwnd, SW_HIDE);
+				return 0;
+			}
+			HWND fg = GetForegroundWindow();
+			DWORD fgPid = 0;
+			if(fg) GetWindowThreadProcessId(fg, &fgPid);
+			if(fgPid != GetCurrentProcessId())
+			{
+				ShowWindow(hwnd, SW_HIDE);
+				return 0;
+			}
+			static bool s_loggedActive = false;
+			if(!s_loggedActive && Cbs().onLog) { s_loggedActive = true; Cbs().onLog("Kocho Overlay HUD: active (Win32 layered fallback, Present hook idle)"); }
+
+			const HudState & hs = Hud();
+			const bool anyVis = (hs.kochoActive != 0 || hs.hudAlpha > 0.05f || hs.overdrive != 0 || hs.alertAlpha > 0.05f || hs.perilActive != 0);
+			if(!anyVis)
+			{
+				ShowWindow(hwnd, SW_HIDE);
+				return 0;
+			}
+
+			RECT gr{};
+			if(!GetWindowRect(fg, &gr)) return 0;
+			const int gw = gr.right - gr.left;
+			const int gh = gr.bottom - gr.top;
+			const int ow = 232, oh = 122;
+			int ox = gr.left + (int)(gw * (hs.posX / 100.0f)) - ow / 2;
+			int oy = gr.top + (int)(gh * (hs.posY / 100.0f)) - oh / 2;
+			SetWindowPos(hwnd, HWND_TOPMOST, ox, oy, ow, oh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+			InvalidateRect(hwnd, nullptr, FALSE);
+			return 0;
+		}
+		return DefWindowProcA(hwnd, msg, wp, lp);
+	}
+
+	inline DWORD WINAPI KochoOverlayThreadProc(LPVOID)
+	{
+		WNDCLASSEXA wc{};
+		wc.cbSize = sizeof(wc);
+		wc.lpfnWndProc = KochoOverlayProc;
+		wc.hInstance = GetModuleHandleA(nullptr);
+		wc.lpszClassName = "NahIDWin_KochoOverlayWnd";
+		RegisterClassExA(&wc);
+
+		HWND hwnd = CreateWindowExA(
+			WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+			"NahIDWin_KochoOverlayWnd", "",
+			WS_POPUP,
+			0, 0, 232, 122,
+			nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+		if(!hwnd) return 0;
+		SetLayeredWindowAttributes(hwnd, RGB(1, 0, 1), 0, LWA_COLORKEY);
+		SetTimer(hwnd, 2001, 33, nullptr);
+
+		MSG msg;
+		while(GetMessageA(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+		return 0;
+	}
+
+	inline void StartKochoOverlayFallback()
+	{
+		if(InterlockedCompareExchange(&KochoOverlayStarted(), 1, 0) != 0) return;
+		KochoOverlayStartTick() = GetTickCount();
+		HANDLE h = CreateThread(nullptr, 0, KochoOverlayThreadProc, nullptr, 0, nullptr);
+		if(h) CloseHandle(h);
+		else InterlockedExchange(&KochoOverlayStarted(), 0);
 	}
 }
