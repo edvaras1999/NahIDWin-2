@@ -425,21 +425,7 @@ namespace KhaosHost
 		static HudState h = { 1, 0, 84.0f, 76.0f, 1.0f, 0, 1, 0, 0.0f, 0, 0, 0, 0, 0.0f, 8.0f, 0, {0}, 0, 0.0f, 0, 0, 0.0f, 0.0f, 0, 0.5f, 0.36f };
 		return h;
 	}
-	inline void SetHudState(const HudState & s)
-	{
-		HudState & cur = Hud();
-		if(St().hudEditMode)
-		{
-			const float px = cur.posX, py = cur.posY;
-			cur = s;
-			cur.posX = px;
-			cur.posY = py;
-		}
-		else
-		{
-			cur = s;
-		}
-	}
+	inline void SetHudState(const HudState & s);
 
 	inline int TabCount() { return 6; }
 	inline const char * TabName(int tab)
@@ -711,6 +697,21 @@ namespace KhaosHost
 	};
 
 	inline MenuState & St() { static MenuState s; return s; }
+	inline void SetHudState(const HudState & s)
+	{
+		HudState & cur = Hud();
+		if(St().hudEditMode)
+		{
+			const float px = cur.posX, py = cur.posY;
+			cur = s;
+			cur.posX = px;
+			cur.posY = py;
+		}
+		else
+		{
+			cur = s;
+		}
+	}
 
 	inline void SetStatus(const char * msg)
 	{
