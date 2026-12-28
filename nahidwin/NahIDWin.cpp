@@ -1752,7 +1752,7 @@ namespace
 						float effTot = (mag > 0.0f) ? mag * ((dur > 1.0f) ? ((dur < 10.0f) ? dur : 10.0f) : 1.0f) : 0.0f;
 						if(effTot < g_cfg.deflectMinDmg) effTot = g_cfg.deflectMinDmg;
 						const UInt32 repKey = (spellId * 31u) ^ (caster ? caster->formID : 0u);
-						const bool repeatTick = (repKey == g_lastAddTargetReflectKey && (DWORD)(now - g_lastAddTargetReflectTick) < 300);
+						const bool repeatTick = (repKey == g_lastAddTargetReflectKey && (DWORD)(now - g_lastAddTargetReflectTick) < 1000);
 						Actor * atkActor = (caster && caster->formType == kFormType_Character) ? (Actor *)caster : nullptr;
 						bool blocked = false;
 						if(repeatTick)
@@ -1782,20 +1782,21 @@ namespace
 						{
 							g_deflectOn = 1; g_deflectStart = now;
 							if(!repeatTick && tier == ParryCore::kPerfect) PlayBlockSound(true, true);
+							bool didReflect = false;
 							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
 							{
-								// v0.54.0: devolve apenas no impacto inicial de um Parry/Deflect real (nao vira metralhadora em rajadas/concentracao)
+								// v0.54.1: devolve apenas no impacto inicial de um Parry/Deflect real com cooldown maior (evita rajadas em concentracao)
 								int slot = 0; bool fire = true;
 								for(int i = 0; i < 4; i++)
 								{
-									if(g_reflectId[i] == atkActor->formID) { slot = i; if(now - g_reflectTick[i] < 500) fire = false; break; }
+									if(g_reflectId[i] == atkActor->formID) { slot = i; if(now - g_reflectTick[i] < 1500) fire = false; break; }
 									if(g_reflectTick[i] < g_reflectTick[slot]) slot = i;
 								}
-								if(fire) { g_reflectId[slot] = atkActor->formID; g_reflectTick[slot] = now; SendReflectEvent((TESObjectREFR *)atkActor, spellId); }
+								if(fire) { g_reflectId[slot] = atkActor->formID; g_reflectTick[slot] = now; SendReflectEvent((TESObjectREFR *)atkActor, spellId); didReflect = true; }
 							}
 							static volatile LONG al = 0;
 							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
-								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), repeatTick ? " (same spell, free)" : " - cast back");
+								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), didReflect ? " - cast back" : (repeatTick ? " (stream, blocked)" : " (blocked)"));
 							return false;	// impede a criacao do ActiveEffect (sem fogo/gelo/veneno/ticks)
 						}
 					}
@@ -7495,6 +7496,7 @@ namespace
 			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", -1);
 			g_cfg.dodgeKey = 0;
 			g_cfg.dodgeDevice = -1;
+			KhaosSettingsV1::SyncFromIni();
 			KhaosHost::SetStatus("Tecla de dodge reposta para Auto.");
 			_MESSAGE("dodge key reset to Auto (async)");
 		}
@@ -7504,6 +7506,7 @@ namespace
 			KhaosHost::WriteIniI("SlowMo", "DodgeDevice", dev);
 			g_cfg.dodgeKey = (int)code;
 			g_cfg.dodgeDevice = dev;
+			KhaosSettingsV1::SyncFromIni();
 			char kname[48] = {};
 			KhaosHost::FormatKeyMaskName((int)code, dev, kname, sizeof(kname));
 			char sbuf[96] = {};
@@ -7512,6 +7515,25 @@ namespace
 			KochoSetAlert("DODGE KEY GUARDADA!", false, now);
 			_MESSAGE("dodge key captured (async): %s (keyMask=%u device=%d)", kname, (unsigned)code, dev);
 		}
+	}
+
+	static volatile LONG g_asyncBindThreadRunning = 0;
+	static DWORD WINAPI AsyncDodgeBindThread(LPVOID)
+	{
+		while(KhaosHost::BindDodgeFlag())
+		{
+			TickAsyncDodgeBind(GetTickCount());
+			Sleep(16);
+		}
+		InterlockedExchange(&g_asyncBindThreadRunning, 0);
+		return 0;
+	}
+	static void StartAsyncDodgeBindThread()
+	{
+		if(InterlockedCompareExchange(&g_asyncBindThreadRunning, 1, 0) != 0) return;
+		HANDLE h = CreateThread(nullptr, 0, AsyncDodgeBindThread, nullptr, 0, nullptr);
+		if(h) CloseHandle(h);
+		else InterlockedExchange(&g_asyncBindThreadRunning, 0);
 	}
 
 	class InputSink : public BSTEventSink<InputEvent>
@@ -8346,6 +8368,7 @@ namespace
 	void PlayerFrame(DWORD now)
 	{
 		ModSwitchTick(now);
+		TickAsyncDodgeBind(now); // v0.54.2: corre mesmo com menu KHA-OS ou pausa abertos
 		const bool ready = ModOn() && g_dataLoaded && Engine::Player() && !AnyMenuOpen() && (LONG)(now - g_settleUntil) >= 0;
 		if(!ready) return;
 		MaybeReloadConfig(now);	// v0.26.2: o MCM grava o .ini sem recarregar; aqui a DLL repara e recarrega uma vez
@@ -8368,7 +8391,6 @@ namespace
 			TickNpcReact(now);
 			TickParryCap(now);
 			TickBlockReact(now);
-			TickAsyncDodgeBind(now);
 			TickPerilous(now);
 			static bool s_presentTried = false;
 			if(!s_presentTried && g_cfg.kochoHudEnabled)
@@ -8706,6 +8728,7 @@ bool SKSEPlugin_Load(const SKSEInterface * skse)
 	ResolveIniPath();
 	KhaosHost::SetIniPath(g_iniPath);
 	KhaosHost::SetCallbacks(&KhaosOnConfigChanged, &KhaosOnRecoverGame, &KhaosOnApplyProfile, &KhaosOnResetDefaults, [](const char * m) { _MESSAGE("%s", m); });
+	KhaosHost::BindDodgeStartHook() = &StartAsyncDodgeBindThread;
 	LoadConfig();
 	KhaosSettingsV1::SyncFromIni();
 	g_messaging = (SKSEMessagingInterface *)skse->QueryInterface(kInterface_Messaging);

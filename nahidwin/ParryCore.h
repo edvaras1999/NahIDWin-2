@@ -83,13 +83,10 @@ namespace ParryCore
 		st.blockHeld = 1;
 		st.blockUpTick = 0;
 		st.guardMet = 0;
-		// GuardTaps: se o cooldown ja expirou, limpa o contador de spam
-		if(st.tapCooldownUntil && (LONG)(now - st.tapCooldownUntil) >= 0)
-		{
-			st.wastedTaps = 0;
-			st.tapCooldownUntil = 0;
-		}
-		st.tapPenalty = (st.wastedTaps == 0) ? 0 : (st.wastedTaps == 1 ? 1 : 2);
+		// v0.54.1: GuardTaps penalty desativado (estava a bloquear Perfect Parries reais de 109-281 ms dentro da janela de 400 ms)
+		st.wastedTaps = 0;
+		st.tapCooldownUntil = 0;
+		st.tapPenalty = 0;
 		// Respeita cooldown: so abre uma nova janela de parry se passou tempo suficiente desde o ultimo parry/janela
 		if(cfg.cooldownMs <= 0 || st.lastTriggerTick == 0 || (DWORD)(now - st.lastTriggerTick) >= (DWORD)cfg.cooldownMs)
 		{
@@ -107,15 +104,7 @@ namespace ParryCore
 	{
 		Lock();
 		ActorState & st = States()[actorId];
-		if(st.blockHeld && !st.guardMet && st.blockDownTick != 0)
-		{
-			const DWORD heldMs = (DWORD)(now - st.blockDownTick);
-			if(heldMs < 650)
-			{
-				st.wastedTaps++;
-				st.tapCooldownUntil = now + 1200;
-			}
-		}
+		// v0.54.1: nao penaliza taps de leitura antes do ataque
 		st.blockUpTick = now;
 		st.blockHeld = 0;
 		Unlock();
@@ -155,12 +144,10 @@ namespace ParryCore
 
 		if(cfg.requireHeld && !st.blockHeld) return kNone;
 		if(!st.blockDownTick) return kNone;
-		if(st.tapPenalty >= 2) return kNone;
-
 		const DWORD elapsed = (DWORD)(now - st.blockDownTick);
 		if(elapsed > (DWORD)cfg.normalWindowMs) return kNone;
 
-		if(st.tapPenalty == 0 && cfg.perfectWindowMs > 0 && elapsed <= (DWORD)cfg.perfectWindowMs)
+		if(cfg.perfectWindowMs > 0 && elapsed <= (DWORD)cfg.perfectWindowMs)
 			return kPerfect;
 		return kNormal;
 	}

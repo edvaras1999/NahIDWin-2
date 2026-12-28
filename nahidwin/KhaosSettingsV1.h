@@ -319,6 +319,7 @@ namespace KhaosSettingsV1
 		{
 			KhaosHost::BindDodgeArmedTick() = GetTickCount();
 			InterlockedExchange(&KhaosHost::BindDodgeFlag(), 1);
+			if(KhaosHost::BindDodgeStartHook()) KhaosHost::BindDodgeStartHook()();
 			KhaosHost::SetStatus("Prima qualquer tecla/botao agora (ESC cancela, Backspace=Auto).");
 			return;
 		}

@@ -237,6 +237,7 @@ namespace KhaosHost
 	};
 	inline volatile LONG & BindDodgeFlag() { static volatile LONG f = 0; return f; }
 	inline DWORD & BindDodgeArmedTick() { static DWORD t = 0; return t; }
+	inline VoidFn & BindDodgeStartHook() { static VoidFn fn = nullptr; return fn; }
 
 	inline void FormatKeyMaskName(int keyMask, int deviceType, char * out, size_t outSz)
 	{
@@ -748,7 +749,7 @@ namespace KhaosHost
 		if(it.kind == kAction)
 		{
 			if(it.action == kActToggleSec) { SecOpenRef((int)it.minV) = SecOpenRef((int)it.minV) ? 0 : 1; return; }
-			if(it.action == kActBindDodge) { BindDodgeArmedTick() = GetTickCount(); InterlockedExchange(&BindDodgeFlag(), 1); SetStatus(Tr("Press any key/button now (ESC cancels, Backspace=Auto).", "Prima qualquer tecla/botao agora (ESC cancela, Backspace=Auto).", "Pulsa cualquier tecla/boton ahora (ESC cancela, Backspace=Auto).")); return; }
+			if(it.action == kActBindDodge) { BindDodgeArmedTick() = GetTickCount(); InterlockedExchange(&BindDodgeFlag(), 1); if(BindDodgeStartHook()) BindDodgeStartHook()(); SetStatus(Tr("Press any key/button now (ESC cancels, Backspace=Auto).", "Prima qualquer tecla/botao agora (ESC cancela, Backspace=Auto).", "Pulsa cualquier tecla/boton ahora (ESC cancela, Backspace=Auto).")); return; }
 			if(it.action == kActRecover && Cbs().onRecoverGame) { Cbs().onRecoverGame(); SetStatus("Jogo recuperado / estados limpos."); }
 			else if(it.action == kActReset && Cbs().onResetDefaults) { Cbs().onResetDefaults(); SetStatus("Padroes do INI repostos."); }
 			return;
