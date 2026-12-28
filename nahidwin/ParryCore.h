@@ -75,7 +75,7 @@ namespace ParryCore
 	{
 		Lock();
 		ActorState & st = States()[actorId];
-		if(st.blockHeld)
+		if(st.blockHeld && st.blockDownTick != 0 && (DWORD)(now - st.blockDownTick) < 150)
 		{
 			Unlock();
 			return;
@@ -142,7 +142,8 @@ namespace ParryCore
 		const ActorState st = it->second;
 		Unlock();
 
-		if(cfg.requireHeld && !st.blockHeld) return kNone;
+		// v0.54.3: pequena tolerancia de 120 ms apos soltar o botao (evita perder parries quando o jogo ainda esta em block)
+		if(cfg.requireHeld && !st.blockHeld && (!st.blockUpTick || (DWORD)(now - st.blockUpTick) > 120)) return kNone;
 		if(!st.blockDownTick) return kNone;
 		const DWORD elapsed = (DWORD)(now - st.blockDownTick);
 		if(elapsed > (DWORD)cfg.normalWindowMs) return kNone;

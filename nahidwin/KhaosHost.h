@@ -1795,7 +1795,7 @@ namespace KhaosHost
 		bb->Release();
 		if(FAILED(hd) || desc.Width < 320 || desc.Height < 240) return;
 
-		if(!BuildAtlas(dev)) return;
+		if(!BuildAtlas(dev)) { static bool s_baFail = false; if(!s_baFail && Cbs().onLog) { s_baFail = true; Cbs().onLog("HUD BuildAtlas: FAILED"); } return; }
 		IDirect3DStateBlock9 * sb = nullptr;
 		if(FAILED(dev->CreateStateBlock(D3DSBT_ALL, &sb)) || !sb) return;
 		sb->Capture();
@@ -1858,6 +1858,8 @@ namespace KhaosHost
 	{
 		if(!InHudPresent() && dev)
 		{
+			static bool s_loggedFirst = false;
+			if(!s_loggedFirst && Cbs().onLog) { s_loggedFirst = true; Cbs().onLog("HUD Present hook: first frame reached"); }
 			InHudPresent() = true;
 			__try { RenderHudIndependent(dev); } __except(EXCEPTION_EXECUTE_HANDLER) {}
 			InHudPresent() = false;

@@ -1782,8 +1782,11 @@ namespace
 						{
 							g_deflectOn = 1; g_deflectStart = now;
 							if(!repeatTick && tier == ParryCore::kPerfect) PlayBlockSound(true, true);
+							// v0.54.3: nao envia Spell.Cast() para feiticos de concentracao/canalizacao (causavam raio infinito na espada do jogador)
+							const UInt32 baseSpell = spellId & 0x00FFFFFFu;
+							const bool isConcSpell = (baseSpell == 0x02DD2Au || baseSpell == 0x02B96Bu || baseSpell == 0x02B96Cu || baseSpell == 0x012FCDu || baseSpell == 0x07D996u || baseSpell == 0x03E07Du);
 							bool didReflect = false;
-							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
+							if(g_cfg.deflectRecast && castable && !isConcSpell && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
 							{
 								// v0.54.1: devolve apenas no impacto inicial de um Parry/Deflect real com cooldown maior (evita rajadas em concentracao)
 								int slot = 0; bool fire = true;
@@ -1796,7 +1799,7 @@ namespace
 							}
 							static volatile LONG al = 0;
 							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
-								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), didReflect ? " - cast back" : (repeatTick ? " (stream, blocked)" : " (blocked)"));
+								_MESSAGE("ADD-TARGET DEFLECT: spell %08X (type %d) from %08X blocked, mag=%.1f tier=%s%s", spellId, magicType, caster ? caster->formID : 0, mag, ParryCore::TierName(tier), didReflect ? " - cast back" : (isConcSpell ? " (concentration, blocked)" : (repeatTick ? " (stream, blocked)" : " (blocked)")));
 							return false;	// impede a criacao do ActiveEffect (sem fogo/gelo/veneno/ticks)
 						}
 					}
