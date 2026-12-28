@@ -1747,47 +1747,7 @@ namespace KhaosHost
 			AddText(cx - aw * 0.5f, y0 - 20.0f * sc, aCol, h.alert, 13.0f * sc);
 		}
 
-		// Aviso Perilous pulsante (losango + faixa vermelha semi-transparente no topo-centro)
-		if(h.perilActive)
-		{
-			const float px = (float)width * 0.5f;
-			const float py = (float)height * 0.19f;
-			const unsigned int red = h.perilIsBoss ? 0xEEFF2222u : 0xDDE53935u;
-			const float pulse = 0.85f + 0.15f * sinf((float)GetTickCount() * 0.022f);
-			const float d = 24.0f * sc * pulse;
-			AddTri(px, py - d, px + d, py, px, py + d, red);
-			AddTri(px, py - d, px, py + d, px - d, py, red);
-			AddTri(px, py - d * 0.62f, px + d * 0.62f, py, px, py + d * 0.62f, 0x88180808u);
-			AddTri(px, py - d * 0.62f, px, py + d * 0.62f, px - d * 0.62f, py, 0x88180808u);
-			const char * excl = "!";
-			const float ew = MeasureText(excl, 24.0f * sc);
-			AddText(px - ew * 0.5f, py - 12.0f * sc, 0xFFFFF3E0u, excl, 24.0f * sc);
-			const char * plbl = h.perilIsBoss ? "PERILOUS BOSS" : "PERILOUS";
-			const float pw = MeasureText(plbl, 14.0f * sc);
-			AddRect(px - pw * 0.5f - 8.0f * sc, py + d + 4.0f * sc, pw + 16.0f * sc, 20.0f * sc, 0x771A0808u);
-			AddText(px - pw * 0.5f, py + d + 7.0f * sc, 0xFFFFD166u, plbl, 14.0f * sc);
-		}
-
-		// Simbolo Deathblow em ecra (inspirado no PerilMark do Freeflow Combat: visivel mesmo com ENB/malhas de criaturas)
-		if(h.killMarkActive)
-		{
-			const float kx = (float)width * (h.killMarkX > 0.05f && h.killMarkX < 0.95f ? h.killMarkX : 0.5f);
-			const float ky = (float)height * (h.killMarkY > 0.05f && h.killMarkY < 0.95f ? h.killMarkY : 0.36f);
-			const float pulse = 0.88f + 0.12f * sinf((float)GetTickCount() * 0.018f);
-			const float r = 20.0f * sc * pulse;
-			const float ri = r * 0.62f;
-			AddTri(kx, ky - r, kx + r, ky, kx, ky + r, 0xEEFF1A1Au);
-			AddTri(kx, ky - r, kx, ky + r, kx - r, ky, 0xEEFF1A1Au);
-			AddTri(kx, ky - ri, kx + ri, ky, kx, ky + ri, 0xCC1A0404u);
-			AddTri(kx, ky - ri, kx, ky + ri, kx - ri, ky, 0xCC1A0404u);
-			const float rc = r * 0.28f;
-			AddTri(kx, ky - rc, kx + rc, ky, kx, ky + rc, 0xFFFFE57Fu);
-			AddTri(kx, ky - rc, kx, ky + rc, kx - rc, ky, 0xFFFFE57Fu);
-			const char * dlbl = "DEATHBLOW [E]";
-			const float dw = MeasureText(dlbl, 13.0f * sc);
-			AddRect(kx - dw * 0.5f - 7.0f * sc, ky + r + 4.0f * sc, dw + 14.0f * sc, 18.0f * sc, 0x881A0404u);
-			AddText(kx - dw * 0.5f, ky + r + 6.0f * sc, 0xFFFFE57Fu, dlbl, 13.0f * sc);
-		}
+		// Perilous e Deathblow usam os simbolos 3D originais do Inpa Sekiro (kanji_peril.nif / insertbladehere.nif), sem o ponto vermelho 2D do Freeflow.
 	}
 
 	// v0.48.1: Hook independente de IDirect3DDevice9::Present (slot 17)
@@ -2496,7 +2456,7 @@ namespace KhaosHost
 		const HudState & hs = Hud();
 		const bool editMode = St().hudEditMode;
 		const bool wantPanel = editMode || ((hs.show != 0) && (hs.kochoActive != 0 || hs.hudAlpha > 0.05f || hs.overdrive != 0 || hs.alertAlpha > 0.05f));
-		const bool wantPeril = !editMode && (hs.show != 0) && (hs.perilActive != 0);
+		const bool wantPeril = false; // Usa apenas os simbolos 3D originais (kanji_peril.nif / insertbladehere.nif)
 
 		float sc = hs.scale;
 		if(sc < 0.6f) sc = 0.6f;

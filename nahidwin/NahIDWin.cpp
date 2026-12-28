@@ -55,6 +55,7 @@
 #pragma comment(lib, "winmm.lib")
 #include "ParryCore.h"
 #include "KhaosHost.h"
+#include "CalibreCompat.h"
 #include "KhaosIntegrator.h"
 #include "KhaosSettingsV1.h"
 
@@ -348,6 +349,11 @@ namespace
 		float	perilSlowMoMult;
 		int		parrySlowMo, parrySlowMoMs;
 		float	parrySlowMoMult;
+		int		lethalSlowMo, lethalSlowMoMs, lethalSlowMoChance, lethalSlowMoCdMs;
+		float	lethalSlowMoMult, lethalSlowMoHpPct;
+		int		calibreTickets, calibreMagicSoftCap, calibrePunishWin;
+		float	calibrePunishMult;
+		int		fltCounterStreams, fltSilenceMs, fltSpacingMs;
 		int		dodgeSlowMo, dodgeSlowMoMs, dodgePerfectMs, dodgeIFrames, dodgeCdMs, dodgeKey, dodgeDevice;
 		float	dodgeSlowMoMult;
 		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset, kochoHudBgTransparent, kochoHudShowBorder;
@@ -916,6 +922,19 @@ namespace
 		c.kochoHudScale	= IniF("Kocho", "HudScale", 100.0f);
 		c.kochoHudBgTransparent	= IniI("Kocho", "HudBgTransparent", 0);
 		c.kochoHudShowBorder	= IniI("Kocho", "HudShowBorder", 1);
+		c.lethalSlowMo		= IniI("LethalSlowMo", "Enabled", 1);
+		c.lethalSlowMoMult	= IniF("LethalSlowMo", "TimeMultiplier", 0.40f);
+		c.lethalSlowMoMs	= IniI("LethalSlowMo", "DurationMs", 700);
+		c.lethalSlowMoChance	= IniI("LethalSlowMo", "ChancePercent", 100);
+		c.lethalSlowMoCdMs	= IniI("LethalSlowMo", "CooldownMs", 2500);
+		c.lethalSlowMoHpPct	= IniF("LethalSlowMo", "HealthThresholdPercent", 0.0f);
+		c.calibreTickets		= IniI("Calibre", "GroupTickets", 1);
+		c.calibreMagicSoftCap	= IniI("Calibre", "MagicSoftCap", 1);
+		c.calibrePunishWin		= IniI("Calibre", "PunishWindows", 1);
+		c.calibrePunishMult		= IniF("Calibre", "PunishBonusMult", 1.25f);
+		c.fltCounterStreams		= IniI("FightLikeTalos", "CounterStreams", 1);
+		c.fltSilenceMs			= IniI("FightLikeTalos", "SilenceMs", 3000);
+		c.fltSpacingMs			= IniI("FightLikeTalos", "SpacingMs", 250);
 		c.bossHealthPct	= IniF("Bosses", "HealthPercent", 100.0f);
 		c.bossInvuln	= IniF("Bosses", "InvulnSeconds", 3.0f);
 		c.bossLevelRule	= IniI("Bosses", "UseLevelRule", 0);
@@ -1131,6 +1150,32 @@ namespace
 		}
 	};
 	SlowBeatState g_slowBeat;
+	DWORD g_killMoveUntil = 0;
+	DWORD g_lethalSlowCdUntil = 0;
+	UInt32 g_lethalSlowRejectId = 0;
+	DWORD g_lethalSlowRejectUntil = 0;
+	struct StreamSilenceSlot { UInt32 casterId; DWORD until; };
+	StreamSilenceSlot g_streamSilence[8] = {};
+	DWORD g_parrySpacingUntil = 0;
+	bool IsStreamSilenced(UInt32 casterId, DWORD now)
+	{
+		if(!casterId) return false;
+		for(int i = 0; i < 8; ++i)
+			if(g_streamSilence[i].casterId == casterId && (LONG)(now - g_streamSilence[i].until) < 0) return true;
+		return false;
+	}
+	void MarkStreamSilenced(UInt32 casterId, DWORD now, int ms)
+	{
+		if(!casterId || ms <= 0) return;
+		int pick = 0;
+		for(int i = 0; i < 8; ++i)
+		{
+			if(g_streamSilence[i].casterId == casterId || g_streamSilence[i].casterId == 0 || (LONG)(now - g_streamSilence[i].until) >= 0) { pick = i; break; }
+			if((LONG)(g_streamSilence[i].until - g_streamSilence[pick].until) < 0) pick = i;
+		}
+		g_streamSilence[pick].casterId = casterId;
+		g_streamSilence[pick].until = now + (DWORD)ms;
+	}
 	volatile DWORD g_dodgeUntil = 0;
 	volatile DWORD g_dodgeCdUntil = 0;
 	int   g_sgtmState = 0; // 0=unchecked, 1=ok, -1=mismatch
@@ -1933,10 +1978,23 @@ namespace
 								{
 									g_reflectId[slot] = reflectTarget->formID;
 									g_reflectTick[slot] = now;
-									SendReflectEvent((TESObjectREFR *)reflectTarget, spellId);
-									EmitParryFX(true, tier == ParryCore::kPerfect, (TESObjectREFR *)Engine::Player(), (tier == ParryCore::kPerfect) ? "magic_perfect" : "magic_deflect");
-									didReflect = true;
-									if(g_cfg.diag) _MESSAGE("DEFLECT TARGET: %08X via %s", (unsigned)reflectTarget->formID, tgtSrc);
+									if(g_cfg.fltCounterStreams && isConcSpell && IsStreamSilenced(reflectTarget->formID, now))
+									{
+										// Conjurador ja foi interrompido/silenciado: absorve o tick sem re-disparar rajada
+										if(g_cfg.diag) _MESSAGE("DEFLECT SILENCED: %08X stream suppressed", (unsigned)reflectTarget->formID);
+									}
+									else
+									{
+										SendReflectEvent((TESObjectREFR *)reflectTarget, spellId);
+										EmitParryFX(true, tier == ParryCore::kPerfect, (TESObjectREFR *)Engine::Player(), (tier == ParryCore::kPerfect) ? "magic_perfect" : "magic_deflect");
+										if(g_cfg.fltCounterStreams && isConcSpell)
+										{
+											MarkStreamSilenced(reflectTarget->formID, now, g_cfg.fltSilenceMs);
+											SendStaggerEvent((TESObjectREFR *)reflectTarget, 0x14, 1);
+										}
+										didReflect = true;
+										if(g_cfg.diag) _MESSAGE("DEFLECT TARGET: %08X via %s%s", (unsigned)reflectTarget->formID, tgtSrc, (g_cfg.fltCounterStreams && isConcSpell) ? " (stream disrupted)" : "");
+									}
 								}
 							}
 							static volatile LONG al = 0;
@@ -3286,7 +3344,7 @@ namespace
 		g_parryHitDone = 0;
 		g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); CalibreCompat::ResetAll(); memset(g_streamSilence, 0, sizeof(g_streamSilence)); g_parrySpacingUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -4142,6 +4200,7 @@ namespace
 	void TriggerSlowMo(float mult, DWORD ms, const char * tag, DWORD now)
 	{
 		if(!ModOn() || AnyMenuOpen() || ms == 0 || mult >= 0.99f) return;
+		if(g_killMoveUntil && (LONG)(now - g_killMoveUntil) < 0) return;
 		const DWORD until = now + ms;
 		if(!g_perilSlowUntil || (LONG)(until - g_perilSlowUntil) > 0)
 			g_perilSlowUntil = until;
@@ -4149,6 +4208,22 @@ namespace
 		static volatile LONG sml = 0;
 		if(g_cfg.diag && InterlockedIncrement(&sml) <= 60)
 			_MESSAGE("SLOW-MO [%s]: %.2fx for %u ms", tag ? tag : "?", mult, (unsigned)ms);
+	}
+	void TryTriggerLethalSlowMo(UInt32 victimId, bool isKill, float hpFrac, DWORD now)
+	{
+		if(!g_cfg.lethalSlowMo || !ModOn() || AnyMenuOpen()) return;
+		if(g_killMoveUntil && (LONG)(now - g_killMoveUntil) < 0) return;
+		if(g_lethalSlowCdUntil && (LONG)(now - g_lethalSlowCdUntil) < 0) return;
+		if(!isKill && (g_cfg.lethalSlowMoHpPct <= 0.0f || hpFrac > (g_cfg.lethalSlowMoHpPct * 0.01f))) return;
+		if(victimId && victimId == g_lethalSlowRejectId && (LONG)(now - g_lethalSlowRejectUntil) < 0) return;
+		if(g_cfg.lethalSlowMoChance < 100 && (int)(now % 100u) >= g_cfg.lethalSlowMoChance)
+		{
+			g_lethalSlowRejectId = victimId;
+			g_lethalSlowRejectUntil = now + 3000;
+			return;
+		}
+		g_lethalSlowCdUntil = now + (DWORD)(g_cfg.lethalSlowMoCdMs > 0 ? g_cfg.lethalSlowMoCdMs : 0);
+		TriggerSlowMo(g_cfg.lethalSlowMoMult, (DWORD)(g_cfg.lethalSlowMoMs > 0 ? g_cfg.lethalSlowMoMs : 700), isKill ? "LETHAL KILL" : "LETHAL FINISH", now);
 	}
 	void TickPerilous(DWORD now)
 	{
@@ -4939,6 +5014,10 @@ namespace
 			}
 			const int ak = ParryAttacker(h, now, bashCounter);
 			PerilousClear(h.attackerId);
+			if(g_cfg.calibrePunishWin && ak > 0 && h.attackerId && h.attackerId != 0x14)
+				CalibreCompat::MarkPunishWindow(h.attackerId, now, 2500);
+			if(h.victim.isPlayer && g_cfg.fltSpacingMs > 0)
+				g_parrySpacingUntil = now + (DWORD)g_cfg.fltSpacingMs;
 			if(ak && h.attackerActor)
 			{
 				if(g_cfg.staggerMode == 1 && ak != 4) NativeStaggerTier((TESObjectREFR *)h.attackerActor, 5, h.victimRef);
@@ -4949,6 +5028,20 @@ namespace
 
 		if(!parry && g_cfg.npcReactBlock && !h.victim.isPlayer && h.victimRef && h.victim.alive && h.attackerActor && h.attackerIsActor && h.sourceKind == 1 && !(h.flags & TESHitEvent::kFlag_Blocked))
 			TryNpcReactBlock(h.victim.id, h.victimRef, h.attackerActor, now);
+
+		if(h.attacker.isPlayer && !h.victim.isPlayer && h.victimRef && h.victim.id != 0x14)
+		{
+			if(g_cfg.calibrePunishWin && g_cfg.calibrePunishMult > 1.01f && h.victim.alive && CalibreCompat::IsInPunishWindow(h.victim.id, now))
+			{
+				const float extra = (dmg > 0.0f ? dmg : 5.0f) * (g_cfg.calibrePunishMult - 1.0f);
+				if(extra > 0.1f && extra < 500.0f) RestoreAV((Actor *)h.victimRef, 24, -extra);
+			}
+			float vh = 0.0f, vmx = 0.0f;
+			const bool killed = (!h.victim.alive) || (ReadAV((Actor *)h.victimRef, 24, &vh, &vmx) && vh <= 0.0f);
+			const float hpFrac = (!killed && vmx > 0.0f) ? (vh / vmx) : 0.0f;
+			if(killed || (vmx > 0.0f && hpFrac > 0.0f && hpFrac <= 0.35f))
+				TryTriggerLethalSlowMo(h.victim.id, killed, hpFrac, now);
+		}
 
 		g_ohStage = 7;
 		if(applied) InterlockedIncrement(&g_applied);
@@ -5844,6 +5937,11 @@ namespace
 				lastNotify = tn;
 				if(gap >= (DWORD)g_cfg.hitchMs && gap < 2500 && (DWORD)(tn - g_lastActTick) < 8000 && InterlockedIncrement(&hitchLogged) <= 60)
 					_MESSAGE("HITCH: game thread gap %u ms in combat (last NahIDWin action: %s, %u ms ago)", (unsigned)gap, g_lastActLabel, (unsigned)(tn - g_lastActTick));
+			}
+			if(evn && evn->data && holder && (HasNoCaseK(evn->data, "killmove") || HasNoCaseK(evn->data, "pairedStart")))
+			{
+				if(*(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C) == 0x14)
+					g_killMoveUntil = GetTickCount() + 2500;
 			}
 			if(g_cfg.diag && evn && evn->data && holder && (HasNoCaseK(evn->data, "killmove") || HasNoCaseK(evn->data, "pairedStart")))
 			{
