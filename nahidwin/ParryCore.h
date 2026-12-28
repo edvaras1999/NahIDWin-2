@@ -42,11 +42,12 @@ namespace ParryCore
 		DWORD		tapCooldownUntil;
 		LONG		guardMet;
 		int			tapPenalty; // 0=ok, 1=sem Perfect, 2=sem Parry
+		bool		succeededInBlock; // AdaptivePoise TimedBlockTracker: isenta cooldown ao soltar apos sucesso
 
 		ActorState() :
 			blockDownTick(0), blockUpTick(0), lastParryTick(0), lastTriggerTick(0),
 			blockHeld(0), lastTier(kNone), lastAttackerId(0), lastHitLatchTick(0), lastHitLatchTier(kNone),
-			wastedTaps(0), tapCooldownUntil(0), guardMet(0), tapPenalty(0) {}
+			wastedTaps(0), tapCooldownUntil(0), guardMet(0), tapPenalty(0), succeededInBlock(false) {}
 	};
 
 	inline std::map<UInt32, ActorState> & States()
@@ -83,6 +84,7 @@ namespace ParryCore
 		st.blockHeld = 1;
 		st.blockUpTick = 0;
 		st.guardMet = 0;
+		st.succeededInBlock = false;
 		// v0.54.1: GuardTaps penalty desativado (estava a bloquear Perfect Parries reais de 109-281 ms dentro da janela de 400 ms)
 		st.wastedTaps = 0;
 		st.tapCooldownUntil = 0;
@@ -104,13 +106,31 @@ namespace ParryCore
 	{
 		Lock();
 		ActorState & st = States()[actorId];
-		// v0.54.1: nao penaliza taps de leitura antes do ataque
+		// AdaptivePoise TimedBlockTracker: soltar guarda apos >=1 parry bem-sucedido salta o cooldown (combos estilo Sekiro).
+		if(st.succeededInBlock)
+		{
+			st.lastTriggerTick = 0;
+			st.succeededInBlock = false;
+		}
 		st.blockUpTick = now;
 		st.blockHeld = 0;
 		Unlock();
 	}
 
-	inline void NoteGuardMet(UInt32 actorId, bool wasParry)
+	// AdaptivePoise TimedBlockTracker: quebra de guarda fecha o bloqueio e FORCA cooldown mesmo sem blockStop do grafo.
+	inline void OnGuardBreak(UInt32 actorId, DWORD now)
+	{
+		Lock();
+		ActorState & st = States()[actorId];
+		st.blockHeld = 0;
+		st.blockDownTick = 0;
+		st.blockUpTick = now;
+		st.succeededInBlock = false;
+		st.lastTriggerTick = now;
+		Unlock();
+	}
+
+	inline void NoteGuardMet(UInt32 actorId, bool wasParry, DWORD now = 0)
 	{
 		Lock();
 		ActorState & st = States()[actorId];
@@ -120,6 +140,13 @@ namespace ParryCore
 			st.wastedTaps = 0;
 			st.tapCooldownUntil = 0;
 			st.tapPenalty = 0;
+			st.succeededInBlock = true;
+			// AdaptivePoise combo refresh: renova a janela de timed block em caso de multi-hit.
+			if(now != 0)
+			{
+				st.blockDownTick = now;
+				st.lastTriggerTick = now;
+			}
 		}
 		Unlock();
 	}

@@ -2477,16 +2477,20 @@ namespace KhaosHost
 		DeleteObject(keyBr);
 
 		const HudState & hs = Hud();
-		const bool wantPanel = (hs.show != 0) && (hs.kochoActive != 0 || hs.hudAlpha > 0.05f || hs.overdrive != 0 || hs.alertAlpha > 0.05f);
-		const bool wantPeril = (hs.show != 0) && (hs.perilActive != 0);
+		const bool editMode = St().hudEditMode;
+		const bool wantPanel = editMode || ((hs.show != 0) && (hs.kochoActive != 0 || hs.hudAlpha > 0.05f || hs.overdrive != 0 || hs.alertAlpha > 0.05f));
+		const bool wantPeril = !editMode && (hs.show != 0) && (hs.perilActive != 0);
 
 		if(wantPanel)
 		{
-			const int pw = 210, ph = 54;
-			const int px = 10, py = rc.bottom - ph - 10;
+			const int pw = rc.right - 22;
+			const int ph = (rc.bottom > 80) ? 54 : (rc.bottom - 16);
+			const int px = 11;
+			const int py = rc.bottom - ph - 10;
 
 			HBRUSH cardBr = CreateSolidBrush(RGB(14, 16, 22));
-			HPEN cardPen = CreatePen(PS_SOLID, 1, hs.overdrive ? RGB(245, 190, 70) : RGB(80, 92, 112));
+			HPEN cardPen = CreatePen(PS_SOLID, editMode ? 2 : 1,
+				editMode ? RGB(95, 210, 255) : (hs.overdrive ? RGB(245, 190, 70) : RGB(80, 92, 112)));
 			HBRUSH oldBr = (HBRUSH)SelectObject(hdc, cardBr);
 			HPEN oldPen = (HPEN)SelectObject(hdc, cardPen);
 			RoundRect(hdc, px, py, px + pw, py + ph, 10, 10);
@@ -2495,11 +2499,12 @@ namespace KhaosHost
 
 			SetBkMode(hdc, TRANSPARENT);
 			static const char * kRanks[10] = { "F", "E", "D", "C", "B", "A", "S", "SS", "SSS", "Z" };
-			const int rIdx = (hs.rank < 0) ? 0 : (hs.rank > 9 ? 9 : hs.rank);
-			const COLORREF tierCol = hs.overdrive ? RGB(255, 200, 70)
+			const int rIdx = editMode ? 6 : ((hs.rank < 0) ? 0 : (hs.rank > 9 ? 9 : hs.rank));
+			const COLORREF tierCol = editMode ? RGB(95, 210, 255)
+				: (hs.overdrive ? RGB(255, 200, 70)
 				: (hs.tier >= 3 ? RGB(240, 85, 85)
 				: (hs.tier == 2 ? RGB(245, 150, 55)
-				: (hs.tier == 1 ? RGB(95, 195, 245) : RGB(155, 168, 188))));
+				: (hs.tier == 1 ? RGB(95, 195, 245) : RGB(155, 168, 188)))));
 
 			HFONT rFont = CreateFontA(-22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
 			HFONT oldF = (HFONT)SelectObject(hdc, rFont);
@@ -2511,7 +2516,8 @@ namespace KhaosHost
 			SelectObject(hdc, cFont);
 			SetTextColor(hdc, RGB(230, 236, 244));
 			char topLine[64];
-			if(hs.overdrive) sprintf_s(topLine, "OVERDRIVE %.1fs", hs.odRemain);
+			if(editMode) sprintf_s(topLine, "POS %.0f%% , %.0f%%", hs.posX, hs.posY);
+			else if(hs.overdrive) sprintf_s(topLine, "OVERDRIVE %.1fs", hs.odRemain);
 			else sprintf_s(topLine, "FLOW  %d HIT%s", hs.combo, hs.combo == 1 ? "" : "S");
 			RECT tRc{ px + 62, py + 10, px + pw - 10, py + 30 };
 			DrawTextA(hdc, topLine, -1, &tRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
@@ -2523,7 +2529,7 @@ namespace KhaosHost
 			FillRect(hdc, &bgRc, barBg);
 			DeleteObject(barBg);
 
-			float frac = hs.overdrive ? (hs.odMax > 0.01f ? hs.odRemain / hs.odMax : 0.0f) : (hs.flow / 100.0f);
+			float frac = editMode ? 0.65f : (hs.overdrive ? (hs.odMax > 0.01f ? hs.odRemain / hs.odMax : 0.0f) : (hs.flow / 100.0f));
 			if(frac < 0.0f) frac = 0.0f;
 			if(frac > 1.0f) frac = 1.0f;
 			const int fw = (int)(bw * frac + 0.5f);
@@ -2535,8 +2541,17 @@ namespace KhaosHost
 				DeleteObject(barFg);
 			}
 
-			// Alert line above panel
-			if(hs.alertAlpha > 0.05f && hs.alert[0] != '\0')
+			// Edit banner or Alert line above panel
+			if(editMode)
+			{
+				HBRUSH hintBr = CreateSolidBrush(RGB(20, 42, 62));
+				RECT hRc{ px, py - 24, px + pw, py - 4 };
+				FillRect(hdc, &hRc, hintBr);
+				DeleteObject(hintBr);
+				SetTextColor(hdc, RGB(150, 225, 255));
+				DrawTextA(hdc, "DRAG  |  Enter: Save  Esc: Cancel", -1, &hRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+			}
+			else if(hs.alertAlpha > 0.05f && hs.alert[0] != '\0')
 			{
 				SetTextColor(hdc, hs.alertNeg ? RGB(245, 90, 90) : RGB(120, 235, 160));
 				RECT aRc{ px, py - 24, px + pw, py - 4 };
@@ -2549,7 +2564,7 @@ namespace KhaosHost
 
 		if(wantPeril)
 		{
-			const int bx = 10, by = 6, bw = 210, bh = 22;
+			const int bx = 10, by = 6, bw = rc.right - 20, bh = 22;
 			HBRUSH pBr = CreateSolidBrush(hs.perilIsBoss ? RGB(175, 30, 30) : RGB(195, 115, 25));
 			RECT pRc{ bx, by, bx + bw, by + bh };
 			FillRect(hdc, &pRc, pBr);
@@ -2568,11 +2583,120 @@ namespace KhaosHost
 
 	inline LRESULT CALLBACK KochoOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	{
+		static bool s_dragging = false;
+		static bool s_interactive = false;
+		static POINT s_dragStart{};
+		static float s_startPosX = 84.0f, s_startPosY = 76.0f;
+		static RECT s_gameRect{};
+
 		if(msg == WM_PAINT) { KochoOverlayPaint(hwnd); return 0; }
+		if(msg == WM_LBUTTONDOWN && St().hudEditMode)
+		{
+			s_dragging = true;
+			GetCursorPos(&s_dragStart);
+			s_startPosX = Hud().posX;
+			s_startPosY = Hud().posY;
+			SetCapture(hwnd);
+			return 0;
+		}
+		if(msg == WM_MOUSEMOVE && s_dragging && St().hudEditMode)
+		{
+			POINT cur{};
+			GetCursorPos(&cur);
+			const int gw = (s_gameRect.right - s_gameRect.left > 100) ? (s_gameRect.right - s_gameRect.left) : GetSystemMetrics(SM_CXSCREEN);
+			const int gh = (s_gameRect.bottom - s_gameRect.top > 100) ? (s_gameRect.bottom - s_gameRect.top) : GetSystemMetrics(SM_CYSCREEN);
+			float px = s_startPosX + (float)(cur.x - s_dragStart.x) * 100.0f / (float)gw;
+			float py = s_startPosY + (float)(cur.y - s_dragStart.y) * 100.0f / (float)gh;
+			if(px < 5.0f) px = 5.0f; if(px > 95.0f) px = 95.0f;
+			if(py < 5.0f) py = 5.0f; if(py > 95.0f) py = 95.0f;
+			Hud().posX = px;
+			Hud().posY = py;
+			InvalidateRect(hwnd, nullptr, FALSE);
+			return 0;
+		}
+		if(msg == WM_LBUTTONUP && s_dragging)
+		{
+			s_dragging = false;
+			ReleaseCapture();
+			return 0;
+		}
+		if(msg == WM_SETCURSOR && St().hudEditMode)
+		{
+			SetCursor(LoadCursorA(nullptr, IDC_SIZEALL));
+			return TRUE;
+		}
 		if(msg == WM_TIMER && wp == 2001)
 		{
 			// If D3D9 Present hook became active, keep Win32 overlay hidden
-			if(PresentHookActive() || IsMenuOpen() || Hud().show == 0)
+			if(PresentHookActive())
+			{
+				if(s_dragging) { s_dragging = false; ReleaseCapture(); }
+				ShowWindow(hwnd, SW_HIDE);
+				return 0;
+			}
+			const bool editMode = St().hudEditMode;
+			if(editMode && !s_interactive)
+			{
+				LONG ex = GetWindowLongA(hwnd, GWL_EXSTYLE);
+				ex &= ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+				SetWindowLongA(hwnd, GWL_EXSTYLE, ex);
+				SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+				s_interactive = true;
+			}
+			else if(!editMode && s_interactive)
+			{
+				if(s_dragging) { s_dragging = false; ReleaseCapture(); }
+				LONG ex = GetWindowLongA(hwnd, GWL_EXSTYLE);
+				ex |= (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+				SetWindowLongA(hwnd, GWL_EXSTYLE, ex);
+				SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+				s_interactive = false;
+			}
+
+			if(editMode)
+			{
+				static DWORD s_lastKeyTick = 0;
+				const DWORD nowTick = GetTickCount();
+				if(GetAsyncKeyState(VK_RETURN) & 0x8000) { ExitHudEdit(true); }
+				else if(GetAsyncKeyState(VK_ESCAPE) & 0x8000) { ExitHudEdit(false); }
+				else if((DWORD)(nowTick - s_lastKeyTick) >= 40)
+				{
+					float dx = 0.0f, dy = 0.0f;
+					if(GetAsyncKeyState(VK_LEFT) & 0x8000) dx -= 0.5f;
+					if(GetAsyncKeyState(VK_RIGHT) & 0x8000) dx += 0.5f;
+					if(GetAsyncKeyState(VK_UP) & 0x8000) dy -= 0.5f;
+					if(GetAsyncKeyState(VK_DOWN) & 0x8000) dy += 0.5f;
+					if(dx != 0.0f || dy != 0.0f)
+					{
+						s_lastKeyTick = nowTick;
+						float px = Hud().posX + dx, py = Hud().posY + dy;
+						if(px < 5.0f) px = 5.0f; if(px > 95.0f) px = 95.0f;
+						if(py < 5.0f) py = 5.0f; if(py > 95.0f) py = 95.0f;
+						Hud().posX = px; Hud().posY = py;
+					}
+				}
+				HWND fgEdit = GetForegroundWindow();
+				DWORD fgPid = 0;
+				if(fgEdit) GetWindowThreadProcessId(fgEdit, &fgPid);
+				if(fgEdit && fgPid == GetCurrentProcessId() && GetWindowRect(fgEdit, &s_gameRect)) {}
+				else if(s_gameRect.right <= s_gameRect.left)
+				{
+					s_gameRect.left = 0; s_gameRect.top = 0;
+					s_gameRect.right = GetSystemMetrics(SM_CXSCREEN);
+					s_gameRect.bottom = GetSystemMetrics(SM_CYSCREEN);
+				}
+				const HudState & hs = Hud();
+				const int gw = s_gameRect.right - s_gameRect.left;
+				const int gh = s_gameRect.bottom - s_gameRect.top;
+				const int ow = 232, oh = 122;
+				int ox = s_gameRect.left + (int)(gw * (hs.posX / 100.0f)) - ow / 2;
+				int oy = s_gameRect.top + (int)(gh * (hs.posY / 100.0f)) - oh / 2;
+				SetWindowPos(hwnd, HWND_TOPMOST, ox, oy, ow, oh, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+				InvalidateRect(hwnd, nullptr, FALSE);
+				return 0;
+			}
+
+			if(IsMenuOpen() || Hud().show == 0)
 			{
 				ShowWindow(hwnd, SW_HIDE);
 				return 0;
@@ -2602,13 +2726,12 @@ namespace KhaosHost
 				return 0;
 			}
 
-			RECT gr{};
-			if(!GetWindowRect(fg, &gr)) return 0;
-			const int gw = gr.right - gr.left;
-			const int gh = gr.bottom - gr.top;
+			if(!GetWindowRect(fg, &s_gameRect)) return 0;
+			const int gw = s_gameRect.right - s_gameRect.left;
+			const int gh = s_gameRect.bottom - s_gameRect.top;
 			const int ow = 232, oh = 122;
-			int ox = gr.left + (int)(gw * (hs.posX / 100.0f)) - ow / 2;
-			int oy = gr.top + (int)(gh * (hs.posY / 100.0f)) - oh / 2;
+			int ox = s_gameRect.left + (int)(gw * (hs.posX / 100.0f)) - ow / 2;
+			int oy = s_gameRect.top + (int)(gh * (hs.posY / 100.0f)) - oh / 2;
 			SetWindowPos(hwnd, HWND_TOPMOST, ox, oy, ow, oh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 			InvalidateRect(hwnd, nullptr, FALSE);
 			return 0;

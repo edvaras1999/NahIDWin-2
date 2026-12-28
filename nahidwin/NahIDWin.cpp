@@ -1618,13 +1618,108 @@ namespace
 	typedef bool (__thiscall * ActorAddTargetFn)(void *, void *);
 	static ActorAddTargetFn g_origPlayerAddTarget = nullptr;
 	static volatile LONG g_addTargetHookInstalled = 0;
-	static volatile DWORD g_lastAddTargetReflectTick = 0;
-	static volatile DWORD g_streamChargeTick = 0;	// v0.50.0: ultima cobranca de magicka de uma rajada (fatias de 250 ms)
+	// v0.55.1 / AdaptivePoise MagicPolicy: tabela por (caster, spell) com acumulador 10 Hz (0.10s)
+	struct DeflectStreamSlot
+	{
+		UInt32 casterId;
+		UInt32 spellId;
+		DWORD  lastSeenTick;
+		DWORD  lastChargeTick;
+		float  dotAccum;
+	};
+	static DeflectStreamSlot g_deflectSlots[8] = {};
 	static bool ReadNodeWorldPos(TESObjectREFR * r, const char * name, float * out);
-	static volatile UInt32 g_lastAddTargetReflectKey = 0;
+
+	static DeflectStreamSlot * FindOrAllocDeflectSlot(UInt32 casterId, UInt32 spellId, DWORD now, bool * outRepeat)
+	{
+		int oldest = 0;
+		for(int i = 0; i < 8; i++)
+		{
+			if(g_deflectSlots[i].casterId == casterId && g_deflectSlots[i].spellId == spellId && g_deflectSlots[i].lastSeenTick != 0)
+			{
+				const bool rep = ((DWORD)(now - g_deflectSlots[i].lastSeenTick) < 1000);
+				if(outRepeat) *outRepeat = rep;
+				return &g_deflectSlots[i];
+			}
+			if(g_deflectSlots[i].lastSeenTick < g_deflectSlots[oldest].lastSeenTick) oldest = i;
+		}
+		if(outRepeat) *outRepeat = false;
+		g_deflectSlots[oldest].casterId = casterId;
+		g_deflectSlots[oldest].spellId = spellId;
+		g_deflectSlots[oldest].lastSeenTick = 0;
+		g_deflectSlots[oldest].lastChargeTick = 0;
+		g_deflectSlots[oldest].dotAccum = 0.0f;
+		return &g_deflectSlots[oldest];
+	}
+
+	// AdaptivePoise StaggerStart: afasta staggerDirection das zonas mortas do Havok (0.125..0.875)
+	static float SanitizeStaggerDir(float dir)
+	{
+		static const float kDeadZones[] = { 0.125f, 0.25f, 0.375f, 0.625f, 0.75f, 0.875f };
+		for(int i = 0; i < 6; i++)
+		{
+			float d = dir - kDeadZones[i];
+			if(d < 0.0f) d = -d;
+			if(d <= 0.001f) return kDeadZones[i] + 0.002f;
+		}
+		return dir;
+	}
+
+	// AdaptivePoise StaggerStart: fallback atomico blockStop + staggerStart apos 0.08s
+	static volatile LONG g_guardReleasePending = 0;
+	static volatile DWORD g_guardReleaseTick = 0;
+	static void RequestGuardRelease(DWORD now)
+	{
+		g_guardReleaseTick = now;
+		InterlockedExchange(&g_guardReleasePending, 1);
+	}
 
 	float DeflectApply(Actor * self, Actor * attacker, float dmg, DWORD now);
-	void SendReflectEvent(TESObjectREFR * ref, UInt32 spellId);
+	// Integracao leve com DragonbornUnleashed.dll (hard lock: DU_GetLockedFormID, soft lock: DU_GetAssistFormID)
+	typedef UInt32 (*DU_GetTargetIdFn)();
+	static UInt32 QueryDragonbornUnleashedTarget(bool * outIsHardLock)
+	{
+		if(outIsHardLock) *outIsHardLock = false;
+		static DU_GetTargetIdFn s_getLocked = nullptr;
+		static DU_GetTargetIdFn s_getAssist = nullptr;
+		static DWORD s_nextProbe = 0;
+		if(!s_getLocked && !s_getAssist)
+		{
+			const DWORD now = GetTickCount();
+			if(s_nextProbe != 0 && (LONG)(now - s_nextProbe) < 0) return 0;
+			HMODULE mod = GetModuleHandleA("DragonbornUnleashed.dll");
+			if(!mod) { s_nextProbe = now + 2000; return 0; }
+			s_getLocked = (DU_GetTargetIdFn)GetProcAddress(mod, "DU_GetLockedFormID");
+			s_getAssist = (DU_GetTargetIdFn)GetProcAddress(mod, "DU_GetAssistFormID");
+		}
+		UInt32 id = 0;
+		if(s_getLocked)
+		{
+			__try { id = s_getLocked(); } __except(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
+			if(id != 0 && id != 0x14) { if(outIsHardLock) *outIsHardLock = true; return id; }
+		}
+		if(s_getAssist)
+		{
+			__try { id = s_getAssist(); } __except(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
+			if(id != 0 && id != 0x14) { if(outIsHardLock) *outIsHardLock = false; return id; }
+		}
+		return 0;
+	}
+	static Actor * ResolveLockTargetActor(bool * outIsHardLock)
+	{
+		const UInt32 id = QueryDragonbornUnleashedTarget(outIsHardLock);
+		if(!id) return nullptr;
+		__try
+		{
+			TESForm * f = LookupFormByID(id);
+			if(!f || f->formType != kFormType_Character) return nullptr;
+			Actor * a = (Actor *)f;
+			if(a->formID == 0x14 || Engine::LifeState(a) != 0) return nullptr;
+			return a;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+	}
+		void SendReflectEvent(TESObjectREFR * ref, UInt32 spellId);
 	void SendDispelEvent(UInt32 spellId);
 	void NoteMagicAttacker(UInt32 id, DWORD now);
 	// v0.49.3: feiticos hostis que ATINGIRAM o jogador sem defesa levantada (para os dissipar se a defesa subir depois)
@@ -1737,7 +1832,9 @@ namespace
 				const ParryCore::ParryTier tier = ParryTierActive(0x14, now);
 				int magicType = -1;
 				ReadMagicItemType(data, &magicType);
-				const bool wardUp = (tier != ParryCore::kNone) || (g_blockHeld != 0 && g_gameBlockOk != 0);
+				// Tolerancia curta (180 ms) para evitar falhas de deflect quando g_gameBlockOk oscila a meio de uma rajada
+				const bool blockGrace = (g_blockHeld != 0) && (g_gameBlockOk != 0 || (g_gameBlockTick != 0 && (DWORD)(now - g_gameBlockTick) < 180));
+				const bool wardUp = (tier != ParryCore::kNone) || blockGrace;
 				static volatile LONG rawLog = 0;
 				if(g_cfg.diag && hostile && InterlockedIncrement(&rawLog) <= 40)
 					_MESSAGE("ADD-TARGET RAW: ok=%d spell=%08X type=%d caster=%08X mag=%.1f hostile=%d tier=%s ward=%d", okRead ? 1 : 0, spellId, magicType, caster ? caster->formID : 0, mag, hostile ? 1 : 0, ParryCore::TierName(tier), wardUp ? 1 : 0);
@@ -1751,33 +1848,46 @@ namespace
 					{
 						float effTot = (mag > 0.0f) ? mag * ((dur > 1.0f) ? ((dur < 10.0f) ? dur : 10.0f) : 1.0f) : 0.0f;
 						if(effTot < g_cfg.deflectMinDmg) effTot = g_cfg.deflectMinDmg;
-						const UInt32 repKey = (spellId * 31u) ^ (caster ? caster->formID : 0u);
-						const bool repeatTick = (repKey == g_lastAddTargetReflectKey && (DWORD)(now - g_lastAddTargetReflectTick) < 1000);
+						const UInt32 cId = caster ? caster->formID : 0u;
+						bool repeatTick = false;
+						DeflectStreamSlot * sl = FindOrAllocDeflectSlot(cId, spellId, now, &repeatTick);
 						Actor * atkActor = (caster && caster->formType == kFormType_Character) ? (Actor *)caster : nullptr;
 						bool blocked = false;
 						if(repeatTick)
 						{
-							// v0.50.0: rajada/concentracao: o primeiro toque pagou o feitico; depois paga-se por tempo, em fatias de 250 ms
-							// (metade do dano por segundo, como o utilizador pediu: no 5 cerca de 3/s). Efeitos de magnitude 0 sao gratis.
+							// AdaptivePoise MagicPolicy: rajada/concentracao paga via acumulador 10 Hz (0.10s) por (caster, spell),
+							// sem perda de ticks < 1.0 e sem cobranca dupla quando outro NPC/feitico atinge em paralelo.
 							blocked = true;
 							if(mag > 0.0f)
 							{
-								DWORD dt = (DWORD)(now - g_streamChargeTick);
-								if(dt >= 250)
+								DWORD dt = (DWORD)(now - sl->lastChargeTick);
+								if(dt >= 100)
 								{
-									if(dt > 600) dt = 600;
-									g_streamChargeTick = now;
-									const float fr = DeflectApply(target, atkActor, mag * (float)dt / 1000.0f, now);
-									if(fr <= 0.0f) blocked = false;		// sem magicka: o efeito entra
+									if(dt > 400) dt = 400;
+									sl->dotAccum += mag * ((float)dt / 1000.0f);
+									sl->lastChargeTick = now;
+									if(sl->dotAccum >= 1.0f)
+									{
+										const float charge = sl->dotAccum;
+										sl->dotAccum = 0.0f;
+										const float fr = DeflectApply(target, atkActor, charge, now);
+										if(fr <= 0.0f && (DWORD)(now - sl->lastSeenTick) >= 250) blocked = false;
+									}
 								}
 							}
 						}
 						else
 						{
 							const float frac = DeflectApply(target, atkActor, effTot, now);	// custo de magicka proporcional ao feitico
-							if(frac > 0.0f) { blocked = true; g_streamChargeTick = now; }
+							if(frac > 0.0f)
+							{
+								blocked = true;
+								sl->lastChargeTick = now;
+								sl->dotAccum = 0.0f;
+							}
 						}
-						g_lastAddTargetReflectKey = repKey; g_lastAddTargetReflectTick = now;
+						// AdaptivePoise MagicAddCache: so atualiza lastSeenTick quando bloqueou de facto
+						if(blocked) sl->lastSeenTick = now;
 						if(blocked)
 						{
 							g_deflectOn = 1; g_deflectStart = now;
@@ -1786,16 +1896,42 @@ namespace
 							const UInt32 baseSpell = spellId & 0x00FFFFFFu;
 							const bool isConcSpell = (baseSpell == 0x02DD2Au || baseSpell == 0x02B96Bu || baseSpell == 0x02B96Cu || baseSpell == 0x012FCDu || baseSpell == 0x07D996u || baseSpell == 0x03E07Du);
 							bool didReflect = false;
-							if(g_cfg.deflectRecast && castable && atkActor && atkActor->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
+							// Resolve alvo do deflect: prefere conjurador vivo; se faltar/morrer, usa lock-on / soft-lock do DragonbornUnleashed
+							bool isHardLock = false;
+							Actor * lockTarget = ResolveLockTargetActor(&isHardLock);
+							Actor * reflectTarget = atkActor;
+							const char * tgtSrc = "caster";
+							bool casterAlive = false;
+							if(reflectTarget && reflectTarget->formID != 0x14)
+							{
+								__try { casterAlive = (Engine::LifeState(reflectTarget) == 0); } __except(EXCEPTION_EXECUTE_HANDLER) { casterAlive = false; }
+							}
+							if(!casterAlive && lockTarget)
+							{
+								reflectTarget = lockTarget;
+								tgtSrc = isHardLock ? "hard-lock" : "soft-lock";
+							}
+							else if(lockTarget && reflectTarget == lockTarget)
+							{
+								tgtSrc = isHardLock ? "caster+hard-lock" : "caster+soft-lock";
+							}
+							if(g_cfg.deflectRecast && castable && reflectTarget && reflectTarget->formID != 0x14 && !repeatTick && tier != ParryCore::kNone)
 							{
 								// v0.54.1: devolve apenas no impacto inicial de um Parry/Deflect real com cooldown maior (evita rajadas em concentracao)
 								int slot = 0; bool fire = true;
 								for(int i = 0; i < 4; i++)
 								{
-									if(g_reflectId[i] == atkActor->formID) { slot = i; if(now - g_reflectTick[i] < 1500) fire = false; break; }
+									if(g_reflectId[i] == reflectTarget->formID) { slot = i; if(now - g_reflectTick[i] < 1500) fire = false; break; }
 									if(g_reflectTick[i] < g_reflectTick[slot]) slot = i;
 								}
-								if(fire) { g_reflectId[slot] = atkActor->formID; g_reflectTick[slot] = now; SendReflectEvent((TESObjectREFR *)atkActor, spellId); didReflect = true; }
+								if(fire)
+								{
+									g_reflectId[slot] = reflectTarget->formID;
+									g_reflectTick[slot] = now;
+									SendReflectEvent((TESObjectREFR *)reflectTarget, spellId);
+									didReflect = true;
+									if(g_cfg.diag) _MESSAGE("DEFLECT TARGET: %08X via %s", (unsigned)reflectTarget->formID, tgtSrc);
+								}
 							}
 							static volatile LONG al = 0;
 							if(g_cfg.diag && InterlockedIncrement(&al) <= 80)
@@ -1991,7 +2127,7 @@ namespace
 			st.protUntil = st.lockUntil + pm;
 			st.lockUntil = 0; st.cur = st.max; st.lastHit = now;
 		}
-		if(g_cfg.regenSeconds > 0.0f && st.cur < st.max)
+		if(g_cfg.regenSeconds > 0.0f && st.cur < st.max && st.cur > 1.0f)
 		{
 			DWORD from = st.lastHit + (DWORD)(g_cfg.regenDelay * 1000.0f);
 			if(from < st.lastTick) from = st.lastTick;
@@ -2980,6 +3116,7 @@ namespace
 			if(lvl >= 1 && lvl <= 4) mag = (lvl >= 4) ? 1.0f : (0.25f * (float)lvl + 0.01f);
 			// direccao: 0 = o golpe vem da frente (cai para tras); behindDir (0.3, faixa 0.25-0.5 do Stagger Lock Behaviour) = vem de tras (cai para a frente)
 			if(attackerId && mag >= 0.0f && AttackerBehind(victim, attackerId)) dir = g_cfg.behindDir;
+			dir = SanitizeStaggerDir(dir);
 		}
 
 		Lock();
@@ -3606,6 +3743,8 @@ namespace
 		_MESSAGE("GUARD BREAK: %08X ran out of stamina while blocking -> poise 0, staggerlock", h.victim.id);
 		if(h.victim.isPlayer) {
 			g_exhaustBlockUntil = lockEnd;
+			ParryCore::OnGuardBreak(0x14, now);
+			RequestGuardRelease(now);
 			if(g_cfg.blockReact) SendPlayerAnimEvent("Maxsu_GuardBreakStart", "guardbreak-stamina");
 		}
 		const bool okS = NativeStaggerTier((TESObjectREFR *)va, 4, (TESObjectREFR *)h.attackerActor);
@@ -4708,8 +4847,12 @@ namespace
 			}
 		}
 
-		if(h.victim.isPlayer && poiseBroke && (blocked || g_blockHeld) && !parry && g_cfg.blockReact)
-			SendPlayerAnimEvent("Maxsu_GuardBreakStart", "guardbreak-poise");
+		if(h.victim.isPlayer && poiseBroke && (blocked || g_blockHeld) && !parry)
+		{
+			ParryCore::OnGuardBreak(0x14, now);
+			RequestGuardRelease(now);
+			if(g_cfg.blockReact) SendPlayerAnimEvent("Maxsu_GuardBreakStart", "guardbreak-poise");
+		}
 		if(h.victim.isPlayer && (blocked || parry) && h.attackerActor && h.attackerIsActor && !h.attacker.isPlayer)
 			PlayerBlockReact(parry ? "parry" : "block", parryPerfect);
 
@@ -4733,7 +4876,7 @@ namespace
 			InterlockedIncrement(&g_parries);
 			if(h.victim.isPlayer)
 			{
-				ParryCore::NoteGuardMet(h.victim.id, true);
+				ParryCore::NoteGuardMet(h.victim.id, true, now);
 				const DWORD py = now + 550;
 				if((LONG)(py - g_perilGlobalReady) > 0) g_perilGlobalReady = py;
 			}
@@ -7142,6 +7285,23 @@ namespace
 
 	void TickBlockResend(DWORD now)
 	{
+		// AdaptivePoise evaluateGuardRelease: se g_gameBlockOk continuar preso 80 ms apos quebra de guarda,
+		// envia um unico blockStop + staggerStart atomico para destravar a pose 3D.
+		if(g_guardReleasePending && (DWORD)(now - g_guardReleaseTick) >= 80)
+		{
+			InterlockedExchange(&g_guardReleasePending, 0);
+			if(g_gameBlockOk && ModOn() && !AnyMenuOpen())
+			{
+				PlayerCharacter * pr = Engine::Player();
+				if(pr && Engine::LifeState((Actor *)pr) == 0)
+				{
+					SendPlayerAnimEvent("blockStop", "guard-release-atomic");
+					SendPlayerAnimEvent("staggerStart", "guard-release-atomic");
+					g_gameBlockOk = 0;
+					if(g_cfg.diag) _MESSAGE("GUARD-RELEASE: atomic blockStop + staggerStart dispatched after 80ms stuck guard");
+				}
+			}
+		}
 		const bool suppressed = (g_playerBrokenUntil && (LONG)(now - g_playerBrokenUntil) < 0) ||
 			(g_cfg.exhaustBlockActions && g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
 		if(suppressed) { g_wasBlockSuppressed = 1; return; }
