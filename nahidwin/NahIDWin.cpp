@@ -1619,6 +1619,7 @@ namespace
 	void NoteMagicAttacker(UInt32 id, DWORD now);
 	void PlayBlockSound(bool parry, bool isPerfect, TESObjectREFR * at = NULL);
 	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at = NULL, const char * forceTag = NULL);
+	static void TryQueueCombatSpacingPushback(Actor * attacker, TESObjectREFR * victim, bool isBlocked, bool isPower, DWORD now);
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier);
 	bool NativeStaggerDirect(TESObjectREFR * victim, UInt32 attackerId, int kind, int pbSize = 0);
 	bool SendPlayerAnimEvent(const char * ev, const char * why);
