@@ -1001,12 +1001,25 @@ namespace
 		WIN32_FILE_ATTRIBUTE_DATA fad;
 		if(GetFileAttributesExA(g_iniPath, GetFileExInfoStandard, &fad)) g_iniTime = fad.ftLastWriteTime;
 
-		_MESSAGE("parry: DLL window %d ms (native sound %d, block sound %d)", c.parryWindowMs, c.nativeSound, c.blockSound);
-		_MESSAGE("performance mode %d (tick throttle %d ms, diag %d), stat cache %d, weapon table %d, native equipment %d, native swing %d", c.perfMode, c.tickMs, c.diag, c.statCache, c.tableCache, c.nativeEquip, c.nativeSwing);
-		_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) trueHud=%d diag=%d  [%s]",
-			c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.trueHudMode, c.diag, g_iniPath);
-		_MESSAGE("deflect: DLL-only (AddTarget) enabled=%d recast=%d dispel=%d cost weapon=%.2f shield=%.2f poise-return=%d pct", c.deflectEnabled, c.deflectRecast, c.deflectDispel, c.deflectCostWeapon, c.deflectCostShield, c.deflectReflectPct);
-		_MESSAGE("execution: mode=%d kokusenAnim=%d lethal=%d lethalAt=%d fatalFlag=%d bigKill=%d", c.execMode, c.kokusenAnim, c.execLethal, c.execLethalAt, c.fatalFlag, c.execBigKill);
+		{
+			char banner[512];
+			_snprintf_s(banner, sizeof(banner), _TRUNCATE, "%d|%d|%d|%d|%d|%d|%d|%s|%.2f|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d",
+				c.parryWindowMs, c.nativeSound, c.blockSound, c.perfMode, c.tickMs, c.diag, c.staggerMode, c.nativeEvent,
+				c.postureDifficulty, c.trueHudMode, c.enabled, c.applyPlayer, c.applyNPCs, c.postureEnabled,
+				c.deflectCostWeapon, c.deflectCostShield, c.deflectReflectPct, c.execMode, c.kokusenAnim, c.execLethal,
+				c.execLethalAt, c.fatalFlag, c.execBigKill);
+			static char s_lastBanner[512] = "";
+			if(strcmp(banner, s_lastBanner) != 0)
+			{
+				strcpy_s(s_lastBanner, sizeof(s_lastBanner), banner);
+				_MESSAGE("parry: DLL window %d ms (native sound %d, block sound %d)", c.parryWindowMs, c.nativeSound, c.blockSound);
+				_MESSAGE("performance mode %d (tick throttle %d ms, diag %d), stat cache %d, weapon table %d, native equipment %d, native swing %d", c.perfMode, c.tickMs, c.diag, c.statCache, c.tableCache, c.nativeEquip, c.nativeSwing);
+				_MESSAGE("config: enabled=%d player=%d npcs=%d staggerMode=%d (slot %d, '%s') posture=%d (difficulty %.2f) trueHud=%d diag=%d  [%s]",
+					c.enabled, c.applyPlayer, c.applyNPCs, c.staggerMode, c.nativeSlot, c.nativeEvent, c.postureEnabled, c.postureDifficulty, c.trueHudMode, c.diag, g_iniPath);
+				_MESSAGE("deflect: DLL-only (AddTarget) enabled=%d recast=%d dispel=%d cost weapon=%.2f shield=%.2f poise-return=%d pct", c.deflectEnabled, c.deflectRecast, c.deflectDispel, c.deflectCostWeapon, c.deflectCostShield, c.deflectReflectPct);
+				_MESSAGE("execution: mode=%d kokusenAnim=%d lethal=%d lethalAt=%d fatalFlag=%d bigKill=%d", c.execMode, c.kokusenAnim, c.execLethal, c.execLethalAt, c.fatalFlag, c.execBigKill);
+			}
+		}
 		ApplyHealthGMST();
 		ApplyResistGMST();
 		ApplyStaminaGMST();
@@ -1585,6 +1598,7 @@ namespace
 	void PlayBlockSound(bool parry, bool isPerfect, TESObjectREFR * at = NULL);
 	void EmitParryFX(bool isParry, bool isPerfect, TESObjectREFR * at = NULL, const char * forceTag = NULL);
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier);
+	bool NativeStaggerDirect(TESObjectREFR * victim, UInt32 attackerId, int kind, int pbSize = 0);
 	bool SendPlayerAnimEvent(const char * ev, const char * why);
 
 	void * HandleProjectileParry(void * proj, TESObjectREFR * target, void * targetLoc, void * velocity, void * collidable, UInt32 material, UInt32 force, ProjAddImpactFn orig, bool isArrow)
@@ -1607,7 +1621,7 @@ namespace
 					if(!isArrow && g_cfg.deflectRecast)
 						NoteMagicAttacker(shooter->formID, now);
 					if(tier != ParryCore::kNone && g_cfg.parryAttackerStagger && !isArrow)
-						SendStaggerEvent((TESObjectREFR *)shooter, 0x14, 1);
+						NativeStaggerDirect((TESObjectREFR *)shooter, 0x14, 1);
 				}
 				static volatile LONG pl = 0;
 				if(g_cfg.diag && InterlockedIncrement(&pl) <= 60)
@@ -1990,7 +2004,7 @@ namespace
 										if(g_cfg.fltCounterStreams && isConcSpell)
 										{
 											MarkStreamSilenced(reflectTarget->formID, now, g_cfg.fltSilenceMs);
-											SendStaggerEvent((TESObjectREFR *)reflectTarget, 0x14, 1);
+											NativeStaggerDirect((TESObjectREFR *)reflectTarget, 0x14, 1);
 										}
 										didReflect = true;
 										if(g_cfg.diag) _MESSAGE("DEFLECT TARGET: %08X via %s%s", (unsigned)reflectTarget->formID, tgtSrc, (g_cfg.fltCounterStreams && isConcSpell) ? " (stream disrupted)" : "");
@@ -3083,6 +3097,33 @@ namespace
 		if(g_cfg.diag && InterlockedIncrement(&tl) <= 60) _MESSAGE("behavior stagger: '%s' on %08X (%s, returned %d)", ev, ref->formID, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
 		return ok && result;
 	}
+	static bool IsActorAliveSafe(TESObjectREFR * ref)
+	{
+		if(!ref) return false;
+		if(ref->formID == 0x14) return true;
+		__try { return Engine::LifeState((Actor *)ref) == 0; }
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+	// v0.56.1: TODO stagger (tiers 1, 2, 3, 5, 7) corre diretamente na DLL (poise_* -> fallback nativo staggerStart), sem Papyrus.
+	bool NativeStaggerDirect(TESObjectREFR * victim, UInt32 attackerId, int kind, int pbSize)
+	{
+		if(!victim || !IsActorAliveSafe(victim)) return false;
+		TESObjectREFR * attacker = nullptr;
+		if(attackerId)
+		{
+			__try { TESForm * af = LookupFormByID(attackerId); if(af && af->formType == kFormType_Character) attacker = (TESObjectREFR *)af; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { attacker = nullptr; }
+		}
+		if(g_cfg.behavior)
+		{
+			int sz = 0;
+			if(kind == 7) sz = g_cfg.exhaustAnim;
+			else if(kind == 3) sz = pbSize ? pbSize : ((victim->formID == 0x14) ? 2 : 3);
+			else if(kind >= 1 && kind <= 5) sz = g_cfg.animTier[kind];
+			if(sz >= 1 && sz <= 4 && NativeStaggerSize(victim, sz, attacker)) return true;
+		}
+		return NativeStagger(victim);
+	}
 	// Staggerlock: o stagger pesado repete-se enquanto dura o lock, e repete-se logo se o grafo o recusar.
 	struct LockJob { DWORD nextAt; int fails; int tier; UInt32 atk; };
 	std::map<UInt32, LockJob> g_lockJobs;
@@ -3159,6 +3200,7 @@ namespace
 	// tier: 1 = stagger leve, 2 = medio, 3 = pesado (poise quebrou), 4 = BleedOut (postura quebrou)
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier)
 	{
+		if(tier == 4 && victim && !IsActorAliveSafe(victim)) return;
 		EventDispatcher<PoiseModEvent> * d = NULL;
 		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
 		if(!d) { _MESSAGE("stagger: the SKSE mod event dispatcher is not available"); return; }
@@ -3643,7 +3685,7 @@ namespace
 				}
 				Unlock();
 				if(kind == 3 && g_cfg.legacyStagger) AddLockJob(as.id, now, (DWORD)g_cfg.lockRepeatMs);
-				if(kind) { SendStaggerEvent((TESObjectREFR *)attacker, 0x14, kind); if(kind == 4) _MESSAGE("DEFLECT: posture break -> BLEEDOUT on %08X", as.id); else _MESSAGE("DEFLECT: poise/posture break -> heavy stagger on %08X", as.id); }
+				if(kind) { if(kind == 4) SendStaggerEvent((TESObjectREFR *)attacker, 0x14, 4); else NativeStaggerDirect((TESObjectREFR *)attacker, 0x14, kind); if(kind == 4) _MESSAGE("DEFLECT: posture break -> BLEEDOUT on %08X", as.id); else _MESSAGE("DEFLECT: poise/posture break -> heavy stagger on %08X", as.id); }
 			}
 		}
 		static DWORD s_lastDeflectFx = 0;
@@ -5020,8 +5062,8 @@ namespace
 				g_parrySpacingUntil = now + (DWORD)g_cfg.fltSpacingMs;
 			if(ak && h.attackerActor)
 			{
-				if(g_cfg.staggerMode == 1 && ak != 4) NativeStaggerTier((TESObjectREFR *)h.attackerActor, 5, h.victimRef);
-				else SendStaggerEvent((TESObjectREFR *)h.attackerActor, h.victim.id, ak);
+				if(ak != 4) NativeStaggerDirect((TESObjectREFR *)h.attackerActor, h.victim.id, 5);
+				else SendStaggerEvent((TESObjectREFR *)h.attackerActor, h.victim.id, 4);
 				if(ak == 4) _MESSAGE("POSTURE BREAK (by parry) -> BLEEDOUT: %08X", h.attacker.id);
 			}
 		}
@@ -5072,30 +5114,21 @@ namespace
 		{
 			if(kind == 7) _MESSAGE("EXHAUSTION: victim=%08X%s ran out of stamina", h.victim.id, h.victim.isPlayer ? "(player)" : "");
 			if(kind >= 3 && kind <= 4 && (poiseBroke || postureBroke || bossStagger || holdTierNow == 0)) _MESSAGE("%s: victim=%08X attacker=%08X (mode %d)", kind == 4 ? "POSTURE BREAK -> BLEEDOUT" : (holdTierNow ? "POISE BREAK -> held stagger" : "POISE BREAK -> heavy stagger"), h.victim.id, h.attackerId, g_cfg.staggerMode);
-			bool handled = false;
-			if(g_cfg.behavior && g_cfg.staggerMode == 1 && (kind == 1 || kind == 2 || kind == 3))
+			if(kind == 4)
 			{
-				// v0.29.16: eventos poise_* do Nemesis. O jogador usa o poise_small como reacao curta; a postura quebrada usa o maior.
-				if(kind == 3)
-				{
-					if(postureBroke) handled = NativeStaggerTier(h.victimRef, 4, (TESObjectREFR *)h.attackerActor);
-					else handled = NativeStaggerSize(h.victimRef, holdTierNow ? holdTierNow : (pbSize ? pbSize : (h.victim.isPlayer ? 2 : 3)), (TESObjectREFR *)h.attackerActor);
-				}
-				else handled = NativeStaggerTier(h.victimRef, kind, (TESObjectREFR *)h.attackerActor);
+				SendStaggerEvent(h.victimRef, h.attackerId, 4);
 			}
-			if(handled) { }
-			else if(g_cfg.staggerMode == 1 && g_cfg.model >= 1 && (kind == 1 || kind == 2 || kind == 3) && NoFall(h.victimRef))
+			else if(kind == 7 && h.victim.isPlayer)
 			{
-				// v0.29.8: gigantes, Draugr, Falmer e espectros de gelo: o stagger vai pelo caminho que limita o nivel (nunca cai)
-				SendStaggerEvent(h.victimRef, h.attackerId, kind);
-				if(kind == 3 && poiseBroke && g_cfg.legacyStagger) AddLockJob(h.victim.id, now, (DWORD)g_cfg.lockRepeatMs);
+				// Exaustao do jogador: notificacao tratada via OnNahExhaust (sem stagger via Papyrus)
 			}
-			else if(g_cfg.staggerMode == 1 && kind != 4 && kind != 5 && kind != 7 && (!g_cfg.behavior || kind >= 2 || h.victim.isPlayer))
+			else
 			{
-				const bool okS = NativeStagger(h.victimRef);
-				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS)) AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
+				const int reqSz = (kind == 3) ? (postureBroke ? g_cfg.animTier[4] : (holdTierNow ? holdTierNow : (pbSize ? pbSize : (h.victim.isPlayer ? 2 : 3)))) : 0;
+				const bool okS = NativeStaggerDirect(h.victimRef, h.attackerId, kind, reqSz);
+				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS))
+					AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 			}
-			else SendStaggerEvent(h.victimRef, h.attackerId, kind);
 			if(kind >= 3 && kind <= 4) HudFlash(h.victimRef);
 		}
 	}
@@ -5430,7 +5463,7 @@ namespace
 				Unlock();
 				if(kStamRefund > 0.0f) RestoreAV((Actor *)Engine::Player(), 26, kStamRefund);
 				if(kMagPct > 0.0f) { float mc = 0.0f, mm = 0.0f; if(ReadAV((Actor *)Engine::Player(), 25, &mc, &mm)) RestoreAV((Actor *)Engine::Player(), 25, mm * kMagPct); }
-				if(kStagger) SendStaggerEvent((TESObjectREFR *)self, 0x14, 1);
+				if(kStagger) NativeStaggerDirect((TESObjectREFR *)self, 0x14, 1);
 				if(!isPlayer && attacker && attacker->formID == 0x14 && g_bowShotMult > 1.01f && (LONG)(now - g_bowShotUntil) < 0)
 				{
 					specMult *= g_bowShotMult;
@@ -6540,7 +6573,7 @@ namespace
 		Unlock();
 		if(!go) return;
 		// v0.38.0: stagger de nivel 2 (como o jogador) e, depois, sem atacar durante NpcSeconds (eventos de ataque engolidos, como o poise quebrado)
-		if(!(g_cfg.staggerMode == 1 && g_cfg.behavior && NativeStaggerSize((TESObjectREFR *)a, g_cfg.exhaustAnim, NULL))) SendStaggerEvent((TESObjectREFR *)a, 0x14, 7);
+		NativeStaggerDirect((TESObjectREFR *)a, 0x14, 7);
 		float c = 0.0f, m = 0.0f;
 		if(g_cfg.npcExhaustRecoverPct > 0.0f && ReadAV(a, 26, &c, &m))
 		{
@@ -7391,6 +7424,9 @@ namespace
 
 	void TickBlockResend(DWORD now)
 	{
+		// Evita g_gameBlockOk preso em 1 quando o blockStop do grafo atrasa ou se perde
+		if(g_blockHeld == 0 && g_gameBlockOk != 0 && g_blockUpTick != 0 && (DWORD)(now - g_blockUpTick) >= 250)
+			g_gameBlockOk = 0;
 		// AdaptivePoise evaluateGuardRelease: se g_gameBlockOk continuar preso 80 ms apos quebra de guarda,
 		// envia um unico blockStop + staggerStart atomico para destravar a pose 3D.
 		if(g_guardReleasePending && (DWORD)(now - g_guardReleaseTick) >= 80)

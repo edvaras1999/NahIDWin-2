@@ -859,7 +859,7 @@ namespace KhaosHost
 		return fn;
 	}
 
-	inline void StepItem(const MenuItem & it, int dir)
+	inline void StepItem(const MenuItem & it, int dir, float mult = 1.0f)
 	{
 		if(it.kind == kAction)
 		{
@@ -875,6 +875,7 @@ namespace KhaosHost
 		}
 		if(it.kind == kChoice)
 		{
+			if(it.choiceCount <= 0) return;
 			int cur = ReadIniI(it.sec, it.key, (int)it.defV);
 			const int step = (dir < 0) ? -1 : 1;
 			cur = (cur + step + it.choiceCount) % it.choiceCount;
@@ -882,7 +883,8 @@ namespace KhaosHost
 			return;
 		}
 		float cur = ReadValue(it);
-		cur += (dir < 0 ? -it.step : it.step);
+		const float s = (it.step > 0.0f) ? (it.step * mult) : mult;
+		cur += (dir < 0 ? -s : s);
 		WriteValue(it, cur);
 	}
 
@@ -1357,7 +1359,23 @@ namespace KhaosHost
 			st.panelH = st.resizeStartH + (my - st.resizeStartY);
 			ClampPanel(st.screenW, st.screenH);
 		}
-		else if(st.activeSliderIdx >= 0)
+		else if(!st.draggingMove && !st.draggingResize && st.activeSliderIdx < 0)
+		{
+			const int px = st.panelX, py = st.panelY, pw = st.panelW;
+			const int rx = px + 16, rw = pw - 32;
+			if(mx >= rx && mx <= rx + rw)
+			{
+				const std::vector<int> idxs = TabItems(st.tab);
+				const int vis = VisibleRows();
+				int ry = py + 88;
+				for(int i = 0; i < vis && (st.scroll + i) < (int)idxs.size(); i++)
+				{
+					if(my >= ry && my <= ry + 30) { st.selected = st.scroll + i; break; }
+					ry += 34;
+				}
+			}
+		}
+		if(st.activeSliderIdx >= 0)
 		{
 			const int rx = st.panelX + 16;
 			const int rw = st.panelW - 32;
@@ -1408,10 +1426,15 @@ namespace KhaosHost
 		}
 		const std::vector<int> idxs = TabItems(st.tab);
 		const int count = (int)idxs.size();
+		if(count > 0) EnsureSelectionInView(count);
+		const bool fastMod = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+		const bool fineMod = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+		const float stepMult = fastMod ? 5.0f : (fineMod ? 0.5f : 1.0f);
 		switch(vk)
 		{
 			case VK_ESCAPE:
 			case VK_TAB:
+				st.holdVk = 0;
 				CloseMenu();
 				return;
 			case VK_F5:
@@ -1429,13 +1452,21 @@ namespace KhaosHost
 				if(count > 0) st.selected = (st.selected + 1) % count;
 				EnsureSelectionInView(count);
 				return;
+			case VK_HOME:
+				st.selected = 0;
+				EnsureSelectionInView(count);
+				return;
+			case VK_END:
+				if(count > 0) st.selected = count - 1;
+				EnsureSelectionInView(count);
+				return;
 			case 'Q':
 				st.tab = (st.tab > 0) ? (st.tab - 1) : (TabCount() - 1);
-				st.selected = 0; st.scroll = 0;
+				st.selected = 0; st.scroll = 0; st.holdVk = 0;
 				return;
 			case 'R':
 				st.tab = (st.tab + 1) % TabCount();
-				st.selected = 0; st.scroll = 0;
+				st.selected = 0; st.scroll = 0; st.holdVk = 0;
 				return;
 			case VK_PRIOR:
 				st.selected -= 5;
@@ -1447,16 +1478,23 @@ namespace KhaosHost
 				return;
 			case 'A':
 			case VK_LEFT:
-				if(count > 0) StepItem(Items()[idxs[st.selected]], -1);
+			case VK_SUBTRACT:
+			case VK_OEM_MINUS:
+				if(count > 0 && st.selected >= 0 && st.selected < count)
+					StepItem(Items()[idxs[st.selected]], -1, stepMult);
 				return;
 			case 'D':
 			case VK_RIGHT:
-				if(count > 0) StepItem(Items()[idxs[st.selected]], 1);
+			case VK_ADD:
+			case VK_OEM_PLUS:
+				if(count > 0 && st.selected >= 0 && st.selected < count)
+					StepItem(Items()[idxs[st.selected]], 1, stepMult);
 				return;
 			case 'E':
 			case VK_SPACE:
 			case VK_RETURN:
-				if(count > 0) StepItem(Items()[idxs[st.selected]], 0);
+				if(count > 0 && st.selected >= 0 && st.selected < count)
+					StepItem(Items()[idxs[st.selected]], 0, 1.0f);
 				return;
 		}
 	}
@@ -1493,7 +1531,7 @@ namespace KhaosHost
 		static const UINT keys[] = {
 			VK_ESCAPE, VK_TAB, VK_F5, 'W', 'S', 'A', 'D', 'Q', 'R', 'E',
 			VK_SPACE, VK_RETURN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT,
-			VK_ADD, VK_SUBTRACT, VK_OEM_PLUS, VK_OEM_MINUS
+			VK_HOME, VK_END, VK_ADD, VK_SUBTRACT, VK_OEM_PLUS, VK_OEM_MINUS
 		};
 		const DWORD pollNow = GetTickCount();
 		for(size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
@@ -1505,7 +1543,7 @@ namespace KhaosHost
 			if(down && !wasDown)
 			{
 				HandleKey(vk);
-				if(vk == 'A' || vk == 'D' || vk == VK_LEFT || vk == VK_RIGHT)
+				if(vk == 'A' || vk == 'D' || vk == VK_LEFT || vk == VK_RIGHT || vk == 'W' || vk == 'S' || vk == VK_UP || vk == VK_DOWN || vk == VK_ADD || vk == VK_SUBTRACT || vk == VK_OEM_PLUS || vk == VK_OEM_MINUS)
 				{
 					st.holdVk = vk;
 					st.holdStartTick = pollNow;
@@ -2158,9 +2196,18 @@ namespace KhaosHost
 			{
 				const short delta = HIWORD(wParam);
 				const std::vector<int> idxs = TabItems(st.tab);
+				const int count = (int)idxs.size();
+				if(count > 0 && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)
+				{
+					EnsureSelectionInView(count);
+					const MenuItem & it = Items()[idxs[st.selected]];
+					if(it.kind == kFloat || it.kind == kInt || it.kind == kChoice)
+						StepItem(it, (delta > 0) ? 1 : -1, 1.0f);
+					return true;
+				}
 				if(delta > 0 && st.selected > 0) st.selected--;
-				else if(delta < 0 && st.selected < (int)idxs.size() - 1) st.selected++;
-				EnsureSelectionInView((int)idxs.size());
+				else if(delta < 0 && st.selected < count - 1) st.selected++;
+				EnsureSelectionInView(count);
 				return true;
 			}
 			int mx = (int)(short)(lParam & 0xFFFF);
@@ -2186,24 +2233,27 @@ namespace KhaosHost
 			if(msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
 			{
 				const UINT vk = (UINT)wParam;
-				// Evita disparo duplo quando PollInputs ja captou esta tecla
-				if(!(st.polledKeys[vk] & 0x8000))
+				if(vk < 256)
 				{
-					HandleKey(vk);
-					if(vk == 'A' || vk == 'D' || vk == VK_LEFT || vk == VK_RIGHT)
+					// Evita disparo duplo quando PollInputs ja captou esta tecla
+					if(!(st.polledKeys[vk] & 0x8000))
 					{
-						const DWORD tn = GetTickCount();
-						st.holdVk = vk;
-						st.holdStartTick = tn;
-						st.holdLastTick = tn;
+						HandleKey(vk);
+						if(vk == 'A' || vk == 'D' || vk == VK_LEFT || vk == VK_RIGHT || vk == 'W' || vk == 'S' || vk == VK_UP || vk == VK_DOWN || vk == VK_ADD || vk == VK_SUBTRACT || vk == VK_OEM_PLUS || vk == VK_OEM_MINUS)
+						{
+							const DWORD tn = GetTickCount();
+							st.holdVk = vk;
+							st.holdStartTick = tn;
+							st.holdLastTick = tn;
+						}
 					}
+					st.polledKeys[vk] = (SHORT)0x8000;
 				}
-				st.polledKeys[vk] = (SHORT)0x8000;
 			}
 			else if(msg == WM_KEYUP || msg == WM_SYSKEYUP)
 			{
 				const UINT vk = (UINT)wParam;
-				st.polledKeys[vk] = 0;
+				if(vk < 256) st.polledKeys[vk] = 0;
 				if(st.holdVk == vk) st.holdVk = 0;
 			}
 			return true;
