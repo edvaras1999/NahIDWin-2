@@ -56,6 +56,7 @@
 #include "ParryCore.h"
 #include "KhaosHost.h"
 #include "CalibreCompat.h"
+#include "CombatSpacingCompat.h"
 #include "KhaosIntegrator.h"
 #include "KhaosSettingsV1.h"
 
@@ -354,6 +355,10 @@ namespace
 		int		calibreTickets, calibreMagicSoftCap, calibrePunishWin;
 		float	calibrePunishMult;
 		int		fltCounterStreams, fltSilenceMs, fltSpacingMs;
+		int		csPushbackEnabled, csPushbackCooldownMs, csApproachEnabled, csMotionEnabled;
+		float	csPushbackDist, csPushbackMinClose, csPushbackMaxTrigger, csPushbackBlockedMult, csPushbackPowerMult;
+		float	csApproachMinSpacing, csApproachSoftZone, csApproachStrength;
+		float	csFwdMult, csNeutralMult, csSideMult, csBackMult, csNpcMult;
 		int		dodgeSlowMo, dodgeSlowMoMs, dodgePerfectMs, dodgeIFrames, dodgeCdMs, dodgeKey, dodgeDevice;
 		float	dodgeSlowMoMult;
 		int		kochoAutoOd, kochoHudEnabled, kochoHudPreset, kochoHudBgTransparent, kochoHudShowBorder;
@@ -935,6 +940,23 @@ namespace
 		c.fltCounterStreams		= IniI("FightLikeTalos", "CounterStreams", 1);
 		c.fltSilenceMs			= IniI("FightLikeTalos", "SilenceMs", 3000);
 		c.fltSpacingMs			= IniI("FightLikeTalos", "SpacingMs", 250);
+		c.csPushbackEnabled		= IniI("CombatSpacing", "PushbackEnabled", 1);
+		c.csPushbackDist		= IniF("CombatSpacing", "PushbackDistance", 50.0f);
+		c.csPushbackMinClose	= IniF("CombatSpacing", "PushbackMinClose", 100.0f);
+		c.csPushbackMaxTrigger	= IniF("CombatSpacing", "PushbackMaxTrigger", 150.0f);
+		c.csPushbackCooldownMs	= IniI("CombatSpacing", "PushbackCooldownMs", 150);
+		c.csPushbackBlockedMult	= IniF("CombatSpacing", "PushbackBlockedMult", 1.00f);
+		c.csPushbackPowerMult	= IniF("CombatSpacing", "PushbackPowerMult", 1.00f);
+		c.csApproachEnabled		= IniI("CombatSpacing", "ApproachStopEnabled", 1);
+		c.csApproachMinSpacing	= IniF("CombatSpacing", "ApproachMinSpacing", 100.0f);
+		c.csApproachSoftZone	= IniF("CombatSpacing", "ApproachSoftZone", 25.0f);
+		c.csApproachStrength	= IniF("CombatSpacing", "ApproachStrength", 1.00f);
+		c.csMotionEnabled		= IniI("CombatSpacing", "MotionScaleEnabled", 1);
+		c.csFwdMult				= IniF("CombatSpacing", "FwdMult", 1.25f);
+		c.csNeutralMult			= IniF("CombatSpacing", "NeutralMult", 0.50f);
+		c.csSideMult			= IniF("CombatSpacing", "SideMult", 1.00f);
+		c.csBackMult			= IniF("CombatSpacing", "BackMult", -0.75f);
+		c.csNpcMult				= IniF("CombatSpacing", "NpcMult", 1.25f);
 		c.bossHealthPct	= IniF("Bosses", "HealthPercent", 100.0f);
 		c.bossInvuln	= IniF("Bosses", "InvulnSeconds", 3.0f);
 		c.bossLevelRule	= IniI("Bosses", "UseLevelRule", 0);
@@ -3386,7 +3408,7 @@ namespace
 		g_parryHitDone = 0;
 		g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); CalibreCompat::ResetAll(); memset(g_streamSilence, 0, sizeof(g_streamSilence)); g_parrySpacingUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); CalibreCompat::ResetAll(); CombatSpacingCompat::ResetAll(); memset(g_streamSilence, 0, sizeof(g_streamSilence)); g_parrySpacingUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -4308,15 +4330,20 @@ namespace
 			bool start = false;
 			Lock();
 			{
+				bool anyActive = false;
+				for(std::map<UInt32, PerilSlot>::const_iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
+				{
+					if(pit->second.until != 0 && (LONG)(pit->second.until - now) > 0) { anyActive = true; break; }
+				}
 				PerilSlot & sl = g_peril[ids[i]];
 				const bool isPower = (sl.powerTick != 0 && (DWORD)(now - sl.powerTick) < 1200);
 				const bool attacking = isPower && (as == 1 || as == 2);
-				if(attacking && sl.prev == 0 && now >= sl.ready && now >= g_perilGlobalReady && chance > 0 && (rand() % 100) < chance)
+				if(attacking && sl.prev == 0 && !anyActive && now >= sl.ready && now >= g_perilGlobalReady && chance > 0 && (rand() % 100) < chance)
 				{
 					sl.startAt = now;
 					sl.until = now + (DWORD)g_cfg.perilWindowMs;
 					sl.ready = now + (DWORD)(g_cfg.perilCooldown * 1000.0f);
-					g_perilGlobalReady = now + (DWORD)(g_cfg.perilGlobalCdMs > 0 ? g_cfg.perilGlobalCdMs : 0);
+					g_perilGlobalReady = now + (DWORD)(g_cfg.perilGlobalCdMs > 0 ? g_cfg.perilGlobalCdMs : 2500);
 					sl.isBoss = isBoss;
 					start = true;
 				}
@@ -4340,12 +4367,18 @@ namespace
 		bool start = false;
 		Lock();
 		{
+			bool anyActive = false;
+			for(std::map<UInt32, PerilSlot>::const_iterator pit = g_peril.begin(); pit != g_peril.end(); ++pit)
+			{
+				if(pit->second.until != 0 && (LONG)(pit->second.until - now) > 0) { anyActive = true; break; }
+			}
 			PerilSlot & sl = g_peril[id];
-			if(now >= sl.ready && now >= sl.until && chance > 0 && (rand() % 100) < chance)
+			if(!anyActive && now >= sl.ready && now >= sl.until && now >= g_perilGlobalReady && chance > 0 && (rand() % 100) < chance)
 			{
 				sl.startAt = now;
 				sl.until = now + (DWORD)g_cfg.perilWindowMs;
 				sl.ready = now + (DWORD)(g_cfg.perilCooldown * 1000.0f);
+				g_perilGlobalReady = now + (DWORD)(g_cfg.perilGlobalCdMs > 0 ? g_cfg.perilGlobalCdMs : 2500);
 				sl.isBoss = isBoss;
 				sl.prev = 1;
 				start = true;
@@ -5068,6 +5101,8 @@ namespace
 			}
 		}
 
+		if(g_cfg.csPushbackEnabled && h.sourceKind == 1 && h.attackerActor && h.attackerIsActor && h.victimRef)
+			TryQueueCombatSpacingPushback(h.attackerActor, h.victimRef, (blocked || parry), ((h.flags & TESHitEvent::kFlag_PowerAttack) != 0), now);
 		if(!parry && g_cfg.npcReactBlock && !h.victim.isPlayer && h.victimRef && h.victim.alive && h.attackerActor && h.attackerIsActor && h.sourceKind == 1 && !(h.flags & TESHitEvent::kFlag_Blocked))
 			TryNpcReactBlock(h.victim.id, h.victimRef, h.attackerActor, now);
 
@@ -5126,6 +5161,17 @@ namespace
 			{
 				const int reqSz = (kind == 3) ? (postureBroke ? g_cfg.animTier[4] : (holdTierNow ? holdTierNow : (pbSize ? pbSize : (h.victim.isPlayer ? 2 : 3)))) : 0;
 				const bool okS = NativeStaggerDirect(h.victimRef, h.attackerId, kind, reqSz);
+				if(okS && !h.victim.isPlayer && h.victim.id)
+				{
+					Lock();
+					StateMap::iterator sit = g_states.find(h.victim.id);
+					if(sit != g_states.end())
+					{
+						const DWORD dur = (kind >= 3) ? 1100u : ((kind == 2) ? 750u : 500u);
+						if((LONG)(now + dur - sit->second.staggerUntil) > 0) sit->second.staggerUntil = now + dur;
+					}
+					Unlock();
+				}
 				if(kind == 3 && !h.victim.isPlayer && ((poiseBroke && g_cfg.legacyStagger) || !okS))
 					AddLockJob(h.victim.id, now, (DWORD)(okS ? g_cfg.lockRepeatMs : g_cfg.lockRetryMs));
 			}
@@ -6090,6 +6136,7 @@ namespace
 							if(isStagEnd) { es->second.lockUntil = 0; es->second.lockTier = 0; es->second.staggerUntil = 0; }
 						}
 						Unlock();
+						CalibreCompat::ReleaseMeleeTicket(eid);
 					}
 				}
 			}
@@ -6107,17 +6154,37 @@ namespace
 						StateMap::iterator hs = g_states.find(hid);
 						if(hs != g_states.end())
 						{
-							const LONG remBleed = hs->second.bleedUntil ? (LONG)(hs->second.bleedUntil - hn) : 0;
-							const LONG remLock  = hs->second.lockUntil  ? (LONG)(hs->second.lockUntil  - hn) : 0;
-							held = (remBleed > 0) || (hs->second.lockTier >= 3 && remLock > 0);	// v0.49.3: todo o tempo da quebra (antes so os ultimos 700 ms)
+							const LONG remBleed = hs->second.bleedUntil   ? (LONG)(hs->second.bleedUntil   - hn) : 0;
+							const LONG remLock  = hs->second.lockUntil    ? (LONG)(hs->second.lockUntil    - hn) : 0;
+							const LONG remStag  = hs->second.staggerUntil ? (LONG)(hs->second.staggerUntil - hn) : 0;
+							held = (remBleed > 0) || (hs->second.lockTier >= 3 && remLock > 0) || (remStag > 0);
 						}
 					}
 					Unlock();
 					if(held)
 					{
+						CalibreCompat::ReleaseMeleeTicket(hid);
 						static volatile LONG heldLogged = 0;
-						if(g_cfg.diag && InterlockedIncrement(&heldLogged) <= 12) _MESSAGE("NPC held: swallowed '%s' on %08X", evn->data, hid);
+						if(g_cfg.diag && InterlockedIncrement(&heldLogged) <= 20) _MESSAGE("NPC held: swallowed '%s' on %08X", evn->data, hid);
 						return true;
+					}
+					if(g_cfg.calibreTickets && ModOn())
+					{
+						TESObjectREFR * atkRef = (TESObjectREFR *)((UInt8 *)holder - 0x20);
+						PlayerCharacter * pcT = Engine::Player();
+						bool isRear = false;
+						if(pcT && atkRef)
+						{
+							const float fx = sinf(pcT->rot.z), fy = cosf(pcT->rot.z);
+							const float dx = atkRef->pos.x - pcT->pos.x, dy = atkRef->pos.y - pcT->pos.y;
+							isRear = CalibreCompat::IsInRearBlindWedge(fx, fy, dx, dy);
+						}
+						if(!CalibreCompat::TryAcquireMeleeTicket(hid, isRear, hn, 1400, 60, 40))
+						{
+							static volatile LONG tktLogged = 0;
+							if(g_cfg.diag && InterlockedIncrement(&tktLogged) <= 25) _MESSAGE("GROUP-TICKET: throttled '%s' on %08X (rear=%d)", evn->data, hid, isRear ? 1 : 0);
+							return true;
+						}
 					}
 					PerilousOnNpcAttack(hid, (TESObjectREFR *)((UInt8 *)holder - 0x20), hn);
 				}
@@ -7422,6 +7489,135 @@ namespace
 		lastTick = now;
 	}
 
+	static bool ReadActorSpacingMeta(Actor * a, float * outX, float * outY, float * outEffSize, UInt32 * outRaceSize)
+	{
+		if(!a) return false;
+		__try
+		{
+			if(outX) *outX = a->pos.x;
+			if(outY) *outY = a->pos.y;
+			UInt32 rsz = 1u;
+			float mass = 1.0f, height = 1.0f, asc = 1.0f;
+			TESRace * race = a->race;
+			if(race && race->formType == kFormType_Race)
+			{
+				mass = race->data.mass;
+				// TESRace::data.size (0=small, 1=medium, 2=large, 3=extraLarge) inferred safely via mass/height on LE
+				if(mass >= 2.5f) rsz = 3u;
+				else if(mass >= 1.4f) rsz = 2u;
+				else if(mass <= 0.65f) rsz = 0u;
+			}
+			if(outRaceSize) *outRaceSize = rsz;
+			if(outEffSize) *outEffSize = CombatSpacingCompat::ComputeEffectiveBodySize(rsz, asc, height, mass);
+			return true;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	static void NudgeActorPlanarSafe(Actor * a, float dx, float dy)
+	{
+		if(!a) return;
+		__try
+		{
+			if(a->formID != 0x14 && Engine::LifeState(a) != 0) return;
+			// Clamp per-frame displacement strictly to prevent tunneling/clipping
+			const float maxStep = 10.0f;
+			const float len = sqrtf(dx * dx + dy * dy);
+			if(len < 0.05f) return;
+			if(len > maxStep) { dx = dx * (maxStep / len); dy = dy * (maxStep / len); }
+			a->pos.x += dx;
+			a->pos.y += dy;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+
+	static void TryQueueCombatSpacingPushback(Actor * attacker, TESObjectREFR * victim, bool isBlocked, bool isPower, DWORD now)
+	{
+		if(!g_cfg.csPushbackEnabled || !attacker || !victim || attacker->formID == victim->formID) return;
+		if(!CombatSpacingCompat::CanTriggerPushback(attacker->formID, now, (DWORD)(g_cfg.csPushbackCooldownMs > 0 ? g_cfg.csPushbackCooldownMs : 150))) return;
+		float ax = 0.0f, ay = 0.0f, vx = 0.0f, vy = 0.0f, effSz = 1.0f;
+		UInt32 rsz = 1u;
+		if(!ReadActorSpacingMeta(attacker, &ax, &ay, &effSz, &rsz)) return;
+		__try { vx = victim->pos.x; vy = victim->pos.y; } __except(EXCEPTION_EXECUTE_HANDLER) { return; }
+		const float dx = ax - vx, dy = ay - vy;
+		const float hdist = sqrtf(dx * dx + dy * dy);
+		const float prox = CombatSpacingCompat::ComputeProximityPushbackFactor(hdist, g_cfg.csPushbackMinClose, g_cfg.csPushbackMaxTrigger, 0.0f, 1.50f, true);
+		const float bsz  = CombatSpacingCompat::ComputeBodySizePushbackFactor(effSz, true, 2.00f, 2.50f, 1.50f);
+		const float dist = CombatSpacingCompat::ComputeHitPushbackTotalDistance(g_cfg.csPushbackDist, prox, bsz, isBlocked, g_cfg.csPushbackBlockedMult, isPower, g_cfg.csPushbackPowerMult);
+		if(dist >= 1.0f)
+			CombatSpacingCompat::QueuePushback(attacker->formID, dx, dy, dist, 200.0f, now);
+	}
+
+	void TickCombatSpacing(DWORD now)
+	{
+		if(!ModOn() || AnyMenuOpen()) return;
+		CombatSpacingCompat::State & cs = CombatSpacingCompat::St();
+		if(g_cfg.csMotionEnabled)
+		{
+			const CombatSpacingCompat::DirKind dir = CombatSpacingCompat::SamplePlayerDirection();
+			CombatSpacingCompat::DirMultipliers dm = { g_cfg.csFwdMult, g_cfg.csNeutralMult, g_cfg.csSideMult, g_cfg.csBackMult };
+			cs.lastPlayerDir = dir;
+			cs.lastPlayerMult = CombatSpacingCompat::ComputeDirectionalMult(dir, dm);
+		}
+		// 1. Advance active smooth Hit Pushback jobs
+		if(g_cfg.csPushbackEnabled)
+		{
+			for(int i = 0; i < 12; i++)
+			{
+				CombatSpacingCompat::PushJob & j = cs.jobs[i];
+				if(!j.actorId || j.remaining <= 0.05f) { j.actorId = 0; continue; }
+				DWORD dt = (DWORD)(now - j.lastTick);
+				j.lastTick = now;
+				if(dt == 0) continue;
+				if(dt > 80) dt = 80;
+				const float step = (j.totalDurMs > 1.0f) ? (j.remaining * ((float)dt / j.totalDurMs) * 2.0f) : j.remaining;
+				const float move = (step > j.remaining) ? j.remaining : step;
+				j.remaining -= move;
+				Actor * act = (j.actorId == 0x14) ? (Actor *)Engine::Player() : ActorFromFormId(j.actorId);
+				if(act) NudgeActorPlanarSafe(act, j.dirX * move, j.dirY * move);
+				if(j.remaining <= 0.05f) j.actorId = 0;
+			}
+		}
+		// 2. Soft Approach Stop between player and closest living hostile combatant
+		if(g_cfg.csApproachEnabled)
+		{
+			PlayerCharacter * pc = Engine::Player();
+			bool isSprint = false;
+			if(pc) { __try { isSprint = ((pc->actorState.flags04 & 0x0100) != 0); } __except(EXCEPTION_EXECUTE_HANDLER) { isSprint = false; } }
+			if(pc && !isSprint && Engine::LifeState((Actor *)pc) == 0)
+			{
+				UInt32 ids[32]; int n = 0;
+				Lock();
+				for(std::set<UInt32>::iterator it = g_combatants.begin(); it != g_combatants.end() && n < 32; ++it) ids[n++] = *it;
+				Unlock();
+				float px = 0.0f, py = 0.0f;
+				if(ReadActorSpacingMeta((Actor *)pc, &px, &py, nullptr, nullptr))
+				{
+					for(int i = 0; i < n; i++)
+					{
+						if(ids[i] == 0x14) continue;
+						Actor * a = ActorFromFormId(ids[i]);
+						if(!a || (a->flags1 & Actor::kFlags_IsPlayerTeammate) || !IsActorAliveSafe((TESObjectREFR *)a)) continue;
+						float ax = 0.0f, ay = 0.0f, effSz = 1.0f;
+						UInt32 rsz = 1u;
+						if(!ReadActorSpacingMeta(a, &ax, &ay, &effSz, &rsz)) continue;
+						const float scale = CombatSpacingCompat::ComputeApproachStopTargetScale(effSz, rsz, true, true);
+						if(scale <= 0.0f) continue;
+						const float dx = ax - px, dy = ay - py;
+						const float hd = sqrtf(dx * dx + dy * dy);
+						const float minSp = g_cfg.csApproachMinSpacing * scale;
+						const float corr = CombatSpacingCompat::ComputeApproachCorrection(hd, minSp, g_cfg.csApproachSoftZone, g_cfg.csApproachStrength);
+						if(corr > 0.1f && hd > 1.0f)
+						{
+							NudgeActorPlanarSafe(a, (dx / hd) * corr, (dy / hd) * corr);
+							break;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	void TickBlockResend(DWORD now)
 	{
 		// Evita g_gameBlockOk preso em 1 quando o blockStop do grafo atrasa ou se perde
@@ -8705,6 +8901,7 @@ namespace
 			TickRegen(now);
 			TickLockJobs(now);
 			TickBlockResend(now);
+			TickCombatSpacing(now);
 			TickBowCharge(now);
 			TickStaminaRegen(now);
 			TickNpcSwings(now);
