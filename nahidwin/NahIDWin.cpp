@@ -5646,7 +5646,7 @@ namespace
 				InterlockedIncrement(&g_hdPlayerLogged);
 				_MESSAGE("player health damage: %.1f (after our multipliers %.1f) attacker=%08X", -amount, -result, attacker ? attacker->formID : 0);
 			}
-			if(g_cfg.diag && result != amount && g_hdLogged < 80)
+			if(g_cfg.diag && result != amount && (-amount >= 0.05f || -result >= 0.05f) && g_hdLogged < 80)
 			{
 				InterlockedIncrement(&g_hdLogged);
 				_MESSAGE("health hook: victim=%08X attacker=%08X damage %.1f -> %.1f (%s)", id, attacker ? attacker->formID : 0, -amount, -result, why);
@@ -5974,6 +5974,7 @@ namespace
 		if(!g_cfg.exhaustBlockActions) return false;
 		if(strstr(n, "Stop") || strstr(n, "stop") || strstr(n, "End") || strstr(n, "Exit") || strstr(n, "Release") || strstr(n, "release")) return false;
 		if(_strnicmp(n, "attack", 6) == 0 || _strnicmp(n, "bash", 4) == 0 || _strnicmp(n, "blockStart", 10) == 0) return true;
+		if(_stricmp(n, "bowAttackStart") == 0 || _stricmp(n, "bowDraw") == 0 || _stricmp(n, "bowDrawStart") == 0 || _stricmp(n, "arrowAttach") == 0 || _stricmp(n, "bowZoomStart") == 0) return true;
 		if(_strnicmp(n, "jump", 4) == 0 && (strstr(n, "Start") || strstr(n, "start"))) return true;
 		return false;
 	}
@@ -6355,14 +6356,25 @@ namespace
 							const DWORD bn = GetTickCount();
 							if(!g_bowDrawing && bn - g_lastBowDrawChargeTick > 250)
 							{
-								g_lastBowDrawChargeTick = bn;
-								g_bowDrawing = 1;
-								g_bowDrawTick = bn;
-								g_bowDrainTick = bn;
-								g_bowChargeDmgMult = 1.0f;
 								PlayerCharacter * bpl = Engine::Player();
-								if(bpl && g_cfg.bowDrawCost > 0.0f) RestoreAV((Actor *)bpl, 26, -g_cfg.bowDrawCost);
-								if(g_cfg.diag) _MESSAGE("BOW-DRAW started (%s), cost=%.1f", ename, g_cfg.bowDrawCost);
+								float bcur = 1.0f, bmx = 1.0f;
+								const bool hasStam = (!bpl) || (ReadAV((Actor *)bpl, 26, &bcur, &bmx) && bcur > 0.0f);
+								if(g_playerExhausted || !hasStam)
+								{
+									SendPlayerAnimEvent("bowReset", "bow-no-stam");
+									SendPlayerAnimEvent("attackStop", "bow-no-stam");
+									if(g_cfg.diag) _MESSAGE("BOW-BLOCKED: cannot draw (%s) exhausted=%d stam=%.1f", ename, (int)g_playerExhausted, bcur);
+								}
+								else
+								{
+									g_lastBowDrawChargeTick = bn;
+									g_bowDrawing = 1;
+									g_bowDrawTick = bn;
+									g_bowDrainTick = bn;
+									g_bowChargeDmgMult = 1.0f;
+									if(bpl && g_cfg.bowDrawCost > 0.0f) RestoreAV((Actor *)bpl, 26, -g_cfg.bowDrawCost);
+									if(g_cfg.diag) _MESSAGE("BOW-DRAW started (%s), cost=%.1f", ename, g_cfg.bowDrawCost);
+								}
 							}
 						}
 						else if(_stricmp(ename, "arrowRelease") == 0 || _stricmp(ename, "bowReset") == 0 || _stricmp(ename, "arrowDetach") == 0 || _stricmp(ename, "bowEnd") == 0 || _stricmp(ename, "attackStop") == 0)
@@ -7393,15 +7405,34 @@ namespace
 		if(dtMs < 50) return;
 		g_bowDrainTick = now;
 		float cur = 0.0f, mx = 0.0f;
-		if(ReadAV((Actor *)p, 26, &cur, &mx) && cur > 0.0f)
+		if(ReadAV((Actor *)p, 26, &cur, &mx))
 		{
+			if(cur <= 0.0f)
+			{
+				if(!g_playerExhausted && N_TryExhaust(NULL)) SendExhaustEvent();
+				SendPlayerAnimEvent("bowReset", "bow-exhaust");
+				SendPlayerAnimEvent("attackStop", "bow-exhaust");
+				g_bowDrawing = 0;
+				g_bowChargeDmgMult = 1.0f;
+				if(g_cfg.diag) _MESSAGE("BOW-EXHAUST: cancelled draw at 0 stamina");
+				return;
+			}
 			const float drain = g_cfg.bowDrainPerSec * (float)dtMs * 0.001f;
 			RestoreAV((Actor *)p, 26, -drain);
 			float frac = (float)(elapsed - (DWORD)g_cfg.bowChargeDelayMs) / (g_cfg.bowMaxChargeSec * 1000.0f);
 			if(frac < 0.0f) frac = 0.0f;
 			if(frac > 1.0f) frac = 1.0f;
 			g_bowChargeDmgMult = 1.0f + frac * (g_cfg.bowMaxDmgMult - 1.0f);
-			if(cur - drain <= 0.0f && !g_playerExhausted && N_TryExhaust(NULL)) SendExhaustEvent();
+			if(cur - drain <= 0.0f)
+			{
+				if(!g_playerExhausted && N_TryExhaust(NULL)) SendExhaustEvent();
+				SendPlayerAnimEvent("bowReset", "bow-exhaust");
+				SendPlayerAnimEvent("attackStop", "bow-exhaust");
+				g_bowDrawing = 0;
+				g_bowChargeDmgMult = 1.0f;
+				if(g_cfg.diag) _MESSAGE("BOW-EXHAUST: cancelled draw (depleted to 0)");
+				return;
+			}
 		}
 	}
 
@@ -7453,8 +7484,18 @@ namespace
 			(g_bowDrawing != 0 && g_m1DownTick != 0) ||
 			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
 			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
+		// Preserve burst/ability stamina restores (Absorb Stamina weapons, potions, Respite, Kocho refund):
+		// vanilla passive regen is smooth & bounded; bursts above maxPassive pass through untouched.
+		const float maxPassive = mx * 0.08f * ((float)dtMs * 0.001f) + 0.15f;
+		const bool isAbilityRestore = (gain > maxPassive);
 		float adj = 0.0f;
-		if(paused)
+		if(isAbilityRestore)
+		{
+			static volatile LONG abLog = 0;
+			if(g_cfg.diag && InterlockedIncrement(&abLog) <= 25)
+				_MESSAGE("STAM-RESTORE-ALLOW: preserved +%.1f stamina (maxPassive=%.2f, paused=%d)", gain, maxPassive, paused ? 1 : 0);
+		}
+		else if(paused)
 		{
 			if(gain > 0.001f) adj = -gain;
 		}
@@ -7546,7 +7587,12 @@ namespace
 		const float bsz  = CombatSpacingCompat::ComputeBodySizePushbackFactor(effSz, true, 2.00f, 2.50f, 1.50f);
 		const float dist = CombatSpacingCompat::ComputeHitPushbackTotalDistance(g_cfg.csPushbackDist, prox, bsz, isBlocked, g_cfg.csPushbackBlockedMult, isPower, g_cfg.csPushbackPowerMult);
 		if(dist >= 1.0f)
+		{
 			CombatSpacingCompat::QueuePushback(attacker->formID, dx, dy, dist, 200.0f, now);
+			static volatile LONG csPushLog = 0;
+			if(g_cfg.diag && InterlockedIncrement(&csPushLog) <= 25)
+				_MESSAGE("CS-PUSHBACK: attacker=%08X dist=%.1f hdist=%.1f blk=%d pwr=%d", attacker->formID, dist, hdist, isBlocked ? 1 : 0, isPower ? 1 : 0);
+		}
 	}
 
 	void TickCombatSpacing(DWORD now)
@@ -7611,6 +7657,9 @@ namespace
 						if(corr > 0.1f && hd > 1.0f)
 						{
 							NudgeActorPlanarSafe(a, (dx / hd) * corr, (dy / hd) * corr);
+							static volatile LONG csAppLog = 0;
+							if(g_cfg.diag && InterlockedIncrement(&csAppLog) <= 25)
+								_MESSAGE("CS-APPROACH: npc=%08X hd=%.1f minSp=%.1f corr=%.2f", ids[i], hd, minSp, corr);
 							break;
 						}
 					}
@@ -8989,7 +9038,10 @@ namespace
 	bool AttackInputGated(ButtonEvent * be)
 	{
 		if(KhaosHost::IsMenuOpen()) return true;
-		if(!be || !g_cfg.exhaustBlockInput || !g_selfLockUntil || (LONG)(GetTickCount() - g_selfLockUntil) >= 0 || !ModOn()) return false;
+		const DWORD nowTick = GetTickCount();
+		const bool selfLock = g_selfLockUntil && (LONG)(nowTick - g_selfLockUntil) < 0;
+		const bool exhLock = g_cfg.exhaustBlockActions && g_exhaustBlockUntil && (LONG)(nowTick - g_exhaustBlockUntil) < 0;
+		if(!be || !g_cfg.exhaustBlockInput || (!selfLock && !exhLock) || !ModOn()) return false;
 		__try
 		{
 			if(be->eventType != InputEvent::kEventType_Button) return false;
