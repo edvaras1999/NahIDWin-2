@@ -14,6 +14,7 @@
 #include "skse/GameReferences.h"
 #include <windows.h>
 #include <stdint.h>
+#include <string.h>
 
 namespace StaggerEscape
 {
@@ -110,7 +111,10 @@ namespace StaggerEscape
 		{
 			const float cur = player->actorValueOwner.GetCurrent(26); // kStamina = 26
 			if(cur < cfg.staminaCost) return false;
-			player->actorValueOwner.RestoreActorValue(2, 26, -cfg.staminaCost);
+			const float delta = -cfg.staminaCost;
+			UInt32 bits = 0;
+			memcpy(&bits, &delta, sizeof(bits));
+			player->actorValueOwner.Unk_06(2, 26, bits); // 2 = kDamage (SKSE 1.7.3)
 		}
 
 		SendStaggerStop(player);

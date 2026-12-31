@@ -82,9 +82,18 @@ namespace
 		{
 			MenuManager * mm = MenuManager::GetSingleton();
 			if(!mm) return false;
-			if(mm->numPauseGame > 0) return true;
-			BSFixedString console("Console");
-			if(mm->IsMenuOpen(&console)) return true;
+			static const char * names[] = {
+				"Console", "Journal Menu", "InventoryMenu", "MagicMenu", "ContainerMenu",
+				"BarterMenu", "GiftMenu", "MapMenu", "StatsMenu", "TweenMenu",
+				"Book Menu", "Dialogue Menu", "Lockpicking Menu", "Sleep/Wait Menu",
+				"Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
+				"Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu"
+			};
+			for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
+			{
+				BSFixedString n(names[i]);
+				if(mm->IsMenuOpen(&n)) return true;
+			}
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) {}
 		return false;

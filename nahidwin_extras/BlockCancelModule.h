@@ -18,6 +18,7 @@
 #include "skse/GameTypes.h"
 #include <windows.h>
 #include <stdint.h>
+#include <string.h>
 
 namespace BlockCancel
 {
@@ -138,7 +139,10 @@ namespace BlockCancel
 		if(cost <= 0.0f) return true;
 		const float cur = player->actorValueOwner.GetCurrent(26); // kStamina = 26
 		if(cur < cost) return false;
-		player->actorValueOwner.RestoreActorValue(2, 26, -cost); // 2 = kDamage
+		const float delta = -cost;
+		UInt32 bits = 0;
+		memcpy(&bits, &delta, sizeof(bits));
+		player->actorValueOwner.Unk_06(2, 26, bits); // 2 = kDamage (SKSE 1.7.3)
 		return true;
 	}
 
