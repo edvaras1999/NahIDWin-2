@@ -30,6 +30,9 @@
 #include <math.h>
 #include <stdint.h>
 
+// Definido aqui (como em NahIDWin.cpp) para nao precisar compilar GameReferences.cpp.
+const _LookupREFRByHandle LookupREFRByHandle = (_LookupREFRByHandle)0x004A9180;
+
 namespace
 {
 	PluginHandle g_pluginHandle = kPluginHandle_Invalid;

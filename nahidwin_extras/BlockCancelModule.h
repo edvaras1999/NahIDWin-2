@@ -69,7 +69,7 @@ namespace BlockCancel
 	inline bool IsTwoHandedEquipped(Actor * a)
 	{
 		if(!a) return false;
-		TESForm * rh = a->GetEquippedObject(false);
+		TESForm * rh = a->processManager ? a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Right] : NULL;
 		if(!rh || rh->formType != kFormType_Weapon) return false;
 		const UInt8 wt = ((TESObjectWEAP *)rh)->gameData.type;
 		return (wt == TESObjectWEAP::GameData::kType_TwoHandSword ||
@@ -79,7 +79,7 @@ namespace BlockCancel
 	inline bool HasMeleeWeapon(Actor * a)
 	{
 		if(!a) return false;
-		TESForm * rh = a->GetEquippedObject(false);
+		TESForm * rh = a->processManager ? a->processManager->equippedObject[ActorProcessManager::kEquippedHand_Right] : NULL;
 		if(!rh || rh->formType != kFormType_Weapon) return false;
 		const UInt8 wt = ((TESObjectWEAP *)rh)->gameData.type;
 		return (wt == TESObjectWEAP::GameData::kType_OneHandSword ||

@@ -77,6 +77,7 @@
     <ClCompile Include="..\..\skse\skse\NiTypes.cpp" />
     <ClCompile Include="..\..\skse\skse\GameInput.cpp" />
     <ClCompile Include="..\..\skse\skse\InputMap.cpp" />
+    <ClCompile Include="..\..\skse\skse\ScaleformAPI.cpp" />
     <ClCompile Include="..\..\skse\skse\Utilities.cpp" />
     <ClCompile Include="..\..\skse\skse\GameRTTI.cpp" />
     <ClCompile Include="NahIDWinExtras.cpp" />
