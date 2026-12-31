@@ -1,0 +1,9 @@
+LIBRARY	"NahIDWinExtras"
+EXPORTS
+SKSEPlugin_Query
+SKSEPlugin_Load
+NIW_Extras_GetVersion
+NIW_Extras_EvalImpact
+NIW_Extras_IsBlockCanceling
+NIW_Extras_NotifyAnimTag
+NIW_Extras_ResetState

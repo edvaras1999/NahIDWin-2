@@ -4541,6 +4541,67 @@ namespace
 	}
 
 	volatile LONG g_ohStage = 0;	// v0.49.3: ultimo ponto de OnHit alcancado (diagnostico do ONHIT-FAULT)
+	// ------------------------------------------------------------------ NahIDWinExtras.dll bridge (opcional)
+	typedef int  (__cdecl * ExtrasEvalImpactFn)(int weaponClass, int armorClass, int attackKind, float * outPoiseMult, float * outPostureMult, float * outStaggerMag, float * outDamageMult);
+	typedef void (__cdecl * ExtrasNotifyAnimTagFn)(const char * tag);
+	typedef void (__cdecl * ExtrasResetStateFn)();
+	static LONG                  g_extrasResolved      = 0;
+	static ExtrasEvalImpactFn    g_extrasEvalImpact    = NULL;
+	static ExtrasNotifyAnimTagFn g_extrasNotifyAnimTag = NULL;
+	static ExtrasResetStateFn    g_extrasResetState    = NULL;
+	static LONG                  g_extrasImpactLogs    = 0;
+
+	static void ResolveExtrasApi()
+	{
+		if(g_extrasResolved) return;
+		HMODULE hMod = GetModuleHandleA("NahIDWinExtras.dll");
+		if(!hMod) return;
+		g_extrasEvalImpact    = (ExtrasEvalImpactFn)GetProcAddress(hMod, "NIW_Extras_EvalImpact");
+		g_extrasNotifyAnimTag = (ExtrasNotifyAnimTagFn)GetProcAddress(hMod, "NIW_Extras_NotifyAnimTag");
+		g_extrasResetState    = (ExtrasResetStateFn)GetProcAddress(hMod, "NIW_Extras_ResetState");
+		InterlockedExchange(&g_extrasResolved, 1);
+		_MESSAGE("EXTRAS: linked NahIDWinExtras.dll (evalImpact=%d notifyTag=%d reset=%d)",
+			g_extrasEvalImpact ? 1 : 0, g_extrasNotifyAnimTag ? 1 : 0, g_extrasResetState ? 1 : 0);
+	}
+
+	static int MapWeaponToExtrasClass(UInt32 sourceId)
+	{
+		if(!sourceId) return 1; // HandToHand
+		TESForm * form = LookupFormByID(sourceId);
+		if(!form) return 0;
+		if(form->formType != kFormType_Weapon)
+			return (form->formType == kFormType_Spell || form->formType == kFormType_ScrollItem) ? 10 : 0;
+		TESObjectWEAP * w = (TESObjectWEAP *)form;
+		switch(w->gameData.type)
+		{
+		case TESObjectWEAP::GameData::kType_HandToHandMelee: return 1;
+		case TESObjectWEAP::GameData::kType_OneHandDagger:   return 2;
+		case TESObjectWEAP::GameData::kType_OneHandSword:    return 3;
+		case TESObjectWEAP::GameData::kType_OneHandAxe:      return 4;
+		case TESObjectWEAP::GameData::kType_OneHandMace:     return 5;
+		case TESObjectWEAP::GameData::kType_TwoHandSword:    return 6;
+		case TESObjectWEAP::GameData::kType_TwoHandAxe:
+		{
+			const char * nm = w->fullName.name.data;
+			if(nm && (strstr(nm, "Warhammer") || strstr(nm, "warhammer") || strstr(nm, "Hammer") || strstr(nm, "hammer") || strstr(nm, "Maul") || strstr(nm, "maul")))
+				return 8; // TwoHandMace / Warhammer
+			return 7; // TwoHandAxe
+		}
+		case TESObjectWEAP::GameData::kType_Bow:
+		case TESObjectWEAP::GameData::kType_CrossBow:        return 9;
+		case TESObjectWEAP::GameData::kType_Staff:           return 10;
+		default:                                             return 0;
+		}
+	}
+
+	static int MapDefenseToExtrasClass(int defCls, bool blocked)
+	{
+		if(blocked) return (defCls >= 3) ? 4 : (defCls >= 2 ? 3 : 5);
+		if(defCls >= 2) return 2;
+		if(defCls == 1) return 1;
+		return 0;
+	}
+
 	void OnHit(TESHitEvent * evn)
 	{
 		g_ohStage = 1;
@@ -4717,7 +4778,20 @@ namespace
 		const int diffEff = (atkCls > defCls && !heavyAtk) ? atkCls - defCls - 1 : atkCls - defCls;
 		const float cmult = powf(g_cfg.classDiffBase > 1.0f ? g_cfg.classDiffBase : 1.0f, (float)diffEff);
 		const bool perilBreak = perilHit && g_cfg.perilGuardBreak && !parry && !immune;	// v0.49.4: Perilous nao se bloqueia: quebra a guarda (poise a zero, stagger grande)
-		const float poiseDmg = (parry || immune) ? 0.0f : perilBreak ? 100000.0f : (blocked ? dmg * cmult * (h.victim.isPlayer ? g_cfg.blockedMult : g_cfg.npcBlockedMult) : dmg * cmult);
+		ResolveExtrasApi();
+		float exPoiseMult = 1.0f, exPostureMult = 1.0f, exStaggerMag = -1.0f, exDmgMult = 1.0f;
+		if(g_extrasEvalImpact && !parry && !immune && !perilBreak)
+		{
+			const int exWeap = MapWeaponToExtrasClass(h.sourceId);
+			const int exArm  = MapDefenseToExtrasClass(defCls, blocked);
+			const int exAtk  = (h.flags & TESHitEvent::kFlag_Bash) ? 2 : ((h.flags & TESHitEvent::kFlag_PowerAttack) ? 1 : 0);
+			if(g_extrasEvalImpact(exWeap, exArm, exAtk, &exPoiseMult, &exPostureMult, &exStaggerMag, &exDmgMult))
+			{
+				if(g_cfg.diag && InterlockedIncrement(&g_extrasImpactLogs) <= 20)
+					_MESSAGE("EXTRAS-IMPACT: weap=%d arm=%d atk=%d -> poise=%.2fx posture=%.2fx tier=%.2f", exWeap, exArm, exAtk, exPoiseMult, exPostureMult, exStaggerMag);
+			}
+		}
+		const float poiseDmg = (parry || immune) ? 0.0f : perilBreak ? 100000.0f : (blocked ? dmg * cmult * (h.victim.isPlayer ? g_cfg.blockedMult : g_cfg.npcBlockedMult) : dmg * cmult) * exPoiseMult;
 		float lowHp = 1.0f;
 		if(h.victim.hpMax > 0.0f)
 		{
@@ -4727,7 +4801,7 @@ namespace
 			lowHp = 1.0f + g_cfg.postureLowHealthBonus * (1.0f - frac);
 		}
 		const float pcm = (cmult < g_cfg.classPostureFloor ? g_cfg.classPostureFloor : cmult) * ((atkCls == 4) ? g_cfg.severePostureMult : 1.0f);
-		const float postureBase = (parry || immune) ? 0.0f : dmg * pcm * g_cfg.postureDamageMult * lowHp * (blocked ? (h.victim.isPlayer ? g_cfg.postureBlockedMult : g_cfg.npcPostureBlockedMult) : 1.0f);
+		const float postureBase = (parry || immune) ? 0.0f : dmg * pcm * g_cfg.postureDamageMult * lowHp * (blocked ? (h.victim.isPlayer ? g_cfg.postureBlockedMult : g_cfg.npcPostureBlockedMult) : 1.0f) * exPostureMult;
 		float postureDmg = postureBase;
 
 		// exaustao: a vitima ficou sem estamina?
@@ -6323,6 +6397,9 @@ namespace
 				{
 					if(_stricmp(evn->data, "blockStart") == 0) { g_blockStartRefused = r ? 0 : 1; if(r) { if(!g_gameBlockOk) DispelRecentHostile(GetTickCount()); g_gameBlockOk = 1; g_gameBlockTick = GetTickCount(); } else g_gameBlockOk = 0; }
 					else if(_stricmp(evn->data, "blockStop") == 0) g_gameBlockOk = 0;
+					ResolveExtrasApi();
+					if(g_extrasNotifyAnimTag && (_stricmp(evn->data, "blockStartOut") == 0 || _stricmp(evn->data, "attackStop") == 0))
+						g_extrasNotifyAnimTag(evn->data);
 				}
 			}
 			__except(EXCEPTION_EXECUTE_HANDLER) { }
