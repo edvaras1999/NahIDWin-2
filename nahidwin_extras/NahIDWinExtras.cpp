@@ -1,22 +1,12 @@
 // NahIDWinExtras - Modulo opcional de backports para Skyrim LE 1.9.32.0 + SKSE 1.7.3 (x86 / MSVC /Gd).
 //
 // Modulos integrados e ligados:
-//   1. MCOAttackSpeedFix  (hkbClipGenerator::Update via timestep scaling - sem compounding)
-//   2. BlockCancel        (CancelAttackAIO + rastreio BlockCancelFix, EXCLUSIVO no Block/M2, nunca R)
+//   1. MCOAttackSpeedFix  (zero vtable hook! Escrita direta em playbackSpeed com cache de origSpeed)
+//   2. BlockCancel        (patch nativo Havok hkbStateMachine::TransitionInfo + rastreio BlockCancelFix)
 //   3. StaggerEscape      (StaggerEscapeSKSE nativo: staggerStop/StaggerStop + grace window + dodge opcional)
 //   4. ImpactProfile      (classificador CIF + tiers do DynamicImpactAndStagger, exportado via C API)
 
-#define NAHIDWIN_EXTRAS_VERSION "0.2.3"
-// Offsets Havok 32-bit verificados diretamente no TESV.exe 1.9.32.0:
-//   hkbClipGenerator::animationName = 0x28 (hkClassMember TYPE_CSTRING)
-//   hkbContext::m_character         = 0x00 (hkbClipGenerator::update @ 0x00BF2200)
-//   BShkbAnimationGraph::character  = 0x68 (ctor 0x00BB1810 -> 0x00BDA7F0)
-//   BShkbAnimationGraph::holder     = 0x11C (callers 0x004E893E / 0x006B1896)
-#define NIW_EXT_VERIFIED_HKB_OFFSETS 1
-#define NIW_OFF_CLIP_ANIMNAME   0x28
-#define NIW_OFF_CTX_CHARACTER   0x00
-#define NIW_OFF_GRAPH_FROM_CHAR 0x68
-#define NIW_OFF_GRAPH_HOLDER    0x11C
+#define NAHIDWIN_EXTRAS_VERSION "0.3.0"
 
 #include "skse/PluginAPI.h"
 #include "skse/skse_version.h"
@@ -31,6 +21,7 @@
 #include "ImpactProfileModule.h"
 #include "BlockCancelModule.h"
 #include "StaggerEscapeModule.h"
+#include "HavokGraphPatcher.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -52,14 +43,6 @@ namespace
 	volatile LONG g_extFaults = 0;
 	volatile LONG g_extLogLines = 0;
 	volatile float g_cachedPlayerWsm = 1.0f;
-	volatile LONG g_clipCalls = 0;
-	volatile LONG g_clipMatches = 0;
-	volatile LONG g_clipGraphOk = 0;
-	volatile LONG g_clipScaled = 0;
-	volatile LONG g_clipFaults = 0;
-	volatile LONG g_clipSeenLog = 0;
-	volatile LONG g_clipMatchLog = 0;
-	volatile LONG g_clipFaultLog = 0;
 
 	struct ExtrasConfig
 	{
@@ -146,7 +129,7 @@ namespace
 		vfprintf(g_log, fmt, ap);
 		fputc('\n', g_log);
 		const LONG lc = InterlockedIncrement(&g_extLogLines);
-		if(lc <= 32 || (lc & 63) == 0) fflush(g_log);
+		if(lc <= 48 || (lc & 63) == 0) fflush(g_log);
 		va_end(ap);
 	}
 
@@ -170,13 +153,21 @@ namespace
 		return (float)atof(buf);
 	}
 
+	static float ClampWsm(float v)
+	{
+		if(!(v > 0.0f)) return 1.0f;
+		if(v < g_cfg.minMult) return g_cfg.minMult;
+		if(v > g_cfg.maxMult) return g_cfg.maxMult;
+		return v;
+	}
+
 	void LoadExtConfig()
 	{
 		const char * ini = "Data\\SKSE\\Plugins\\NahIDWinExtras.ini";
 		g_cfg.enabled              = GetPrivateProfileIntA("General", "Enabled", 1, ini) != 0;
 		g_cfg.diag                 = GetPrivateProfileIntA("General", "Diag", 1, ini) != 0;
 
-		// MCOAttackSpeedFix
+		// MCOAttackSpeedFix (modo zero-hook via HavokGraphPatcher)
 		g_cfg.mcoSpeedFix          = GetPrivateProfileIntA("MCOAttackSpeedFix", "Enabled", 1, ini) != 0;
 		g_cfg.avgDualWield         = GetPrivateProfileIntA("MCOAttackSpeedFix", "AverageDualWield", 1, ini) != 0;
 		g_cfg.useGraphVar          = GetPrivateProfileIntA("MCOAttackSpeedFix", "UseGraphVariable", 1, ini) != 0;
@@ -211,7 +202,7 @@ namespace
 		g_cfg.heavyArmorResistMult = IniFloat("ImpactProfile", "HeavyArmorResistMult", 1.00f, ini);
 		g_cfg.powerAttackBonusMult = IniFloat("ImpactProfile", "PowerAttackBonusMult", 1.35f, ini);
 
-		ExtLog("config: enabled=%d diag=%d | mcoSpeedFix=%d [%.2f..%.2f] | blockCancel=%d (win=%d 1H=%d 2H=%d maxWait=%d) | staggerEscape=%d (key=0x%X mouse=%d cost=%.1f cd=%d grace=%d dodge=%d reqStag=%d) | impact=%d (poise=%.2f post=%.2f heavy=%.2f pwr=%.2f)",
+		ExtLog("config: enabled=%d diag=%d | mcoSpeedFix=%d [%.2f..%.2f] (zero-vtable-hook) | blockCancel=%d (havok-ram-patch win=%d 1H=%d 2H=%d maxWait=%d) | staggerEscape=%d (key=0x%X mouse=%d cost=%.1f cd=%d grace=%d dodge=%d reqStag=%d) | impact=%d (poise=%.2f post=%.2f heavy=%.2f pwr=%.2f)",
 			g_cfg.enabled ? 1 : 0, g_cfg.diag ? 1 : 0,
 			g_cfg.mcoSpeedFix ? 1 : 0, g_cfg.minMult, g_cfg.maxMult,
 			g_cfg.blockCancel.enabled ? 1 : 0, g_cfg.blockCancel.restrictWindow ? 1 : 0,
@@ -307,9 +298,10 @@ namespace
 	bool g_inputRegistered = false;
 
 	// -----------------------------------------------------------------------
-	static float ClampWsm(float v);
-
-	// Thread leve de tick (8 ms): bombeia BlockCancel deferido + grace de StaggerEscape
+	// Thread leve de tick (8 ms):
+	//   - Patcher nativo Havok (BlockCancel em TransitionInfo + cache de clips MCO_/BFCO_)
+	//   - Atualiza WeaponSpeedMult direto em hkbClipGenerator::playbackSpeed (zero vtable hook)
+	//   - Bombeia BlockCancel deferido + grace de StaggerEscape
 	// -----------------------------------------------------------------------
 	DWORD WINAPI ExtrasTickThread(LPVOID)
 	{
@@ -335,6 +327,13 @@ namespace
 							}
 							g_cachedPlayerWsm = ClampWsm(wsm);
 						}
+						HavokPatcher::EnsurePatched(
+							player,
+							g_cfg.blockCancel.enabled,
+							g_cfg.mcoSpeedFix,
+							g_cachedPlayerWsm,
+							ExtLog,
+							g_cfg.diag);
 						BlockCancel::Tick((Actor *)player, g_cfg.blockCancel, now);
 						StaggerEscape::Tick((Actor *)player, g_cfg.staggerEscape, now);
 					}
@@ -370,7 +369,7 @@ namespace
 	}
 
 	// -----------------------------------------------------------------------
-	// Resolvedor RTTI em tempo de execucao (zero enderecos fabricados)
+	// Resolvedor RTTI somente-leitura (diagnostico)
 	// -----------------------------------------------------------------------
 	struct MsvcCol
 	{
@@ -425,115 +424,21 @@ namespace
 		return NULL;
 	}
 
-	static bool IsTargetAttackClip(const char * clipPath)
+	void LogRttiSanity()
 	{
-		if(!clipPath || !clipPath[0]) return false;
-		const char * p1 = strrchr(clipPath, '\\');
-		const char * p2 = strrchr(clipPath, '/');
-		const char * file = clipPath;
-		if(p1 && p2) file = (p1 > p2) ? (p1 + 1) : (p2 + 1);
-		else if(p1) file = p1 + 1;
-		else if(p2) file = p2 + 1;
-		return (_strnicmp(file, "MCO_", 4) == 0 || _strnicmp(file, "BFCO_", 5) == 0);
+		void ** clipVtbl  = FindVtableByRtti(".?AVhkbClipGenerator@@");
+		void ** smVtbl    = FindVtableByRtti(".?AVhkbStateMachine@@");
+		void ** bgVtbl    = FindVtableByRtti(".?AVhkbBehaviorGraph@@");
+		void ** graphVtbl = FindVtableByRtti(".?AVBShkbAnimationGraph@@");
+		ExtLog("RTTI check (read-only, zero vtable writes): hkbClip=%p hkbSM=%p hkbBG=%p BShkbGraph=%p",
+			(void *)clipVtbl, (void *)smVtbl, (void *)bgVtbl, (void *)graphVtbl);
 	}
-
-	static float ClampWsm(float v)
-	{
-		if(!(v > 0.0f)) return 1.0f;
-		if(v < g_cfg.minMult) return g_cfg.minMult;
-		if(v > g_cfg.maxMult) return g_cfg.maxMult;
-		return v;
-	}
-
-	typedef void (__thiscall * HkbClipUpdateFn)(void * self, const void * ctx, float timestep);
-	static HkbClipUpdateFn g_origClipUpdate = NULL;
-
-#if defined(NIW_EXT_VERIFIED_HKB_OFFSETS)
-	static void __fastcall HookHkbClipUpdate(void * self, void *, const void * ctx, float timestep)
-	{
-		float scaledDt = timestep;
-		const LONG callNum = InterlockedIncrement(&g_clipCalls);
-		uintptr_t dbgRawPtr = 0;
-		__try
-		{
-			if(g_cfg.enabled && g_cfg.mcoSpeedFix && self && ctx)
-			{
-				if(timestep > 0.0f && timestep < 1.0f)
-				{
-					dbgRawPtr = *(const uintptr_t *)((const uint8_t *)self + NIW_OFF_CLIP_ANIMNAME);
-					const char * raw = (const char *)(dbgRawPtr & ~(uintptr_t)1); // hkStringPtr flag bit
-					const bool isTarget = (raw && IsTargetAttackClip(raw));
-					if(g_cfg.diag && raw && InterlockedIncrement(&g_clipSeenLog) <= 8)
-					{
-						ExtLog("MCO-CLIP-SEEN: call=%ld rawPtr=%08X flag=%d dt=%.4f target=%d name='%.80s'",
-							callNum, (unsigned)dbgRawPtr, (int)(dbgRawPtr & 1), timestep, isTarget ? 1 : 0, raw);
-						if(g_log) fflush(g_log);
-					}
-					if(isTarget)
-					{
-						InterlockedIncrement(&g_clipMatches);
-						const uint8_t * hkbChar = *(const uint8_t **)((const uint8_t *)ctx + NIW_OFF_CTX_CHARACTER);
-						uintptr_t gVtbl = 0;
-						Actor * actor = NULL;
-						PlayerCharacter * pl = *(PlayerCharacter **)0x01310588;
-						bool graphOk = false;
-						bool scaled = false;
-						if(hkbChar)
-						{
-							const uint8_t * graph = hkbChar - NIW_OFF_GRAPH_FROM_CHAR;
-							gVtbl = *(const uintptr_t *)graph;
-							if(gVtbl == 0x011250F0)
-							{
-								graphOk = true;
-								InterlockedIncrement(&g_clipGraphOk);
-								actor = *(Actor **)(graph + NIW_OFF_GRAPH_HOLDER);
-								if(actor && pl && actor == (Actor *)pl)
-								{
-									scaledDt = timestep * g_cachedPlayerWsm;
-									scaled = true;
-									InterlockedIncrement(&g_clipScaled);
-								}
-							}
-						}
-						if(g_cfg.diag && InterlockedIncrement(&g_clipMatchLog) <= 8)
-						{
-							ExtLog("MCO-CLIP-MATCH: hkbChar=%p gVtbl=%08X graphOk=%d actor=%p pl=%p scaled=%d wsm=%.3f dt=%.4f->%.4f name='%.64s'",
-								(void *)hkbChar, (unsigned)gVtbl, graphOk ? 1 : 0, (void *)actor, (void *)pl,
-								scaled ? 1 : 0, g_cachedPlayerWsm, timestep, scaledDt, raw);
-							if(g_log) fflush(g_log);
-						}
-					}
-				}
-			}
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-			InterlockedIncrement(&g_extFaults);
-			InterlockedIncrement(&g_clipFaults);
-			scaledDt = timestep;
-			if(g_cfg.diag && InterlockedIncrement(&g_clipFaultLog) <= 5)
-			{
-				ExtLog("MCO-CLIP-FAULT: call=%ld rawPtr=%08X dt=%.4f faults=%ld",
-					callNum, (unsigned)dbgRawPtr, timestep, g_clipFaults);
-				if(g_log) fflush(g_log);
-			}
-		}
-		if(g_cfg.diag && (callNum == 200 || callNum == 1000 || (callNum % 5000) == 0))
-		{
-			ExtLog("MCO-CLIP-STATS: calls=%ld matches=%ld graphOk=%ld scaled=%ld clipFaults=%ld extFaults=%ld wsm=%.3f",
-				callNum, g_clipMatches, g_clipGraphOk, g_clipScaled, g_clipFaults, g_extFaults, g_cachedPlayerWsm);
-			if(g_log) fflush(g_log);
-		}
-		g_origClipUpdate(self, ctx, scaledDt);
-	}
-#endif
 
 	// -----------------------------------------------------------------------
 	// MotionUpdateHook (VERIFICADO no TESV.exe 1.9.32.0 real do utilizador)
 	// MovementTweenerAgentAnimationDriven (vtable_subC 0x10D428C, slot 3 @ 0x0076F580)
 	//   call site: 0x0076F63A  (bytes: E8 71 A5 ED FF)
 	//   target:    0x00649BB0  ProcessMotionData (__cdecl, add esp, 0x14)
-	//     bool (__cdecl *)(TESObjectREFR*, float, NiPoint3* outTranslation, NiPoint3* outRotation, bool* outResult)
 	// Zero-a outTranslation->x/y quando BlockCancel esta activo (estilo Block Cancel Fix).
 	// -----------------------------------------------------------------------
 	typedef bool (__cdecl * ProcessMotionDataFn)(TESObjectREFR * ref, float deltaTime, NiPoint3 * outTranslation, NiPoint3 * outRotation, bool * outResult);
@@ -598,44 +503,6 @@ namespace
 		}
 	}
 
-	void InstallRttiDiscoveryAndMcoFix()
-	{
-		void ** clipVtbl  = FindVtableByRtti(".?AVhkbClipGenerator@@");
-		void ** graphVtbl = FindVtableByRtti(".?AVBShkbAnimationGraph@@");
-		void ** moveVtbl  = FindVtableByRtti(".?AVMovementTweenerAgentAnimationDriven@@");
-		ExtLog("RTTI scan: hkbClipGenerator=%p (slot5=%p) | BShkbAnimationGraph=%p | MovementTweenerAgentAnimationDriven=%p",
-			(void *)clipVtbl, clipVtbl ? clipVtbl[5] : NULL, (void *)graphVtbl, (void *)moveVtbl);
-
-		if(!g_cfg.mcoSpeedFix)
-		{
-			ExtLog("MCOAttackSpeedFix: disabled in INI");
-			return;
-		}
-#if defined(NIW_EXT_VERIFIED_HKB_OFFSETS)
-		if(!clipVtbl || !clipVtbl[5])
-		{
-			ExtLog("MCOAttackSpeedFix: vtable not found - NOT installed");
-			return;
-		}
-		if((uintptr_t)clipVtbl[5] != 0x00BF2200)
-		{
-			ExtLog("MCOAttackSpeedFix: slot5 mismatch (got %p, expected 00BF2200) - NOT installed", clipVtbl[5]);
-			return;
-		}
-		DWORD oldProt = 0, dummy = 0;
-		void ** slot = &clipVtbl[5];
-		if(VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &oldProt))
-		{
-			g_origClipUpdate = (HkbClipUpdateFn)(*slot);
-			*slot = (void *)&HookHkbClipUpdate;
-			VirtualProtect(slot, sizeof(void *), oldProt, &dummy);
-			ExtLog("MCOAttackSpeedFix: installed on slot 5 (orig=%p, timestep scaling mode)", (void *)g_origClipUpdate);
-		}
-#else
-		ExtLog("MCOAttackSpeedFix: DISCOVERY mode (NIW_EXT_VERIFIED_HKB_OFFSETS not defined; no hook written)");
-#endif
-	}
-
 	static void OnSkseMessage(SKSEMessagingInterface::Message * msg)
 	{
 		if(!msg) return;
@@ -650,7 +517,8 @@ namespace
 			RegisterInputSinkDeferred();
 			BlockCancel::Reset();
 			StaggerEscape::Reset();
-			if(g_cfg.diag) ExtLog("State reset on load/new game");
+			HavokPatcher::Reset();
+			if(g_cfg.diag) ExtLog("State & HavokPatcher reset on load/new game");
 		}
 	}
 }
@@ -678,6 +546,7 @@ extern "C"
 	{
 		BlockCancel::Reset();
 		StaggerEscape::Reset();
+		HavokPatcher::Reset();
 	}
 
 	__declspec(dllexport) int NIW_Extras_EvalImpact(
@@ -707,7 +576,7 @@ extern "C"
 		if(!info || !skse) return false;
 		info->infoVersion = PluginInfo::kInfoVersion;
 		info->name        = "NahIDWinExtras";
-		info->version     = 2;
+		info->version     = 3;
 
 		g_pluginHandle = skse->GetPluginHandle();
 		if(skse->isEditor) return false;
@@ -728,7 +597,6 @@ extern "C"
 			return true;
 		}
 
-		// Registar mensagens SKSE para apanhar InputLoaded/DataLoaded/PostLoadGame
 		SKSEMessagingInterface * msg = (SKSEMessagingInterface *)skse->QueryInterface(kInterface_Messaging);
 		if(msg)
 			msg->RegisterListener(g_pluginHandle, "SKSE", OnSkseMessage);
@@ -736,9 +604,9 @@ extern "C"
 		RegisterInputSinkDeferred();
 		StartTickThread();
 		InstallMotionUpdateHook();
-		InstallRttiDiscoveryAndMcoFix();
+		LogRttiSanity();
 
-		ExtLog("NahIDWinExtras %s loaded cleanly (BlockCancel=M2, MotionHook=%d, StaggerEscape=0x%X, ImpactProfile=CIF/DIS, MCOFix=discovery)",
+		ExtLog("NahIDWinExtras %s loaded cleanly (BlockCancel=HavokRAM+M2, MotionHook=%d, MCOFix=HavokPlaybackSpeedZeroHook, StaggerEscape=0x%X, ImpactProfile=CIF/DIS)",
 			NAHIDWIN_EXTRAS_VERSION, g_motionHookInstalled ? 1 : 0, (unsigned)g_cfg.staggerEscape.keyCode);
 		return true;
 	}
