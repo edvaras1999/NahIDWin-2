@@ -91,29 +91,38 @@ namespace
 		return NULL;
 	}
 
+	static const BSFixedString * GetPausedMenuNames(int * outCount)
+	{
+		static const char * names[] = {
+			"Console", "Journal Menu", "InventoryMenu", "MagicMenu", "ContainerMenu",
+			"BarterMenu", "GiftMenu", "MapMenu", "StatsMenu", "TweenMenu",
+			"Book Menu", "Dialogue Menu", "Lockpicking Menu", "Sleep/Wait Menu",
+			"Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
+			"Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu"
+		};
+		enum { kCount = (int)(sizeof(names) / sizeof(names[0])) };
+		static BSFixedString cached[kCount];
+		static bool init = false;
+		if(!init)
+		{
+			for(int i = 0; i < kCount; i++) cached[i] = names[i];
+			init = true;
+		}
+		if(outCount) *outCount = kCount;
+		return cached;
+	}
+
 	static bool IsMenuPausedSafe()
 	{
 		__try
 		{
 			MenuManager * mm = MenuManager::GetSingleton();
 			if(!mm) return false;
-			static const char * names[] = {
-				"Console", "Journal Menu", "InventoryMenu", "MagicMenu", "ContainerMenu",
-				"BarterMenu", "GiftMenu", "MapMenu", "StatsMenu", "TweenMenu",
-				"Book Menu", "Dialogue Menu", "Lockpicking Menu", "Sleep/Wait Menu",
-				"Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
-				"Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu"
-			};
-			static BSFixedString cached[sizeof(names) / sizeof(names[0])];
-			static bool init = false;
-			if(!init)
+			int count = 0;
+			const BSFixedString * cached = GetPausedMenuNames(&count);
+			for(int i = 0; i < count; i++)
 			{
-				for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) cached[i] = names[i];
-				init = true;
-			}
-			for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
-			{
-				if(mm->IsMenuOpen(&cached[i])) return true;
+				if(mm->IsMenuOpen((BSFixedString *)&cached[i])) return true;
 			}
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); }
