@@ -6,7 +6,7 @@
 //   3. StaggerEscape      (StaggerEscapeSKSE nativo: staggerStop/StaggerStop + grace window + dodge opcional)
 //   4. ImpactProfile      (classificador CIF + tiers do DynamicImpactAndStagger, exportado via C API)
 
-#define NAHIDWIN_EXTRAS_VERSION "0.2.1"
+#define NAHIDWIN_EXTRAS_VERSION "0.2.2"
 // Offsets Havok 32-bit verificados diretamente no TESV.exe 1.9.32.0:
 //   hkbClipGenerator::animationName = 0x28 (hkClassMember TYPE_CSTRING)
 //   hkbContext::m_character         = 0x00 (hkbClipGenerator::update @ 0x00BF2200)
@@ -51,6 +51,7 @@ namespace
 	volatile LONG g_running = 0;
 	volatile LONG g_extFaults = 0;
 	volatile LONG g_extLogLines = 0;
+	volatile float g_cachedPlayerWsm = 1.0f;
 
 	struct ExtrasConfig
 	{
@@ -136,7 +137,8 @@ namespace
 		va_start(ap, fmt);
 		vfprintf(g_log, fmt, ap);
 		fputc('\n', g_log);
-		if((InterlockedIncrement(&g_extLogLines) & 63) == 0) fflush(g_log);
+		const LONG lc = InterlockedIncrement(&g_extLogLines);
+		if(lc <= 32 || (lc & 63) == 0) fflush(g_log);
 		va_end(ap);
 	}
 
@@ -311,6 +313,18 @@ namespace
 					if(player)
 					{
 						const DWORD now = GetTickCount();
+						if(g_cfg.mcoSpeedFix)
+						{
+							float rWsm = player->actorValueOwner.GetCurrent(85);
+							if(!(rWsm > 0.0f)) rWsm = 1.0f;
+							float wsm = rWsm;
+							if(g_cfg.avgDualWield)
+							{
+								float lWsm = player->actorValueOwner.GetCurrent(132);
+								if(lWsm > 0.0f) wsm = (rWsm + lWsm) * 0.5f;
+							}
+							g_cachedPlayerWsm = ClampWsm(wsm);
+						}
 						BlockCancel::Tick((Actor *)player, g_cfg.blockCancel, now);
 						StaggerEscape::Tick((Actor *)player, g_cfg.staggerEscape, now);
 					}
@@ -432,25 +446,26 @@ namespace
 		{
 			if(g_cfg.enabled && g_cfg.mcoSpeedFix && self && ctx)
 			{
-				const char * raw = *(const char **)((const uint8_t *)self + NIW_OFF_CLIP_ANIMNAME);
-				if(raw && IsTargetAttackClip(raw))
+				if(timestep > 0.0f && timestep < 1.0f)
 				{
-					const uint8_t * hkbChar = *(const uint8_t **)((const uint8_t *)ctx + NIW_OFF_CTX_CHARACTER);
-					if(hkbChar)
+					const uintptr_t rawPtr = *(const uintptr_t *)((const uint8_t *)self + NIW_OFF_CLIP_ANIMNAME);
+					const char * raw = (const char *)(rawPtr & ~(uintptr_t)1); // hkStringPtr flag bit
+					if(raw && IsTargetAttackClip(raw))
 					{
-						const uint8_t * graph = hkbChar - NIW_OFF_GRAPH_FROM_CHAR;
-						Actor * actor = *(Actor **)(graph + NIW_OFF_GRAPH_HOLDER);
-						if(actor && actor->formType == kFormType_Character)
+						const uint8_t * hkbChar = *(const uint8_t **)((const uint8_t *)ctx + NIW_OFF_CTX_CHARACTER);
+						if(hkbChar)
 						{
-							float rWsm = actor->actorValueOwner.GetCurrent(85); // WeaponSpeedMult
-							if(!(rWsm > 0.0f)) rWsm = 1.0f;
-							float wsm = rWsm;
-							if(g_cfg.avgDualWield)
+							const uint8_t * graph = hkbChar - NIW_OFF_GRAPH_FROM_CHAR;
+							// Garante que hkbChar pertence mesmo a um BShkbAnimationGraph (evita instancias locais)
+							if(*(const uintptr_t *)graph == 0x011250F0)
 							{
-								float lWsm = actor->actorValueOwner.GetCurrent(132); // LeftWeaponSpeedMult
-								if(lWsm > 0.0f) wsm = (rWsm + lWsm) * 0.5f;
+								Actor * actor = *(Actor **)(graph + NIW_OFF_GRAPH_HOLDER);
+								PlayerCharacter * pl = *(PlayerCharacter **)0x01310588;
+								if(actor && pl && actor == (Actor *)pl)
+								{
+									scaledDt = timestep * g_cachedPlayerWsm;
+								}
 							}
-							scaledDt = timestep * ClampWsm(wsm);
 						}
 					}
 				}
