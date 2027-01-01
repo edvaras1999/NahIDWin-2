@@ -1675,18 +1675,28 @@ namespace
 		__try
 		{
 			DWORD oldP = 0;
-			if(VirtualProtect((void *)missSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+			void * curMiss  = *(void **)missSlot;
+			void * curArrow = *(void **)arrowSlot;
+			if((uintptr_t)curMiss == 0x00799260)
 			{
-				g_origMissileImpact = *(ProjAddImpactFn *)missSlot;
-				*(void **)missSlot = (void *)&HookMissileImpact;
-				VirtualProtect((void *)missSlot, 4, oldP, &oldP);
+				if(VirtualProtect((void *)missSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+				{
+					g_origMissileImpact = (ProjAddImpactFn)curMiss;
+					*(void **)missSlot = (void *)&HookMissileImpact;
+					VirtualProtect((void *)missSlot, 4, oldP, &oldP);
+				}
 			}
-			if(VirtualProtect((void *)arrowSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+			else _MESSAGE("projectile hook: Missile slot mismatch (%08X != 00799260) - skipped", (unsigned)(uintptr_t)curMiss);
+			if((uintptr_t)curArrow == 0x0078C1E0)
 			{
-				g_origArrowImpact = *(ProjAddImpactFn *)arrowSlot;
-				*(void **)arrowSlot = (void *)&HookArrowImpact;
-				VirtualProtect((void *)arrowSlot, 4, oldP, &oldP);
+				if(VirtualProtect((void *)arrowSlot, 4, PAGE_EXECUTE_READWRITE, &oldP))
+				{
+					g_origArrowImpact = (ProjAddImpactFn)curArrow;
+					*(void **)arrowSlot = (void *)&HookArrowImpact;
+					VirtualProtect((void *)arrowSlot, 4, oldP, &oldP);
+				}
 			}
+			else _MESSAGE("projectile hook: Arrow slot mismatch (%08X != 0078C1E0) - skipped", (unsigned)(uintptr_t)curArrow);
 			_MESSAGE("projectile hook installed (Missile=%08X Arrow=%08X slot=0xBD)", (unsigned)(uintptr_t)g_origMissileImpact, (unsigned)(uintptr_t)g_origArrowImpact);
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER)
@@ -2707,7 +2717,7 @@ namespace
 				k++;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return k;
 	}
 	void BuildWeaponTable()
@@ -2967,9 +2977,7 @@ namespace
 			memcpy(&bits, &delta, sizeof(bits));
 			a->actorValueOwner.Unk_06(2, av, bits);
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER)
-		{
-		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 
 	bool ReadAV(Actor * a, UInt32 av, float * cur, float * mx)
@@ -3114,7 +3122,15 @@ namespace
 		void * fn = ReadVtblSlot(holder, g_cfg.nativeSlot);
 		if(!fn) return false;
 		bool result = false;
-		const bool ok = CallNotify(holder, fn, &name, &result);
+		const bool fromBehind = HitFromBehind(ref, attacker);
+		bool ok = CallNotify(holder, fn, &name, &result);
+		if(!(ok && result) && fromBehind)
+		{
+			BSFixedString baseName(base[tier]);
+			bool resBase = false;
+			const bool okBase = CallNotify(holder, fn, &baseName, &resBase);
+			if(okBase && resBase) { ok = okBase; result = resBase; _snprintf_s(ev, sizeof(ev), _TRUNCATE, "%s", base[tier]); }
+		}
 		if(ok && result) InterlockedIncrement(&g_stgAccepted); else InterlockedIncrement(&g_stgRefused);
 		static volatile LONG tl = 0;
 		if(g_cfg.diag && InterlockedIncrement(&tl) <= 60) _MESSAGE("behavior stagger: '%s' on %08X (%s, returned %d)", ev, ref->formID, ok ? "ok" : "CRASHED inside the call (caught)", result ? 1 : 0);
@@ -3301,7 +3317,7 @@ namespace
 				}
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return false;
 	}
 
@@ -3963,7 +3979,7 @@ namespace
 			typedef void (__thiscall * SetTimeFn)(void *, float, int);
 			((SetTimeFn)0x00A4B150)((void *)0x01B4ADD0, mult, 0);
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 	UInt32 EspSoundId(UInt32 localId);
 	bool PlaySoundAt(TESObjectREFR * ref, UInt32 soundId);
@@ -3986,7 +4002,7 @@ namespace
 			_snprintf_s(wavPath, sizeof(wavPath), _TRUNCATE, "%sData\\sound\\fx\\inpa_sekiro\\PerilousAttack.wav", exePath);
 			PlaySoundA(wavPath, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 	void KochoSetAlert(const char * msg, bool neg, DWORD now)
 	{
@@ -4069,7 +4085,7 @@ namespace
 				if(kw && kw->formID == kwFormId) return true;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return false;
 	}
 	int DetectKochoWeaponClass()
@@ -4801,7 +4817,8 @@ namespace
 			lowHp = 1.0f + g_cfg.postureLowHealthBonus * (1.0f - frac);
 		}
 		const float pcm = (cmult < g_cfg.classPostureFloor ? g_cfg.classPostureFloor : cmult) * ((atkCls == 4) ? g_cfg.severePostureMult : 1.0f);
-		const float postureBase = (parry || immune) ? 0.0f : dmg * pcm * g_cfg.postureDamageMult * lowHp * (blocked ? (h.victim.isPlayer ? g_cfg.postureBlockedMult : g_cfg.npcPostureBlockedMult) : 1.0f) * exPostureMult;
+		const float perilPost = perilHit ? (perilBoss ? g_cfg.perilBossPostureMult : g_cfg.perilPostureMult) : 1.0f;
+		const float postureBase = (parry || immune) ? 0.0f : dmg * pcm * g_cfg.postureDamageMult * lowHp * perilPost * (blocked ? (h.victim.isPlayer ? g_cfg.postureBlockedMult : g_cfg.npcPostureBlockedMult) : 1.0f) * exPostureMult;
 		float postureDmg = postureBase;
 
 		// exaustao: a vitima ficou sem estamina?
@@ -5234,7 +5251,13 @@ namespace
 			}
 			else
 			{
-				const int reqSz = (kind == 3) ? (postureBroke ? g_cfg.animTier[4] : (holdTierNow ? holdTierNow : (pbSize ? pbSize : (h.victim.isPlayer ? 2 : 3)))) : 0;
+				int exTier = 0;
+				if(exStaggerMag >= 0.85f) exTier = 4;
+				else if(exStaggerMag >= 0.60f) exTier = 3;
+				else if(exStaggerMag >= 0.35f) exTier = 2;
+				else if(exStaggerMag > 0.0f) exTier = 1;
+				const int baseReqSz = postureBroke ? g_cfg.animTier[4] : (holdTierNow ? holdTierNow : (pbSize ? pbSize : (exTier > 0 ? exTier : (h.victim.isPlayer ? 2 : 3))));
+				const int reqSz = (kind == 3) ? baseReqSz : 0;
 				const bool okS = NativeStaggerDirect(h.victimRef, h.attackerId, kind, reqSz);
 				if(okS && !h.victim.isPlayer && h.victim.id)
 				{
@@ -5325,7 +5348,7 @@ namespace
 			UInt32 & fl = ((TESNPC *)a->baseForm)->actorData.flags;
 			if(on) fl |= 0x02; else fl &= ~0x02u;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 	// Escreve a flag essencial tambem diretamente (o Papyrus tem latencia; assim a flag esta sempre certa no momento do golpe).
 	void SetPlayerEssentialDirect(bool on)
@@ -5337,7 +5360,7 @@ namespace
 			UInt32 & fl = ((TESNPC *)pl->baseForm)->actorData.flags;
 			if(on) fl |= 0x02; else fl &= ~0x02u;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 	int PlayerEssentialFlag()
 	{
@@ -6349,7 +6372,7 @@ namespace
 					_MESSAGE("BLEEDOUT-REFUSED: graph refused BleedoutStart on %08X (keeping lock/bleed window)", id);
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 
 
@@ -6365,7 +6388,7 @@ namespace
 			if(g_ownNotify || !g_cfg.blockResend || !g_blockHeld) return;
 			if(_stricmp(n, "staggerStop") == 0 || _stricmp(n, "staggerExit") == 0 || _stricmp(n, "recoilStop") == 0 || _stricmp(n, "recoilEnd") == 0 || _stricmp(n, "poise_stop") == 0 || _stricmp(n, "getupEnd") == 0 || _stricmp(n, "blockHitStop") == 0 || _stricmp(n, "blockHitEnd") == 0 || _stricmp(n, "SBF_StaggerStop") == 0) g_blockResendAt = GetTickCount() + 80;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 
 	void ReadPlayerHand(int right, float * w, int * ty);
@@ -6402,7 +6425,7 @@ namespace
 						g_extrasNotifyAnimTag(evn->data);
 				}
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) { }
+			__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		}
 		// v0.28.0/v0.47.0: ataques do jogador (Bash SEMPRE nativo com debounce; Bow draw/release para Charge Bow)
 		if(r && evn && evn->data && !g_ownNotify)
@@ -6470,7 +6493,7 @@ namespace
 					}
 				}
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) { }
+			__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		}
 		return r;
 	}
@@ -7177,7 +7200,7 @@ namespace
 				out[n++] = (UInt32)r->formID;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return n;
 	}
 	void TickNpcSwings(DWORD now)
@@ -7441,7 +7464,7 @@ namespace
 			{
 				if(drop) g_lockJobs.erase(it);
 				else if(ok) { it->second.fails = 0; it->second.nextAt = now + (DWORD)g_cfg.lockRepeatMs; }
-				else if(++it->second.fails >= 2) g_lockJobs.erase(it);
+				else if(++it->second.fails >= (g_cfg.lockMaxRetries > 0 ? g_cfg.lockMaxRetries : 1)) g_lockJobs.erase(it);
 				else it->second.nextAt = now + (DWORD)(g_cfg.lockRetryMs > 350 ? g_cfg.lockRetryMs : 350);
 			}
 			Unlock();
@@ -7522,16 +7545,20 @@ namespace
 	// v0.49.3: factor da regeneracao de estamina do jogador (0 = parada). As mesmas regras da compensacao por imagem.
 	float PlayerRegenFactor(DWORD now, float cur, float mx, PlayerCharacter * p)
 	{
+		const bool inCombat = ((Actor *)p)->IsInCombat();
+		const DWORD swingDelay = (DWORD)((inCombat && g_cfg.regenDelayMs > g_cfg.regenPostAttackMs) ? g_cfg.regenDelayMs : g_cfg.regenPostAttackMs);
 		const bool movingFast = ((p->actorState.flags04 & 0x0100) != 0);
 		const bool paused = movingFast ||
 			(g_bowDrawing != 0 && g_m1DownTick != 0) ||
-			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
+			(swingDelay > 0 && g_lastSwingTick && (now - g_lastSwingTick) < swingDelay) ||
 			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
 		if(paused) return 0.0f;
 		int cls = ArmorClass(PlayerArmor(), true);
 		if(cls < 1) cls = 1;
 		if(cls > 3) cls = 3;
 		float mult = 1.0f;
+		if(inCombat && g_cfg.regenCombatPct > 0.0f)
+			mult *= (g_cfg.regenCombatPct / 100.0f);
 		if(g_cfg.classRegen && g_cfg.classRegenPenalty > 0.0f)
 		{
 			float am = 1.0f - g_cfg.classRegenPenalty * (float)(cls - 1);
@@ -7540,7 +7567,26 @@ namespace
 		}
 		if(g_cfg.lowStamZone > 0.0f && (cur / mx) < g_cfg.lowStamZone && g_cfg.lowStamRegen > 0.0f && g_cfg.lowStamRegen < 1.0f)
 			mult *= g_cfg.lowStamRegen;
-		mult *= g_blockHeld ? g_cfg.regenBlockMult : g_cfg.regenNeutralMult;
+		bool isExhausted = false;
+		float poiseFrac = 1.0f;
+		Lock();
+		StateMap::iterator sit = g_states.find(0x14);
+		if(sit != g_states.end())
+		{
+			if(sit->second.exhaustUntil && (LONG)(sit->second.exhaustUntil - now) > 0) isExhausted = true;
+			if(sit->second.max > 0.0f) poiseFrac = sit->second.cur / sit->second.max;
+		}
+		Unlock();
+		if(isExhausted && g_cfg.exhaustRegenFactor > 0.0f && g_cfg.exhaustRegenFactor < 1.0f)
+			mult *= g_cfg.exhaustRegenFactor;
+		if(poiseFrac <= g_cfg.tierLow && g_cfg.poiseRegenLow > 0.0f)
+			mult *= g_cfg.poiseRegenLow;
+		else if(poiseFrac <= g_cfg.tierMid && g_cfg.poiseRegenMid > 0.0f)
+			mult *= g_cfg.poiseRegenMid;
+		if(g_blockHeld)
+			mult *= (inCombat && g_cfg.regenBlockFactor > 0.0f) ? g_cfg.regenBlockFactor : g_cfg.regenBlockMult;
+		else
+			mult *= g_cfg.regenNeutralMult;
 		return mult;
 	}
 	void TickStaminaRegen(DWORD now)
@@ -7556,11 +7602,7 @@ namespace
 		float cur = 0.0f, mx = 0.0f;
 		if(!ReadAV((Actor *)p, 26, &cur, &mx) || mx <= 0.0f) return;
 		const float gain = (lastStam >= 0.0f && cur > lastStam && dtMs > 0 && dtMs < 500) ? (cur - lastStam) : 0.0f;
-		const bool movingFast = ((p->actorState.flags04 & 0x0100) != 0);	// v0.48.3: sprinting only (0x100), allow regen while jogging in combat
-		const bool paused = movingFast ||
-			(g_bowDrawing != 0 && g_m1DownTick != 0) ||
-			(g_cfg.regenPostAttackMs > 0 && g_lastSwingTick && (now - g_lastSwingTick) < (DWORD)g_cfg.regenPostAttackMs) ||
-			(g_exhaustBlockUntil && (LONG)(now - g_exhaustBlockUntil) < 0);
+		const float factor = PlayerRegenFactor(now, cur, mx, p);
 		// Preserve burst/ability stamina restores (Absorb Stamina weapons, potions, Respite, Kocho refund):
 		// vanilla passive regen is smooth & bounded; bursts above maxPassive pass through untouched.
 		const float maxPassive = mx * 0.08f * ((float)dtMs * 0.001f) + 0.15f;
@@ -7570,32 +7612,11 @@ namespace
 		{
 			static volatile LONG abLog = 0;
 			if(g_cfg.diag && InterlockedIncrement(&abLog) <= 25)
-				_MESSAGE("STAM-RESTORE-ALLOW: preserved +%.1f stamina (maxPassive=%.2f, paused=%d)", gain, maxPassive, paused ? 1 : 0);
-		}
-		else if(paused)
-		{
-			if(gain > 0.001f) adj = -gain;
+				_MESSAGE("STAM-RESTORE-ALLOW: preserved +%.1f stamina (maxPassive=%.2f, paused=%d)", gain, maxPassive, (factor <= 0.0f) ? 1 : 0);
 		}
 		else if(gain > 0.001f)
 		{
-			// v0.47.6: aplica Tier de armadura + zona de estamina baixa + estado (bloqueio vs neutro) diretamente no tick nativo
-			int cls = ArmorClass(PlayerArmor(), true);
-			if(cls < 1) cls = 1;
-			if(cls > 3) cls = 3;
-			float mult = 1.0f;
-			if(g_cfg.classRegen && g_cfg.classRegenPenalty > 0.0f)
-			{
-				float am = 1.0f - g_cfg.classRegenPenalty * (float)(cls - 1);
-				if(am < 0.10f) am = 0.10f;
-				mult *= am;
-			}
-			if(g_cfg.lowStamZone > 0.0f && (cur / mx) < g_cfg.lowStamZone && g_cfg.lowStamRegen > 0.0f && g_cfg.lowStamRegen < 1.0f)
-				mult *= g_cfg.lowStamRegen;
-			if(g_blockHeld)
-				mult *= g_cfg.regenBlockMult;
-			else
-				mult *= g_cfg.regenNeutralMult;
-			adj = gain * (mult - 1.0f);
+			adj = gain * (factor - 1.0f);
 		}
 		if(adj != 0.0f)
 		{
@@ -7647,7 +7668,7 @@ namespace
 			a->pos.x += dx;
 			a->pos.y += dy;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 
 	static void TryQueueCombatSpacingPushback(Actor * attacker, TESObjectREFR * victim, bool isBlocked, bool isPower, DWORD now)
@@ -7796,10 +7817,16 @@ namespace
 		static const char * names[] = { "Console", "Journal Menu", "InventoryMenu", "MagicMenu", "ContainerMenu", "BarterMenu", "GiftMenu", "MapMenu", "StatsMenu",
 			"TweenMenu", "Book Menu", "Dialogue Menu", "Lockpicking Menu", "Sleep/Wait Menu", "Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
 			"Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu" };
+		static BSFixedString cached[sizeof(names) / sizeof(names[0])];
+		static bool init = false;
+		if(!init)
+		{
+			for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) cached[i] = names[i];
+			init = true;
+		}
 		for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
 		{
-			BSFixedString n(names[i]);
-			if(mm->IsMenuOpen(&n)) return true;
+			if(mm->IsMenuOpen(&cached[i])) return true;
 		}
 		return false;
 	}
@@ -7874,7 +7901,7 @@ namespace
 			TESForm * f = LookupFormByID(id);
 			if(f && f->formType == kFormType_Character) return f;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return NULL;
 	}
 	bool ExecKeyBoss(UInt32 id)
@@ -8337,7 +8364,7 @@ namespace
 				*ty = 10;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 	}
 
 	float CalcSwingCost(SInt32 mode, SInt32 rightType, float weight, SInt32 * outMode);
@@ -8552,7 +8579,7 @@ namespace
 		else
 		{
 			c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty];
-			if(mode == 1) { c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * g_cfg.powerOwnCost; g_powerUntil = now + 350; }
+			if(mode == 1) { const float pMult = (g_cfg.powerOwnCost > 0.0f) ? g_cfg.powerOwnCost : ((g_cfg.powerCostMult > 0.0f) ? g_cfg.powerCostMult : 1.0f); c = g_cfg.swingCostPlayer * g_cfg.typeMult[ty] * pMult; g_powerUntil = now + 350; }
 			else if(mode == 2) c = g_cfg.swingCostPlayer * g_cfg.bashCostMult;
 			c *= 1.0f + (PlayerArmor() / 100.0f) * g_cfg.armorCostFactor;
 		}
@@ -8656,7 +8683,7 @@ namespace
 				if(mi && _stricmp(mi->name, name.data) == 0) return true;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return false;
 	}
 	float N_GetExhaustMax(StaticFunctionTag *) { return g_cfg.exhaustMaxSeconds; }
@@ -8963,7 +8990,7 @@ namespace
 			TESForm * f = LookupFormByID(id);
 			if(f && f->formType == kFormType_Character) return (Actor *)f;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return NULL;
 	}
 
@@ -8980,7 +9007,7 @@ namespace
 				if(a) ids[n++] = a->formID;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
 		return n;
 	}
 
@@ -9227,6 +9254,8 @@ namespace
 
 			case SKSEMessagingInterface::kMessage_NewGame:
 			case SKSEMessagingInterface::kMessage_PostLoadGame:
+				ResolveExtrasApi();
+				if(g_extrasResetState) g_extrasResetState();
 				ParryCore::ClearAll();
 				ClearStates(message->type == SKSEMessagingInterface::kMessage_NewGame ? "new game" : "load game");
 				g_settleUntil = GetTickCount() + 3000;	// v0.30.0: durante 3 s depois de carregar o mod nao faz nada

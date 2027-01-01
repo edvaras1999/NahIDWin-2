@@ -6,7 +6,17 @@
 //   3. StaggerEscape      (StaggerEscapeSKSE nativo: staggerStop/StaggerStop + grace window + dodge opcional)
 //   4. ImpactProfile      (classificador CIF + tiers do DynamicImpactAndStagger, exportado via C API)
 
-#define NAHIDWIN_EXTRAS_VERSION "0.2.0"
+#define NAHIDWIN_EXTRAS_VERSION "0.2.1"
+// Offsets Havok 32-bit verificados diretamente no TESV.exe 1.9.32.0:
+//   hkbClipGenerator::animationName = 0x28 (hkClassMember TYPE_CSTRING)
+//   hkbContext::m_character         = 0x00 (hkbClipGenerator::update @ 0x00BF2200)
+//   BShkbAnimationGraph::character  = 0x68 (ctor 0x00BB1810 -> 0x00BDA7F0)
+//   BShkbAnimationGraph::holder     = 0x11C (callers 0x004E893E / 0x006B1896)
+#define NIW_EXT_VERIFIED_HKB_OFFSETS 1
+#define NIW_OFF_CLIP_ANIMNAME   0x28
+#define NIW_OFF_CTX_CHARACTER   0x00
+#define NIW_OFF_GRAPH_FROM_CHAR 0x68
+#define NIW_OFF_GRAPH_HOLDER    0x11C
 
 #include "skse/PluginAPI.h"
 #include "skse/skse_version.h"
@@ -39,6 +49,8 @@ namespace
 	FILE * g_log = NULL;
 	HANDLE g_tickThread = NULL;
 	volatile LONG g_running = 0;
+	volatile LONG g_extFaults = 0;
+	volatile LONG g_extLogLines = 0;
 
 	struct ExtrasConfig
 	{
@@ -75,7 +87,7 @@ namespace
 			PlayerCharacter * p = *(PlayerCharacter **)0x01310588; // g_thePlayer (verificado em LE 1.9.32.0)
 			if(p && p->formType == kFormType_Character) return p;
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); }
 		return NULL;
 	}
 
@@ -92,13 +104,19 @@ namespace
 				"Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
 				"Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu"
 			};
+			static BSFixedString cached[sizeof(names) / sizeof(names[0])];
+			static bool init = false;
+			if(!init)
+			{
+				for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) cached[i] = names[i];
+				init = true;
+			}
 			for(int i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++)
 			{
-				BSFixedString n(names[i]);
-				if(mm->IsMenuOpen(&n)) return true;
+				if(mm->IsMenuOpen(&cached[i])) return true;
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); }
 		return false;
 	}
 
@@ -109,7 +127,7 @@ namespace
 		va_start(ap, fmt);
 		vfprintf(g_log, fmt, ap);
 		fputc('\n', g_log);
-		fflush(g_log);
+		if((InterlockedIncrement(&g_extLogLines) & 63) == 0) fflush(g_log);
 		va_end(ap);
 	}
 
@@ -260,7 +278,7 @@ namespace
 					}
 				}
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) {}
+			__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); }
 
 			return kEvent_Continue;
 		}
@@ -289,7 +307,7 @@ namespace
 					}
 				}
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) {}
+			__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); }
 
 			Sleep(8);
 		}
@@ -415,14 +433,21 @@ namespace
 						Actor * actor = *(Actor **)(graph + NIW_OFF_GRAPH_HOLDER);
 						if(actor && actor->formType == kFormType_Character)
 						{
-							float wsm = ClampWsm(actor->actorValueOwner.GetCurrent(38));
-							scaledDt = timestep * wsm;
+							float rWsm = actor->actorValueOwner.GetCurrent(85); // WeaponSpeedMult
+							if(!(rWsm > 0.0f)) rWsm = 1.0f;
+							float wsm = rWsm;
+							if(g_cfg.avgDualWield)
+							{
+								float lWsm = actor->actorValueOwner.GetCurrent(132); // LeftWeaponSpeedMult
+								if(lWsm > 0.0f) wsm = (rWsm + lWsm) * 0.5f;
+							}
+							scaledDt = timestep * ClampWsm(wsm);
 						}
 					}
 				}
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { scaledDt = timestep; }
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); scaledDt = timestep; }
 		g_origClipUpdate(self, ctx, scaledDt);
 	}
 #endif
@@ -454,7 +479,7 @@ namespace
 				}
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) {}
+		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); }
 		return ok;
 	}
 
@@ -514,6 +539,11 @@ namespace
 		if(!clipVtbl || !clipVtbl[5])
 		{
 			ExtLog("MCOAttackSpeedFix: vtable not found - NOT installed");
+			return;
+		}
+		if((uintptr_t)clipVtbl[5] != 0x00BF2200)
+		{
+			ExtLog("MCOAttackSpeedFix: slot5 mismatch (got %p, expected 00BF2200) - NOT installed", clipVtbl[5]);
 			return;
 		}
 		DWORD oldProt = 0, dummy = 0;
