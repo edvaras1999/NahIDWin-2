@@ -2,7 +2,7 @@
 // HavokGraphPatcher.h - Patcher nativo de grafos Havok 2010.2 em RAM (Skyrim LE 1.9.32.0, x86).
 //
 // ZERO vtable hooks em hkbClipGenerator (0x01144C70 nunca e tocado!).
-// Todos os offsets e vtables abaixo foram verificados diretamente no TESV.exe 1.9.32.0:
+// Todos os offsets e vtables foram verificados diretamente no TESV.exe 1.9.32.0:
 //   Vtables (RTTI):
 //     BShkbAnimationGraph             = 0x011250F0  (holder = +0x11C, hkbCharacter = +0x68)
 //     hkbClipGenerator                = 0x01144C5C  (animationName = +0x28, playbackSpeed = +0x3C)
@@ -12,30 +12,6 @@
 //     hkbBlenderGenerator             = 0x011402BC  (children = +0x40 -> hkbBlenderGeneratorChild::generator = +0x20)
 //     hkbManualSelectorGenerator      = 0x01140364  (generators = +0x28)
 //     hkbModifierGenerator            = 0x011403DC  (generator = +0x2C)
-//   Sub-estruturas:
-//     hkbCharacter::behaviorGraph     = +0x30
-//     hkbBehaviorGraphData::stringData= +0x20
-//     hkbBehaviorGraphStringData::eventNames = +0x08 (hkArray<hkStringPtr>)
-//     hkbStateMachine::StateInfo: transitions = +0x30, generator = +0x34, name = +0x38, stateId = +0x3C
-//     hkbStateMachine::TransitionInfoArray: transitions = +0x08 (hkArray<TransitionInfo>, stride = 0x3C)
-//     hkbStateMachine::TransitionInfo:
-//       triggerInterval.enterEventId  = +0x00
-//       triggerInterval.exitEventId   = +0x04
-//       initiateInterval.enterEventId = +0x10
-//       initiateInterval.exitEventId  = +0x14
-//       eventId                       = +0x28
-//       toStateId                     = +0x2C
-//       fromNestedStateId             = +0x30
-//       toNestedStateId               = +0x34
-//       priority                      = +0x38
-//       flags                         = +0x3A
-//         FLAG_USE_TRIGGER_INTERVAL          = 0x0001
-//         FLAG_USE_INITIATE_INTERVAL         = 0x0002
-//         FLAG_FROM_NESTED_STATE_ID_IS_VALID = 0x1000
-//   Player -> BSAnimationGraphManager:
-//     player + 0x88 = processManager (verificado via PlayerCharacter+0x20 slot[2] @ 0x006A7E10)
-//     procMgr + 0x04 = middleProcess (verificado em 0x00721F30)
-//     midProc + 0xFC = BSAnimationGraphManager* (verificado em 0x00721F30)
 
 #include "skse/GameReferences.h"
 #include <windows.h>
@@ -47,7 +23,6 @@ namespace HavokPatcher
 {
 	typedef void (*LogFn)(const char * fmt, ...);
 
-	// Vtables verificadas
 	enum
 	{
 		kVtbl_BShkbAnimationGraph           = 0x011250F0,
@@ -60,7 +35,6 @@ namespace HavokPatcher
 		kVtbl_hkbModifierGenerator          = 0x011403DC,
 	};
 
-	// Offsets verificados
 	enum
 	{
 		kOff_Graph_HkbChar         = 0x68,
@@ -105,6 +79,10 @@ namespace HavokPatcher
 		kOff_BlenderChild_Gen      = 0x20,
 		kOff_ManualSel_Generators  = 0x28,
 		kOff_ModGen_Generator      = 0x2C,
+
+		kMaxVisited                = 65536,
+		kMaxClips                  = 1024,
+		kMaxDepth                  = 128,
 	};
 
 	struct HkArrayHeader
@@ -125,12 +103,19 @@ namespace HavokPatcher
 		void *     lastGraph;
 		void *     lastBehavior;
 		float      lastAppliedWsm;
+		int        behaviorGraphs;
+		int        stateMachines;
+		int        transitionsChecked;
+		int        blockStartSeen;
 		int        patchedTransitions;
 		int        cachedClipCount;
 		int        visitedNodes;
+		bool       visitedLimitHit;
 		int        faults;
-		CachedClip clips[512];
-		void *     visited[4096];
+		int        bgLogs;
+		int        tiLogs;
+		CachedClip clips[kMaxClips];
+		void *     visited[kMaxVisited];
 	};
 
 	inline State g_state = {};
@@ -164,8 +149,11 @@ namespace HavokPatcher
 	{
 		for(int i = 0; i < g_state.visitedNodes; i++)
 			if(g_state.visited[i] == node) return true;
-		if(g_state.visitedNodes >= (int)(sizeof(g_state.visited) / sizeof(g_state.visited[0])))
+		if(g_state.visitedNodes >= kMaxVisited)
+		{
+			g_state.visitedLimitHit = true;
 			return true;
+		}
 		g_state.visited[g_state.visitedNodes++] = node;
 		return false;
 	}
@@ -174,7 +162,7 @@ namespace HavokPatcher
 	{
 		for(int i = 0; i < g_state.cachedClipCount; i++)
 			if(g_state.clips[i].ptr == clip) return;
-		if(g_state.cachedClipCount >= (int)(sizeof(g_state.clips) / sizeof(g_state.clips[0]))) return;
+		if(g_state.cachedClipCount >= kMaxClips) return;
 		float spd = *(const float *)(clip + kOff_Clip_PlaybackSpeed);
 		if(!(spd > 0.01f && spd < 20.0f)) spd = 1.0f;
 		g_state.clips[g_state.cachedClipCount].ptr = clip;
@@ -222,36 +210,43 @@ namespace HavokPatcher
 		uint8_t * base = (uint8_t *)arr->data;
 		for(int32_t i = 0; i < arr->size; i++)
 		{
+			g_state.transitionsChecked++;
 			uint8_t * ti = base + i * kSize_TransInfo;
 			const int32_t evId = *(const int32_t *)(ti + kOff_TI_EventId);
 			if(evId != blockStartId) continue;
 
+			g_state.blockStartSeen++;
 			const int32_t trigEnter  = *(const int32_t *)(ti + kOff_TI_TrigEnter);
 			const int32_t trigExit   = *(const int32_t *)(ti + kOff_TI_TrigExit);
 			const int32_t toStateId  = *(const int32_t *)(ti + kOff_TI_ToStateId);
 			const int32_t fromNested = *(const int32_t *)(ti + kOff_TI_FromNested);
 			const uint16_t flags     = *(const uint16_t *)(ti + kOff_TI_Flags);
+			const char * enterName   = LookupEventName(evArr, trigEnter);
+			const char * exitName    = LookupEventName(evArr, trigExit);
 
-			// Apenas transicoes com FLAG_USE_TRIGGER_INTERVAL e enterEventId valido
 			if((flags & kFlag_UseTriggerInterval) && trigEnter >= 0)
 			{
-				const char * enterName = LookupEventName(evArr, trigEnter);
-				const char * exitName  = LookupEventName(evArr, trigExit);
-				// Replica Cancel Attack for MCO (#4802.txt) dinamicamente:
-				// Remove o gate de triggerInterval para permitir blockStart em qualquer frame do ataque (MCO e vanilla).
 				const uint16_t newFlags = (uint16_t)(flags & ~kFlag_UseTriggerInterval);
 				*(int32_t *)(ti + kOff_TI_TrigEnter) = -1;
 				*(int32_t *)(ti + kOff_TI_TrigExit)  = -1;
 				*(uint16_t *)(ti + kOff_TI_Flags)    = newFlags;
 				g_state.patchedTransitions++;
 
-				if(logFn && (diag || g_state.patchedTransitions <= 8))
+				if(logFn && g_state.patchedTransitions <= 24)
 				{
-					logFn("HAVOK-BLOCKCANCEL: patched ti=%p state='%.40s' ev=%d(blockStart) to=%d fromNested=%d oldTrig=[%d:'%s'..%d:'%s'] flags=0x%04X->0x%04X",
+					logFn("HAVOK-BLOCKCANCEL: PATCHED ti=%p state='%.40s' ev=%d(blockStart) to=%d fromNested=%d oldTrig=[%d:'%s'..%d:'%s'] flags=0x%04X->0x%04X",
 						(void *)ti, stateName ? stateName : "", evId, toStateId, fromNested,
 						trigEnter, enterName ? enterName : "?", trigExit, exitName ? exitName : "?",
 						(unsigned)flags, (unsigned)newFlags);
 				}
+			}
+			else if(diag && logFn && g_state.tiLogs < 16)
+			{
+				g_state.tiLogs++;
+				logFn("HAVOK-BLOCKCANCEL-SEEN: state='%.40s' ev=%d to=%d fromNested=%d trig=[%d:'%s'..%d:'%s'] flags=0x%04X (skipped)",
+					stateName ? stateName : "", evId, toStateId, fromNested,
+					trigEnter, enterName ? enterName : "?", trigExit, exitName ? exitName : "?",
+					(unsigned)flags);
 			}
 		}
 	}
@@ -268,17 +263,20 @@ namespace HavokPatcher
 
 	inline void WalkBehaviorGraph(
 		uint8_t * bg,
+		const char * refName,
 		bool doBlockCancel,
 		bool doSpeedFix,
 		int depth,
 		LogFn logFn,
 		bool diag)
 	{
-		if(!IsPlausiblePtr(bg) || depth > 48 || AlreadyVisited(bg)) return;
+		if(!IsPlausiblePtr(bg) || depth > kMaxDepth || AlreadyVisited(bg)) return;
 		if(*(const uintptr_t *)bg != kVtbl_hkbBehaviorGraph) return;
 
+		g_state.behaviorGraphs++;
 		const HkArrayHeader * evArr = NULL;
 		int32_t blockStartId = -1;
+		int32_t evCount = 0;
 		uint8_t * bgData = *(uint8_t **)(bg + kOff_BG_Data);
 		if(IsPlausiblePtr(bgData))
 		{
@@ -286,8 +284,17 @@ namespace HavokPatcher
 			if(IsPlausiblePtr(strData))
 			{
 				evArr = (const HkArrayHeader *)(strData + kOff_StringData_EventNames);
+				evCount = evArr->size;
 				blockStartId = FindEventId(evArr, "blockStart");
 			}
+		}
+
+		if(diag && logFn && (blockStartId >= 0 || g_state.bgLogs < 16))
+		{
+			g_state.bgLogs++;
+			logFn("HAVOK-BG: #%d bg=%p ref='%.48s' events=%d blockStartId=%d depth=%d",
+				g_state.behaviorGraphs, (void *)bg, refName ? refName : "<root>",
+				evCount, blockStartId, depth);
 		}
 
 		uint8_t * root      = *(uint8_t **)(bg + kOff_BG_RootGen);
@@ -307,7 +314,7 @@ namespace HavokPatcher
 		LogFn logFn,
 		bool diag)
 	{
-		if(!IsPlausiblePtr(node) || depth > 48 || AlreadyVisited(node)) return;
+		if(!IsPlausiblePtr(node) || depth > kMaxDepth || AlreadyVisited(node)) return;
 		const uintptr_t vtbl = *(const uintptr_t *)node;
 
 		if(vtbl == kVtbl_hkbClipGenerator)
@@ -322,12 +329,14 @@ namespace HavokPatcher
 		}
 		else if(vtbl == kVtbl_hkbBehaviorReferenceGenerator)
 		{
+			const char * rname = UnmaskHkStringPtr(*(const uintptr_t *)(node + kOff_BehRef_Name));
 			uint8_t * subBg = *(uint8_t **)(node + kOff_BehRef_Behavior);
 			if(IsPlausiblePtr(subBg))
-				WalkBehaviorGraph(subBg, doBlockCancel, doSpeedFix, depth + 1, logFn, diag);
+				WalkBehaviorGraph(subBg, rname, doBlockCancel, doSpeedFix, depth + 1, logFn, diag);
 		}
 		else if(vtbl == kVtbl_hkbStateMachine)
 		{
+			g_state.stateMachines++;
 			uint8_t * wildcard = *(uint8_t **)(node + kOff_SM_WildcardTrans);
 			if(wildcard)
 				PatchTransitionArray(wildcard, evArr, blockStartId, "<wildcard>", doBlockCancel, logFn, diag);
@@ -388,17 +397,13 @@ namespace HavokPatcher
 		}
 		else if(vtbl == kVtbl_hkbBehaviorGraph)
 		{
-			WalkBehaviorGraph(node, doBlockCancel, doSpeedFix, depth + 1, logFn, diag);
+			WalkBehaviorGraph(node, "<nested>", doBlockCancel, doSpeedFix, depth + 1, logFn, diag);
 		}
 	}
 
 	inline uint8_t * FindPlayerGraph(PlayerCharacter * player)
 	{
 		if(!player) return NULL;
-		// Verificado em TESV.exe 1.9.32.0:
-		//   player + 0x88 -> processManager
-		//   procMgr + 0x04 -> middleProcess
-		//   midProc + 0xFC -> BSAnimationGraphManager*
 		uint8_t * procMgr = *(uint8_t **)((uint8_t *)player + 0x88);
 		if(!IsPlausiblePtr(procMgr)) return NULL;
 		uint8_t * midProc = *(uint8_t **)(procMgr + 0x04);
@@ -406,9 +411,6 @@ namespace HavokPatcher
 		uint8_t * mgr = *(uint8_t **)(midProc + 0xFC);
 		if(!IsPlausiblePtr(mgr)) return NULL;
 
-		// Procura um BShkbAnimationGraph* pertencente ao player nos campos de BSAnimationGraphManager (+0x18..+0x50)
-		// (cobre BSTSmallArray inline/heap sem depender de tamanho exacto).
-		// Prefere sempre o grafo com maior arvore (3a pessoa costuma ser o indice 0).
 		for(int off = 0x18; off <= 0x50; off += 4)
 		{
 			uint8_t * cand = *(uint8_t **)(mgr + off);
@@ -418,7 +420,6 @@ namespace HavokPatcher
 				Actor * holder = *(Actor **)(cand + kOff_Graph_Holder);
 				if(holder == (Actor *)player) return cand;
 			}
-			// Caso seja um ponteiro para array de BShkbAnimationGraph*
 			uint8_t * first = *(uint8_t **)cand;
 			if(IsPlausiblePtr(first) && *(const uintptr_t *)first == kVtbl_BShkbAnimationGraph)
 			{
@@ -434,9 +435,16 @@ namespace HavokPatcher
 		g_state.lastGraph = NULL;
 		g_state.lastBehavior = NULL;
 		g_state.lastAppliedWsm = 1.0f;
+		g_state.behaviorGraphs = 0;
+		g_state.stateMachines = 0;
+		g_state.transitionsChecked = 0;
+		g_state.blockStartSeen = 0;
 		g_state.patchedTransitions = 0;
 		g_state.cachedClipCount = 0;
 		g_state.visitedNodes = 0;
+		g_state.visitedLimitHit = false;
+		g_state.bgLogs = 0;
+		g_state.tiLogs = 0;
 	}
 
 	inline void ApplySpeedMultiplier(float wsm, LogFn logFn, bool diag)
@@ -491,17 +499,20 @@ namespace HavokPatcher
 			Reset();
 			g_state.lastGraph = graph;
 			g_state.lastBehavior = bg;
-			WalkBehaviorGraph(bg, doBlockCancel, doSpeedFix, 0, logFn, diag);
+			WalkBehaviorGraph(bg, "<root>", doBlockCancel, doSpeedFix, 0, logFn, diag);
 
 			if(logFn)
 			{
-				logFn("HAVOK-PATCHER: graph=%p bg=%p visited=%d patchedBlockCancel=%d cachedMcoClips=%d faults=%d",
+				logFn("HAVOK-PATCHER: graph=%p bg=%p visited=%d%s bgs=%d sms=%d transChecked=%d blockStartSeen=%d patchedBlockCancel=%d cachedMcoClips=%d faults=%d",
 					(void *)graph, (void *)bg, g_state.visitedNodes,
+					g_state.visitedLimitHit ? "(LIMIT!)" : "",
+					g_state.behaviorGraphs, g_state.stateMachines,
+					g_state.transitionsChecked, g_state.blockStartSeen,
 					g_state.patchedTransitions, g_state.cachedClipCount, g_state.faults);
 			}
 			if(doSpeedFix && g_state.cachedClipCount > 0)
 			{
-				g_state.lastAppliedWsm = -1.0f; // forca aplicacao inicial
+				g_state.lastAppliedWsm = -1.0f;
 				ApplySpeedMultiplier(currentWsm, logFn, diag);
 			}
 		}

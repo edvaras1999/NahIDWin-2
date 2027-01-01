@@ -6,7 +6,7 @@
 //   3. StaggerEscape      (StaggerEscapeSKSE nativo: staggerStop/StaggerStop + grace window + dodge opcional)
 //   4. ImpactProfile      (classificador CIF + tiers do DynamicImpactAndStagger, exportado via C API)
 
-#define NAHIDWIN_EXTRAS_VERSION "0.3.0"
+#define NAHIDWIN_EXTRAS_VERSION "0.3.1"
 
 #include "skse/PluginAPI.h"
 #include "skse/skse_version.h"
