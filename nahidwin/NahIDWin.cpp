@@ -798,8 +798,8 @@ namespace
 		c.execLethalAt = IniI("Execution", "LethalAt", 0);
 		c.fatalFlag = IniI("Execution", "FatalFlag", 1);
 		c.execEnabled = (c.execMode == 3 || c.execMode == 4) ? 1 : 0;
-		c.creatureSwingPct = IniF("NpcStamina", "CreatureSwingPercent", 25.0f);	// v0.29.2: ataques de criaturas sem arma
-		c.creaturePowerPct = IniF("NpcStamina", "CreaturePowerPercent", 45.0f);
+		c.creatureSwingPct = IniF("NpcStamina", "CreatureSwingPercent", 12.0f);	// v0.29.2: ataques de criaturas sem arma (aliviado para evitar exaustao em 3 golpes)
+		c.creaturePowerPct = IniF("NpcStamina", "CreaturePowerPercent", 22.0f);
 		c.npcPowerMult = IniF("NpcStamina", "PowerMult", 2.0f);		// v0.29.19: golpe forte de NPC com arma = x2.0 do golpe normal; bash x1.5
 		c.npcBashMult = IniF("NpcStamina", "BashMult", 1.5f);
 		c.creatureRegenPauseMs = IniI("NpcStamina", "CreatureRegenPauseMs", 1500);	// v0.29.19: criaturas e gigantes: a regeneracao de estamina para este tempo depois de atacar/bloquear
@@ -3244,9 +3244,109 @@ namespace
 		return r;
 	}
 
+	// Guarda de seguranca UESP AV 53 (Paralysis): nao envia stagger/bleedout a um ator ja paralisado
+	static bool IsActorParalyzed(TESObjectREFR * ref)
+	{
+		if(!ref || ref->formType != kFormType_Character) return false;
+		float cur = 0.0f, mx = 0.0f;
+		if(!ReadAV((Actor *)ref, 53, &cur, &mx)) return false;
+		return cur > 0.0f;
+	}
+
+	static float ClampF(float v, float lo, float hi)
+	{
+		return (v < lo) ? lo : ((v > hi) ? hi : v);
+	}
+
+	// Avalia multiplicadores compactos e seguros de Ator x Arma x Armadura via UESP Actor Values:
+	//   Atacante: OneHanded(6), TwoHanded(7), Marksman(8), UnarmedDamage(35), BowStaggerBonus(87), AttackDamageMult(154)
+	//   Defensor: DamageResist(39), ArmorPerks(65), HeavyArmor(11), LightArmor(12), Block(9)
+	static void EvalActorGearImpact(
+		Actor * atk,
+		Actor * def,
+		int sourceKind,
+		int defCls,
+		bool blocked,
+		float * outPoiseMult,
+		float * outPostureMult)
+	{
+		float poiseM = 1.0f, postM = 1.0f;
+		if(atk)
+		{
+			float sk = 0.0f, dummy = 0.0f;
+			if(sourceKind == 2) // arco/projetil
+			{
+				if(ReadAV(atk, 8, &sk, &dummy))
+				{
+					const float sMult = ClampF(0.92f + sk * 0.0022f, 0.92f, 1.18f);
+					poiseM *= sMult; postM *= sMult;
+				}
+				float bowStag = 0.0f;
+				if(ReadAV(atk, 87, &bowStag, &dummy) && bowStag > 0.0f)
+				{
+					const float bMult = ClampF(1.0f + bowStag * 0.35f, 1.0f, 1.35f);
+					poiseM *= bMult; postM *= bMult;
+				}
+			}
+			else if(sourceKind == 1) // melee
+			{
+				float oh = 0.0f, th = 0.0f, un = 0.0f;
+				ReadAV(atk, 6, &oh, &dummy);
+				ReadAV(atk, 7, &th, &dummy);
+				const float bestMelee = (th > oh) ? th : oh;
+				if(bestMelee > 0.0f)
+				{
+					const float sMult = ClampF(0.95f + bestMelee * 0.0020f, 0.95f, 1.18f);
+					poiseM *= sMult; postM *= sMult;
+				}
+				if(ReadAV(atk, 35, &un, &dummy) && un > 20.0f)
+				{
+					const float uMult = ClampF(1.0f + (un - 20.0f) * 0.004f, 1.0f, 1.20f);
+					poiseM *= uMult; postM *= uMult;
+				}
+			}
+			float adm = 0.0f;
+			if(ReadAV(atk, 154, &adm, &dummy) && adm > 0.01f)
+			{
+				const float aMult = ClampF(adm, 0.80f, 1.35f);
+				poiseM *= aMult; postM *= aMult;
+			}
+		}
+		if(def)
+		{
+			float ar = 0.0f, ap = 0.0f, dummy = 0.0f;
+			if(ReadAV(def, 39, &ar, &dummy) && ar > 0.0f)
+			{
+				ReadAV(def, 65, &ap, &dummy); // ArmorPerks (0.25 = +25%)
+				const float effAr = ar * (1.0f + ClampF(ap, 0.0f, 1.0f));
+				const float arMit = ClampF(1.0f - effAr / 3333.0f, 0.82f, 1.0f); // ate -18% em 600 AR efetivo
+				poiseM *= arMit; postM *= arMit;
+			}
+			// Resistencia por pericia de armadura (defCls >= 3 pesada -> HeavyArmor(11); defCls == 2 leve -> LightArmor(12))
+			float armSkill = 0.0f;
+			if(defCls >= 3 && ReadAV(def, 11, &armSkill, &dummy) && armSkill > 0.0f)
+				poiseM *= ClampF(1.0f - armSkill * 0.0012f, 0.88f, 1.0f);
+			else if(defCls == 2 && ReadAV(def, 12, &armSkill, &dummy) && armSkill > 0.0f)
+				postM *= ClampF(1.0f - armSkill * 0.0009f, 0.91f, 1.0f);
+
+			if(blocked)
+			{
+				float blk = 0.0f;
+				if(ReadAV(def, 9, &blk, &dummy) && blk > 0.0f)
+				{
+					const float blkMit = ClampF(1.0f - blk * 0.0020f, 0.80f, 1.0f); // ate -20% em Block 100
+					poiseM *= blkMit; postM *= blkMit;
+				}
+			}
+		}
+		if(outPoiseMult)   *outPoiseMult   = ClampF(poiseM, 0.60f, 1.45f);
+		if(outPostureMult) *outPostureMult = ClampF(postM, 0.60f, 1.45f);
+	}
+
 	// tier: 1 = stagger leve, 2 = medio, 3 = pesado (poise quebrou), 4 = BleedOut (postura quebrou)
 	void SendStaggerEvent(TESObjectREFR * victim, UInt32 attackerId, int tier)
 	{
+		if(victim && IsActorParalyzed(victim)) return;
 		if(tier == 4 && victim && !IsActorAliveSafe(victim)) return;
 		EventDispatcher<PoiseModEvent> * d = NULL;
 		if(g_messaging) d = (EventDispatcher<PoiseModEvent> *)g_messaging->GetEventDispatcher(SKSEMessagingInterface::kDispatcher_ModEvent);
@@ -4815,7 +4915,10 @@ namespace
 					_MESSAGE("EXTRAS-IMPACT: weap=%d arm=%d atk=%d -> poise=%.2fx posture=%.2fx tier=%.2f", exWeap, exArm, exAtk, exPoiseMult, exPostureMult, exStaggerMag);
 			}
 		}
-		const float poiseDmg = (parry || immune) ? 0.0f : perilBreak ? 100000.0f : (blocked ? dmg * cmult * (h.victim.isPlayer ? g_cfg.blockedMult : g_cfg.npcBlockedMult) : dmg * cmult) * exPoiseMult;
+		float avPoiseMult = 1.0f, avPostureMult = 1.0f;
+		if(!parry && !immune && !perilBreak)
+			EvalActorGearImpact(h.attackerIsActor ? h.attackerActor : NULL, (Actor *)h.victimRef, h.sourceKind, defCls, blocked, &avPoiseMult, &avPostureMult);
+		const float poiseDmg = (parry || immune) ? 0.0f : perilBreak ? 100000.0f : (blocked ? dmg * cmult * (h.victim.isPlayer ? g_cfg.blockedMult : g_cfg.npcBlockedMult) : dmg * cmult) * exPoiseMult * avPoiseMult;
 		float lowHp = 1.0f;
 		if(h.victim.hpMax > 0.0f)
 		{
@@ -4826,7 +4929,7 @@ namespace
 		}
 		const float pcm = (cmult < g_cfg.classPostureFloor ? g_cfg.classPostureFloor : cmult) * ((atkCls == 4) ? g_cfg.severePostureMult : 1.0f);
 		const float perilPost = perilHit ? (perilBoss ? g_cfg.perilBossPostureMult : g_cfg.perilPostureMult) : 1.0f;
-		const float postureBase = (parry || immune) ? 0.0f : dmg * pcm * g_cfg.postureDamageMult * lowHp * perilPost * (blocked ? (h.victim.isPlayer ? g_cfg.postureBlockedMult : g_cfg.npcPostureBlockedMult) : 1.0f) * exPostureMult;
+		const float postureBase = (parry || immune) ? 0.0f : dmg * pcm * g_cfg.postureDamageMult * lowHp * perilPost * (blocked ? (h.victim.isPlayer ? g_cfg.postureBlockedMult : g_cfg.npcPostureBlockedMult) : 1.0f) * exPostureMult * avPostureMult;
 		float postureDmg = postureBase;
 
 		// exaustao: a vitima ficou sem estamina?
@@ -5904,7 +6007,7 @@ namespace
 	}
 
 	volatile DWORD g_exhaustBlockUntil = 0;	// exaustao do jogador: ataque, ataque forte, bloqueio, salto e bash ficam bloqueados no grafo de animacao
-	struct BleedAcc { UInt32 id; DWORD tick; int ok; };
+	struct BleedAcc { UInt32 id; DWORD tick; int ok; int fails; };
 	BleedAcc g_bleedAcc[8];
 	int g_bleedAccN = 0;
 	// NPC: ultimos blockStart vistos (para a carencia da guarda) e estado de stagger.
@@ -6370,14 +6473,44 @@ namespace
 			const UInt32 id = *(UInt32 *)((UInt8 *)holder - 0x20 + 0x0C);
 			int k = -1;
 			for(int i = 0; i < g_bleedAccN; i++) if(g_bleedAcc[i].id == id) { k = i; break; }
-			if(k < 0) { k = (g_bleedAccN < 8) ? g_bleedAccN++ : 0; }
-			g_bleedAcc[k].id = id; g_bleedAcc[k].tick = GetTickCount(); g_bleedAcc[k].ok = ok ? 1 : 0;
-			if(!ok && id != 0 && id != 0x14)
+			const DWORD nowB = GetTickCount();
+			if(k < 0) { k = (g_bleedAccN < 8) ? g_bleedAccN++ : 0; g_bleedAcc[k].fails = 0; }
+			if(ok)
 			{
-				// Do not wipe bleedUntil/lockUntil on first graph refusal; natural expiry handles recovery
-				static volatile LONG brl = 0;
-				if(g_cfg.diag && InterlockedIncrement(&brl) <= 20)
-					_MESSAGE("BLEEDOUT-REFUSED: graph refused BleedoutStart on %08X (keeping lock/bleed window)", id);
+				g_bleedAcc[k].id = id; g_bleedAcc[k].tick = nowB; g_bleedAcc[k].ok = 1; g_bleedAcc[k].fails = 0;
+			}
+			else
+			{
+				if(g_bleedAcc[k].id != id || (nowB - g_bleedAcc[k].tick) > 6000) g_bleedAcc[k].fails = 0;
+				g_bleedAcc[k].id = id; g_bleedAcc[k].tick = nowB; g_bleedAcc[k].ok = 0;
+				g_bleedAcc[k].fails++;
+				if(id != 0 && id != 0x14)
+				{
+					if(g_bleedAcc[k].fails >= 2)
+					{
+						// O grafo desta criatura/NPC nao aceita BleedoutStart: liberta imediatamente a trava de ataques
+						// para nao congelar animais em pe com 'NPC held: swallowed attackStart'.
+						Lock();
+						StateMap::iterator bs = g_states.find(id);
+						if(bs != g_states.end())
+						{
+							bs->second.bleedUntil = 0;
+							bs->second.lockUntil  = 0;
+							bs->second.lockTier   = 0;
+							bs->second.bleedImmuneUntil = nowB + 1500;
+						}
+						Unlock();
+						static volatile LONG brel = 0;
+						if(g_cfg.diag && InterlockedIncrement(&brel) <= 30)
+							_MESSAGE("BLEEDOUT-RELEASED: graph refused BleedoutStart %d times on %08X -> lock/bleed cleared", g_bleedAcc[k].fails, id);
+					}
+					else
+					{
+						static volatile LONG brl = 0;
+						if(g_cfg.diag && InterlockedIncrement(&brl) <= 20)
+							_MESSAGE("BLEEDOUT-REFUSED: graph refused BleedoutStart (%d/2) on %08X (waiting retry)", g_bleedAcc[k].fails, id);
+					}
+				}
 			}
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_faults); }
@@ -6744,7 +6877,7 @@ namespace
 	}
 	void NpcExhaustNow(Actor * a, UInt32 id, DWORD now)
 	{
-		if(!a || !g_cfg.exhaustEnabled || !g_cfg.exhaustNpc) return;
+		if(!a || !g_cfg.exhaustEnabled || !g_cfg.exhaustNpc || IsActorParalyzed((TESObjectREFR *)a)) return;
 		bool go = false;
 		ActorStats s;
 		if(!ReadActorStats(a, &s)) return;
@@ -6791,6 +6924,11 @@ namespace
 		float m = 1.0f;
 		__try { if(a && a->race && a->race->formType == kFormType_Race) m = a->race->data.mass; }
 		__except(EXCEPTION_EXECUTE_HANDLER) { m = 1.0f; }
+		if(a && m <= 1.0f)
+		{
+			float avMass = 0.0f, dummy = 0.0f;
+			if(ReadAV(a, 36, &avMass, &dummy) && avMass > m) m = avMass; // UESP AV 36: Mass
+		}
 		return m;
 	}
 	// v0.30.0: criaturas e gigantes: depois de atacar/bloquear a estamina nao regenera durante a pausa e depois regenera so a CreatureRegenPercent (% da maxima por segundo).
