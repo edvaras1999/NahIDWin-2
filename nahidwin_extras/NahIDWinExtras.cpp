@@ -6,7 +6,7 @@
 //   3. StaggerEscape      (StaggerEscapeSKSE nativo: staggerStop/StaggerStop + grace window + dodge opcional)
 //   4. ImpactProfile      (classificador CIF + tiers do DynamicImpactAndStagger, exportado via C API)
 
-#define NAHIDWIN_EXTRAS_VERSION "0.2.2"
+#define NAHIDWIN_EXTRAS_VERSION "0.2.3"
 // Offsets Havok 32-bit verificados diretamente no TESV.exe 1.9.32.0:
 //   hkbClipGenerator::animationName = 0x28 (hkClassMember TYPE_CSTRING)
 //   hkbContext::m_character         = 0x00 (hkbClipGenerator::update @ 0x00BF2200)
@@ -52,6 +52,14 @@ namespace
 	volatile LONG g_extFaults = 0;
 	volatile LONG g_extLogLines = 0;
 	volatile float g_cachedPlayerWsm = 1.0f;
+	volatile LONG g_clipCalls = 0;
+	volatile LONG g_clipMatches = 0;
+	volatile LONG g_clipGraphOk = 0;
+	volatile LONG g_clipScaled = 0;
+	volatile LONG g_clipFaults = 0;
+	volatile LONG g_clipSeenLog = 0;
+	volatile LONG g_clipMatchLog = 0;
+	volatile LONG g_clipFaultLog = 0;
 
 	struct ExtrasConfig
 	{
@@ -444,36 +452,78 @@ namespace
 	static void __fastcall HookHkbClipUpdate(void * self, void *, const void * ctx, float timestep)
 	{
 		float scaledDt = timestep;
+		const LONG callNum = InterlockedIncrement(&g_clipCalls);
+		uintptr_t dbgRawPtr = 0;
 		__try
 		{
 			if(g_cfg.enabled && g_cfg.mcoSpeedFix && self && ctx)
 			{
 				if(timestep > 0.0f && timestep < 1.0f)
 				{
-					const uintptr_t rawPtr = *(const uintptr_t *)((const uint8_t *)self + NIW_OFF_CLIP_ANIMNAME);
-					const char * raw = (const char *)(rawPtr & ~(uintptr_t)1); // hkStringPtr flag bit
-					if(raw && IsTargetAttackClip(raw))
+					dbgRawPtr = *(const uintptr_t *)((const uint8_t *)self + NIW_OFF_CLIP_ANIMNAME);
+					const char * raw = (const char *)(dbgRawPtr & ~(uintptr_t)1); // hkStringPtr flag bit
+					const bool isTarget = (raw && IsTargetAttackClip(raw));
+					if(g_cfg.diag && raw && InterlockedIncrement(&g_clipSeenLog) <= 8)
 					{
+						ExtLog("MCO-CLIP-SEEN: call=%ld rawPtr=%08X flag=%d dt=%.4f target=%d name='%.80s'",
+							callNum, (unsigned)dbgRawPtr, (int)(dbgRawPtr & 1), timestep, isTarget ? 1 : 0, raw);
+						if(g_log) fflush(g_log);
+					}
+					if(isTarget)
+					{
+						InterlockedIncrement(&g_clipMatches);
 						const uint8_t * hkbChar = *(const uint8_t **)((const uint8_t *)ctx + NIW_OFF_CTX_CHARACTER);
+						uintptr_t gVtbl = 0;
+						Actor * actor = NULL;
+						PlayerCharacter * pl = *(PlayerCharacter **)0x01310588;
+						bool graphOk = false;
+						bool scaled = false;
 						if(hkbChar)
 						{
 							const uint8_t * graph = hkbChar - NIW_OFF_GRAPH_FROM_CHAR;
-							// Garante que hkbChar pertence mesmo a um BShkbAnimationGraph (evita instancias locais)
-							if(*(const uintptr_t *)graph == 0x011250F0)
+							gVtbl = *(const uintptr_t *)graph;
+							if(gVtbl == 0x011250F0)
 							{
-								Actor * actor = *(Actor **)(graph + NIW_OFF_GRAPH_HOLDER);
-								PlayerCharacter * pl = *(PlayerCharacter **)0x01310588;
+								graphOk = true;
+								InterlockedIncrement(&g_clipGraphOk);
+								actor = *(Actor **)(graph + NIW_OFF_GRAPH_HOLDER);
 								if(actor && pl && actor == (Actor *)pl)
 								{
 									scaledDt = timestep * g_cachedPlayerWsm;
+									scaled = true;
+									InterlockedIncrement(&g_clipScaled);
 								}
 							}
+						}
+						if(g_cfg.diag && InterlockedIncrement(&g_clipMatchLog) <= 8)
+						{
+							ExtLog("MCO-CLIP-MATCH: hkbChar=%p gVtbl=%08X graphOk=%d actor=%p pl=%p scaled=%d wsm=%.3f dt=%.4f->%.4f name='%.64s'",
+								(void *)hkbChar, (unsigned)gVtbl, graphOk ? 1 : 0, (void *)actor, (void *)pl,
+								scaled ? 1 : 0, g_cachedPlayerWsm, timestep, scaledDt, raw);
+							if(g_log) fflush(g_log);
 						}
 					}
 				}
 			}
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { InterlockedIncrement(&g_extFaults); scaledDt = timestep; }
+		__except(EXCEPTION_EXECUTE_HANDLER)
+		{
+			InterlockedIncrement(&g_extFaults);
+			InterlockedIncrement(&g_clipFaults);
+			scaledDt = timestep;
+			if(g_cfg.diag && InterlockedIncrement(&g_clipFaultLog) <= 5)
+			{
+				ExtLog("MCO-CLIP-FAULT: call=%ld rawPtr=%08X dt=%.4f faults=%ld",
+					callNum, (unsigned)dbgRawPtr, timestep, g_clipFaults);
+				if(g_log) fflush(g_log);
+			}
+		}
+		if(g_cfg.diag && (callNum == 200 || callNum == 1000 || (callNum % 5000) == 0))
+		{
+			ExtLog("MCO-CLIP-STATS: calls=%ld matches=%ld graphOk=%ld scaled=%ld clipFaults=%ld extFaults=%ld wsm=%.3f",
+				callNum, g_clipMatches, g_clipGraphOk, g_clipScaled, g_clipFaults, g_extFaults, g_cachedPlayerWsm);
+			if(g_log) fflush(g_log);
+		}
 		g_origClipUpdate(self, ctx, scaledDt);
 	}
 #endif
