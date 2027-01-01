@@ -43,7 +43,7 @@ namespace HavokPatcher
 		kOff_BG_RootGen            = 0x4C,
 		kOff_BG_Data               = 0x50,
 		kOff_BG_RootGenClone       = 0x54,
-		kOff_BGData_StringData     = 0x20,
+		kOff_BGData_StringData     = 0x54,
 		kOff_StringData_EventNames = 0x08,
 
 		kOff_Clip_AnimName         = 0x28,
