@@ -299,6 +299,8 @@ namespace
 	bool g_inputRegistered = false;
 
 	// -----------------------------------------------------------------------
+	static float ClampWsm(float v);
+
 	// Thread leve de tick (8 ms): bombeia BlockCancel deferido + grace de StaggerEscape
 	// -----------------------------------------------------------------------
 	DWORD WINAPI ExtrasTickThread(LPVOID)

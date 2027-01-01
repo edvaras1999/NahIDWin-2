@@ -898,13 +898,13 @@ namespace
 		c.perilSound	= IniI("Perilous", "SoundEnabled", 1);
 		c.perilSlowMo	= IniI("Perilous", "SlowMoEnabled", 1);
 		c.perilSlowMoMult	= IniF("Perilous", "SlowMoMult", 0.35f);
-		c.perilSlowMoMs	= IniI("Perilous", "SlowMoMs", 450);
+		c.perilSlowMoMs	= IniI("Perilous", "SlowMoMs", 1000);
 		c.parrySlowMo	= IniI("SlowMo", "ParryEnabled", 1);
 		c.parrySlowMoMult	= IniF("SlowMo", "ParryMult", 0.35f);
-		c.parrySlowMoMs	= IniI("SlowMo", "ParryMs", 250);
+		c.parrySlowMoMs	= IniI("SlowMo", "ParryMs", 1000);
 		c.dodgeSlowMo	= IniI("SlowMo", "PerfectDodgeEnabled", 1);
 		c.dodgeSlowMoMult	= IniF("SlowMo", "PerfectDodgeMult", 0.30f);
-		c.dodgeSlowMoMs	= IniI("SlowMo", "PerfectDodgeMs", 350);
+		c.dodgeSlowMoMs	= IniI("SlowMo", "PerfectDodgeMs", 1000);
 		c.dodgePerfectMs	= IniI("SlowMo", "PerfectDodgeWindowMs", 250);
 		c.dodgeIFrames	= IniI("SlowMo", "PerfectDodgeIFrames", 1);
 		c.dodgeCdMs		= IniI("SlowMo", "PerfectDodgeCooldownMs", 1200);
@@ -929,7 +929,7 @@ namespace
 		c.kochoHudShowBorder	= IniI("Kocho", "HudShowBorder", 1);
 		c.lethalSlowMo		= IniI("LethalSlowMo", "Enabled", 1);
 		c.lethalSlowMoMult	= IniF("LethalSlowMo", "TimeMultiplier", 0.40f);
-		c.lethalSlowMoMs	= IniI("LethalSlowMo", "DurationMs", 700);
+		c.lethalSlowMoMs	= IniI("LethalSlowMo", "DurationMs", 1000);
 		c.lethalSlowMoChance	= IniI("LethalSlowMo", "ChancePercent", 100);
 		c.lethalSlowMoCdMs	= IniI("LethalSlowMo", "CooldownMs", 2500);
 		c.lethalSlowMoHpPct	= IniF("LethalSlowMo", "HealthThresholdPercent", 0.0f);
@@ -1128,26 +1128,31 @@ namespace
 		float now;
 		float scale;
 		float left;
+		float total;
 		DWORD lastTick;
-		SlowBeatState() : on(false), base(1.0f), now(1.0f), scale(1.0f), left(0.0f), lastTick(0) {}
+		SlowBeatState() : on(false), base(1.0f), now(1.0f), scale(1.0f), left(0.0f), total(1.0f), lastTick(0) {}
 		void Begin(float targetScale, DWORD ms, DWORD tick)
 		{
 			if(targetScale < 0.1f) targetScale = 0.1f;
 			if(targetScale > 1.0f) targetScale = 1.0f;
-			const float sec = (float)ms / 1000.0f;
+			const float sec = (ms > 0) ? ((float)ms / 1000.0f) : 1.0f;
 			if(!on)
 			{
 				base = 1.0f;
-				now = 1.0f;
+				now = targetScale;
 				on = true;
 				lastTick = tick;
+				scale = targetScale;
+				left = sec;
+				total = sec;
+				return;
 			}
 			if(targetScale < scale || left <= 0.05f) scale = targetScale;
-			if(sec > left) left = sec;
+			if(sec > left) { left = sec; total = sec; }
 		}
 		void Reset()
 		{
-			on = false; base = 1.0f; now = 1.0f; scale = 1.0f; left = 0.0f; lastTick = 0;
+			on = false; base = 1.0f; now = 1.0f; scale = 1.0f; left = 0.0f; total = 1.0f; lastTick = 0;
 		}
 		bool Step(DWORD tick, bool forceStop, float * outMult)
 		{
@@ -1163,24 +1168,27 @@ namespace
 			if(dt < 0.0f) dt = 0.0f;
 			if(dt > 0.1f) dt = 0.1f;
 			left -= dt;
-			const float goal = (left > 0.0f) ? scale : base;
-			const float step = 1.75f;
-			if(goal < now)
-			{
-				float cand = now / step;
-				now = (cand < goal) ? goal : cand;
-			}
-			else if(goal > now)
-			{
-				float cand = now * step;
-				now = (cand > goal) ? goal : cand;
-			}
-			*outMult = now;
-			if(left <= 0.0f && now >= base - 0.01f)
+			if(left <= 0.0f)
 			{
 				*outMult = base;
 				Reset();
+				return true;
 			}
+			// 0% a 60%: mantem velocidade do slow-mo; 60% a 100%: fade linear de volta a 1.0x
+			const float dur = (total > 0.001f) ? total : 1.0f;
+			const float prog = (dur - left) / dur;
+			if(prog <= 0.60f)
+			{
+				now = scale;
+			}
+			else
+			{
+				float fade = (prog - 0.60f) / 0.40f;
+				if(fade < 0.0f) fade = 0.0f;
+				if(fade > 1.0f) fade = 1.0f;
+				now = scale + (base - scale) * fade;
+			}
+			*outMult = now;
 			return true;
 		}
 	};
@@ -4304,7 +4312,7 @@ namespace
 			return;
 		}
 		g_lethalSlowCdUntil = now + (DWORD)(g_cfg.lethalSlowMoCdMs > 0 ? g_cfg.lethalSlowMoCdMs : 0);
-		TriggerSlowMo(g_cfg.lethalSlowMoMult, (DWORD)(g_cfg.lethalSlowMoMs > 0 ? g_cfg.lethalSlowMoMs : 700), isKill ? "LETHAL KILL" : "LETHAL FINISH", now);
+		TriggerSlowMo(g_cfg.lethalSlowMoMult, (DWORD)(g_cfg.lethalSlowMoMs > 0 ? g_cfg.lethalSlowMoMs : 1000), isKill ? "LETHAL KILL" : "LETHAL FINISH", now);
 	}
 	void TickPerilous(DWORD now)
 	{
