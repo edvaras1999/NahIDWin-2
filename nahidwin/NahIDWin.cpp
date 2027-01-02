@@ -57,6 +57,10 @@
 #include "KhaosHost.h"
 #include "CalibreCompat.h"
 #include "CombatSpacingCompat.h"
+#include "FhisMode.h"
+
+static FhisMode::Engine g_fhis;
+
 #include "KhaosIntegrator.h"
 #include "KhaosSettingsV1.h"
 
@@ -283,7 +287,7 @@ namespace
 		float	parryDefPostureRecover;	// fracao da postura maxima que o defensor recupera
 		float	parryDefPoiseRecover;	// fracao do poise maximo que o defensor recupera
 		int		parryFx;				// faiscas e som (usa os do Inpa Sekiro se instalado)
-		int		fxStyle;				// 0 = Inpa Sekiro, 1 = ParryALL (padrao, troca a quente)
+		int		fxStyle;				// 0 = Inpa Sekiro, 1 = ParryALL, 2 = FHIS (troca a quente)
 		int		parryNoDamage;			// 1 = o golpe aparado nao causa dano de vida (intercetado na funcao de dano do motor)
 		int		parryRequireHeld;		// 1 = a janela acaba quando largas o bloqueio
 		int		parryCapMs;				// window after a player parry in which stamina is capped at before+refund (0 = off)
@@ -740,7 +744,19 @@ namespace
 		c.parryDefPoiseRecover = IniF("Parry", "DefenderPoiseRecoverFraction", 0.25f);
 		c.parryFx			= IniI("Parry", "Effects", 1);
 		c.fxStyle			= IniI("Parry", "FxStyle", 1);
-		if(c.fxStyle < 0 || c.fxStyle > 1) c.fxStyle = 1;
+		if(c.fxStyle < 0 || c.fxStyle > 2) c.fxStyle = 1;
+		g_fhis.cfg.enabled          = (IniI("FHIS", "Enabled", c.fxStyle == 2 ? 1 : 0) != 0) || (c.fxStyle == 2);
+		g_fhis.cfg.leftRight        = IniI("FHIS", "LeftRightAttacks", 1) != 0;
+		g_fhis.cfg.dodgeStaminaCost = IniF("FHIS", "DodgeStaminaCost", 10.0f);
+		g_fhis.cfg.npcMovesets      = IniI("FHIS", "NPCMovesets", 1) != 0;
+		g_fhis.cfg.powerAttackSound = IniI("FHIS", "PowerAttackSound", 1) != 0;
+		g_fhis.cfg.hitStop          = IniI("FHIS", "HitStop", 1) != 0;
+		g_fhis.cfg.hitStopFactor    = IniF("FHIS", "HitStopFactor", 0.05f);
+		g_fhis.cfg.hitStopSeconds   = IniF("FHIS", "HitStopSeconds", 0.12f);
+		g_fhis.cfg.glowEffects      = IniI("FHIS", "GlowEffects", 1) != 0;
+		g_fhis.cfg.dustEffects      = IniI("FHIS", "DustEffects", 1) != 0;
+		g_fhis.cfg.followUpLock     = IniI("FHIS", "FollowUpLock", 1) != 0;
+		g_fhis.cfg.strikeSound      = IniI("FHIS", "StrikeSound", 1) != 0;
 		c.parryNoDamage		= IniI("Parry", "NoDamage", 1);
 		c.parryCooldownMs	= IniI("Parry", "CooldownMs", 200);
 		c.parryPerfectMs	= IniI("Parry", "PerfectWindowMs", 150);
@@ -1571,6 +1587,19 @@ namespace
 	}
 	void __fastcall HitHook(void * self, void * edx, void * hit)
 	{
+		if(self && hit && g_fhis.cfg.enabled && ModOn())
+		{
+			UInt32 fv = 0, fa = 0, ff = 0;
+			if(ReadHitHeader(self, hit, &fv, &fa, &ff) && fv != 0)
+			{
+				const bool blocked = (ff & 0x1) != 0;
+				if(g_fhis.OnHit(fa, fv, blocked, false))
+				{
+					if(g_fhis.IsGuarded(fv))
+						ScaleHitDamage(hit, 0.0f, NULL, NULL);
+				}
+			}
+		}
 		if(self && hit && g_cfg.parryNoDamage && ModOn())
 		{
 			UInt32 pv = 0, pa = 0, pf = 0;
@@ -2120,6 +2149,7 @@ namespace
 		const char * name = ReadAnimGraphEventName(evn);
 		if(name && name[0] && ModOn())
 		{
+			if(g_fhis.cfg.enabled) g_fhis.OnAnimEvent(0x14, name);
 			const DWORD now = GetTickCount();
 			// State Behavior Framework (eventos de saida enterNotifyEvents/exitNotifyEvents)
 			if(name[0] == 'S' && name[1] == 'B' && name[2] == 'F' && name[3] == '_')
@@ -3533,7 +3563,7 @@ namespace
 		g_parryHitDone = 0;
 		g_blockHeld = 0; g_gameBlockOk = 0; g_blockStartRefused = 0; g_playerStaggering = 0; g_m1DownTick = 0;
 		g_regenResend = 1;
-		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); CalibreCompat::ResetAll(); CombatSpacingCompat::ResetAll(); memset(g_streamSilence, 0, sizeof(g_streamSilence)); g_parrySpacingUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
+		g_peril.clear(); g_perilGlobalReady = 0; g_perilSlowUntil = 0; g_slowBeat.Reset(); CalibreCompat::ResetAll(); CombatSpacingCompat::ResetAll(); g_fhis.Reset(); memset(g_streamSilence, 0, sizeof(g_streamSilence)); g_parrySpacingUntil = 0; g_dodgeUntil = 0; g_dodgeCdUntil = 0; memset(&g_kocho, 0, sizeof(g_kocho)); memset(g_kBleed, 0, sizeof(g_kBleed)); memset(g_kSunder, 0, sizeof(g_kSunder)); memset(g_react, 0, sizeof(g_react)); memset(g_npcPL, 0, sizeof(g_npcPL)); g_hostile.clear(); g_flee.clear(); g_deflectOn = 0; g_parryAtkId = 0; memset(g_magicAtk, 0, sizeof(g_magicAtk)); memset(g_dot, 0, sizeof(g_dot));
 		g_powerUntil = 0;
 		g_livesUsed = 0; g_invulnUntil = 0;
 		g_essSent = -1; g_essLast = 0; g_bossMarked.clear(); g_bossLogged.clear(); g_bossListLoaded = false; memset(g_recentAtk, 0, sizeof(g_recentAtk));
@@ -9267,6 +9297,7 @@ namespace
 
 	void __fastcall HookPlayerUpdate(PlayerCharacter * self, void *, float dt)
 	{
+		if(g_fhis.cfg.enabled) g_fhis.Update(dt > 0.0f && dt < 0.5f ? dt : 0.016f);
 		g_origPlayerUpdate(self, dt);
 		const DWORD now = GetTickCount();
 		const DWORD interval = (g_cfg.tickMs >= 16 && g_cfg.tickMs <= 250) ? (DWORD)g_cfg.tickMs : 30u;
@@ -9366,6 +9397,118 @@ namespace
 		if(ok) { g_frameHooked = 1; _MESSAGE("frame hook: player update slot %08X chained to %p (the mod cycle runs here, independent of the HUD)", (unsigned)(UInt32)slot, previous); }
 		else { g_origPlayerUpdate = NULL; _MESSAGE("frame hook: could not install - the mod cycle will NOT run"); }
 	}
+
+namespace
+{
+	static void FhisLog(const char * fmt, ...)
+	{
+		char buf[512];
+		va_list ap;
+		va_start(ap, fmt);
+		vsnprintf_s(buf, sizeof(buf), _TRUNCATE, fmt, ap);
+		va_end(ap);
+		_MESSAGE("%s", buf);
+	}
+
+	static float FhisGetTimeMult()
+	{
+		__try
+		{
+			return *(float *)0x01B4ADD0;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return 1.0f; }
+	}
+
+	static void FhisSetGlobal(std::uint32_t localId, float value)
+	{
+		__try
+		{
+			DataHandler * dh = *((DataHandler **)0x012E2CB8);
+			if(!dh) return;
+			UInt32 modIdx = 0xFF;
+			for(UInt32 i = 0; i < dh->modList.loadedModCount && i < 0xFF; ++i)
+			{
+				const ModInfo * mi = dh->modList.loadedMods[i];
+				if(mi && _stricmp(mi->name, "NahIDWin.esp") == 0) { modIdx = i; break; }
+			}
+			if(modIdx == 0xFF) return;
+			TESForm * form = LookupFormByID(((UInt32)modIdx << 24) | (localId & 0x00FFFFFF));
+			if(form && form->formType == 9) // kFormType_Global
+				*(float *)((uintptr_t)form + 0x20) = value;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+
+	static void FhisPlaySoundAt(std::uint32_t actorId, std::uint32_t localSoundId)
+	{
+		__try
+		{
+			TESForm * form = LookupFormByID(actorId);
+			if(!form) return;
+			DataHandler * dh = *((DataHandler **)0x012E2CB8);
+			if(!dh) return;
+			for(UInt32 i = 0; i < dh->modList.loadedModCount && i < 0xFF; ++i)
+			{
+				const ModInfo * mi = dh->modList.loadedMods[i];
+				if(mi && _stricmp(mi->name, "NahIDWin.esp") == 0)
+				{
+					const UInt32 fullId = ((UInt32)i << 24) | (localSoundId & 0x00FFFFFF);
+					PlaySoundAt((TESObjectREFR *)form, fullId);
+					break;
+				}
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+
+	static void FhisModStamina(std::uint32_t actorId, float delta)
+	{
+		__try
+		{
+			Actor * a = (Actor *)LookupFormByID(actorId);
+			if(!a || a->formType != kFormType_Character) return;
+			RestoreAV(a, 26, delta); // AV 26 = Stamina
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) {}
+	}
+
+	static bool FhisIsAlive(std::uint32_t actorId)
+	{
+		__try
+		{
+			Actor * a = (Actor *)LookupFormByID(actorId);
+			if(!a || a->formType != kFormType_Character) return false;
+			float hp = 0.0f, mx = 0.0f;
+			return ReadAV(a, 24, &hp, &mx) && hp > 0.0f; // AV 24 = Health
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	static bool FhisIsBleedingOut(std::uint32_t actorId)
+	{
+		__try
+		{
+			Actor * a = (Actor *)LookupFormByID(actorId);
+			if(!a || a->formType != kFormType_Character) return false;
+			return (a->actorState.flags04 & 0x800) != 0;
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	static void BindFhisHost()
+	{
+		g_fhis.host.log           = &FhisLog;
+		g_fhis.host.setTimeMult   = &SetGlobalTimeMultSafe;
+		g_fhis.host.getTimeMult   = &FhisGetTimeMult;
+		g_fhis.host.setGlobal     = &FhisSetGlobal;
+		g_fhis.host.playSoundAt   = &FhisPlaySoundAt;
+		g_fhis.host.modStamina    = &FhisModStamina;
+		g_fhis.host.isAlive       = &FhisIsAlive;
+		g_fhis.host.isBleedingOut = &FhisIsBleedingOut;
+		g_fhis.ApplyGlobals();
+	}
+}
+
 	// ------------------------------------------------------------------ mensagens do SKSE
 	void OnMessage(SKSEMessagingInterface::Message * message)
 	{
@@ -9389,6 +9532,7 @@ namespace
 				BuildWeaponTable();
 				InstallHealthHook();
 				InstallHitHook();
+				BindFhisHost();
 				InstallProjectileHook();
 				InstallPlayerAddTargetHook();
 				InstallEngineHooks();
